@@ -22,7 +22,7 @@
 
 use bevy::prelude::*;
 
-use crate::theme;
+use crate::{children::ReplaceChildrenExt, theme};
 
 pub mod geometry;
 mod model;
@@ -59,10 +59,8 @@ fn redraw_charts(
             continue;
         }
         drawn.0 = size;
-        commands
-            .entity(entity)
-            .despawn_related::<Children>()
-            .queue_spawn_related_scenes::<Children>(parts(&geometry::layout(&chart, size)));
+        // In one go, so a redraw never shows an empty chart for a frame.
+        commands.replace_children(entity, parts(&geometry::layout(&chart, size)));
     }
 }
 

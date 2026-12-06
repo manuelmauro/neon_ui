@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 
-use crate::theme;
+use crate::{children::ReplaceChildrenExt, theme};
 
 /// A labelled meter: the label, a track filled to the value with a glow,
 /// and the value as a percentage. Without a value it shows a dash and
@@ -243,8 +243,7 @@ impl NeonTable {
     /// go and the new ones arrive in the same frame, so the table never
     /// shows empty or collapses in between. The kit's fonts must be loaded.
     pub fn show(&self, commands: &mut Commands, entity: Entity, rows: Vec<Row>) {
-        let scenes = self.rows(rows);
-        commands.queue(move |world: &mut World| replace_rows(world, entity, scenes));
+        commands.replace_children(entity, self.rows(rows));
     }
 
     fn row(&self, cells: Row, background: Color) -> Box<dyn Scene> {
@@ -268,20 +267,6 @@ impl NeonTable {
             TableRow
             Children [ {cells} ]
         })
-    }
-}
-
-fn replace_rows(world: &mut World, table: Entity, scenes: Vec<Box<dyn Scene>>) {
-    let Ok(mut entity) = world.get_entity_mut(table) else {
-        return;
-    };
-    entity.despawn_related::<Children>();
-    // Spawned now, not queued: a queued scene list arrives a frame late.
-    match world.spawn_scene_list(scenes) {
-        Ok(rows) => {
-            world.entity_mut(table).add_children(&rows);
-        }
-        Err(error) => error!("could not spawn the table's rows: {error}"),
     }
 }
 

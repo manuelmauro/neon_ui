@@ -59,8 +59,7 @@ fn a_chart_draws_once_laid_out_and_again_on_new_data_or_size() {
 
     resize(&mut app, entity, Vec2::new(300.0, 200.0));
     app.update();
-    app.update();
-    // 2 markers and 3 labels.
+    // Drawn within the frame: 2 markers and 3 labels.
     assert_eq!(parts(&app, entity), 5);
     assert_eq!(
         app.world().get::<DrawnSize>(entity).unwrap().0,
@@ -69,11 +68,9 @@ fn a_chart_draws_once_laid_out_and_again_on_new_data_or_size() {
 
     *app.world_mut().get_mut::<NeonChart>(entity).unwrap() = chart(4);
     app.update();
-    app.update();
     assert_eq!(parts(&app, entity), 7, "the old drawing is replaced");
 
     resize(&mut app, entity, Vec2::new(150.0, 100.0));
-    app.update();
     app.update();
     assert_eq!(parts(&app, entity), 7);
     assert_eq!(
