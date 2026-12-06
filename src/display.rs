@@ -165,6 +165,9 @@ pub struct NeonTable {
     /// Written in the last column of the faint row shown when the table
     /// has no rows; the other columns show a dash.
     pub empty: String,
+    /// Short tables are padded with blank rows up to this many, so a paged
+    /// table keeps its height on its last page.
+    pub min_rows: usize,
 }
 
 impl NeonTable {
@@ -172,11 +175,18 @@ impl NeonTable {
         Self {
             columns: columns.into_iter().collect(),
             empty: String::new(),
+            min_rows: 0,
         }
     }
 
     pub fn empty(mut self, text: impl Into<String>) -> Self {
         self.empty = text.into();
+        self
+    }
+
+    /// Pads the table with blank rows up to `rows`, usually a page's worth.
+    pub fn min_rows(mut self, rows: usize) -> Self {
+        self.min_rows = rows;
         self
     }
 
@@ -187,7 +197,7 @@ impl NeonTable {
     }
 
     /// The table's children: the header, then `rows` striped, or the faint
-    /// row if there are none.
+    /// row if there are none, then blank rows up to [`Self::min_rows`].
     pub fn rows(&self, rows: Vec<Row>) -> Vec<Box<dyn Scene>> {
         let header = self
             .columns
@@ -217,15 +227,24 @@ impl NeonTable {
             };
             scenes.push(self.row(cells, stripe));
         }
+        // The header doesn't count; a blank row is as tall as a row of text.
+        while scenes.len() < self.min_rows + 1 {
+            let blank = self
+                .columns
+                .iter()
+                .map(|_| Self::cell("\u{a0}", Color::NONE))
+                .collect();
+            scenes.push(self.row(blank, Color::NONE));
+        }
         scenes
     }
 
-    /// Replaces the rows of the table on `entity`.
+    /// Replaces the rows of the table on `entity` in one go: the old rows
+    /// go and the new ones arrive in the same frame, so the table never
+    /// shows empty or collapses in between. The kit's fonts must be loaded.
     pub fn show(&self, commands: &mut Commands, entity: Entity, rows: Vec<Row>) {
-        commands
-            .entity(entity)
-            .despawn_related::<Children>()
-            .queue_spawn_related_scenes::<Children>(self.rows(rows));
+        let scenes = self.rows(rows);
+        commands.queue(move |world: &mut World| replace_rows(world, entity, scenes));
     }
 
     fn row(&self, cells: Row, background: Color) -> Box<dyn Scene> {
@@ -249,6 +268,20 @@ impl NeonTable {
             TableRow
             Children [ {cells} ]
         })
+    }
+}
+
+fn replace_rows(world: &mut World, table: Entity, scenes: Vec<Box<dyn Scene>>) {
+    let Ok(mut entity) = world.get_entity_mut(table) else {
+        return;
+    };
+    entity.despawn_related::<Children>();
+    // Spawned now, not queued: a queued scene list arrives a frame late.
+    match world.spawn_scene_list(scenes) {
+        Ok(rows) => {
+            world.entity_mut(table).add_children(&rows);
+        }
+        Err(error) => error!("could not spawn the table's rows: {error}"),
     }
 }
 

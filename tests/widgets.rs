@@ -296,10 +296,24 @@ fn a_table_shows_its_rows_or_the_empty_row() {
 
     let mut commands = app.world_mut().commands();
     table.show(&mut commands, entity, Vec::new());
-    app.update();
+    // Swapped as soon as the command runs, without waiting a frame, so
+    // the table is never drawn empty.
+    app.world_mut().flush();
     // The header and the empty row, whose last cell says so.
     assert_eq!(rows(&mut app), 2);
     let texts = texts(&mut app);
     assert!(texts.contains(&"none".to_string()), "{texts:?}");
     assert!(!texts.contains(&"80%".to_string()), "{texts:?}");
+    assert_eq!(app.world().get::<Children>(entity).unwrap().len(), 2);
+}
+
+#[test]
+fn a_short_page_is_padded_to_min_rows() {
+    let table = NeonTable::new([Column::new("N", 100.0)]).min_rows(5);
+    let one = || vec![vec![NeonTable::cell("3", theme::TEXT)]];
+    // The header, the row and four blank rows.
+    assert_eq!(table.rows(one()).len(), 6);
+    // Already a full page: nothing added.
+    let full: Vec<_> = (0..5).flat_map(|_| one()).collect();
+    assert_eq!(table.rows(full).len(), 6);
 }
