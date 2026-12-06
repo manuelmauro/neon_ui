@@ -1,5 +1,5 @@
-//! Layout building blocks: screen roots, modal panels, headers and
-//! callouts.
+//! Layout building blocks: screen roots, dividers, modal panels, headers
+//! and callouts.
 
 use bevy::{
     input_focus::tab_navigation::TabGroup,
@@ -22,6 +22,18 @@ pub fn screen_root() -> impl Scene {
             height: percent(100),
             flex_direction: FlexDirection::Column,
         }
+    }
+}
+
+/// A divider: a one-pixel line fading out to the right, between groups of
+/// controls.
+pub fn rule() -> impl Scene {
+    bsn! {
+        Node { width: percent(100), height: px(1) }
+        BackgroundGradient::from(LinearGradient::to_right(vec![
+            ColorStop::auto(theme::VIOLET.with_alpha(0.7)),
+            ColorStop::auto(theme::VIOLET.with_alpha(0.0)),
+        ]))
     }
 }
 

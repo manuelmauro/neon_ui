@@ -172,17 +172,6 @@ pub fn panel() -> impl Scene {
     }
 }
 
-/// A one-pixel line fading out to the right, between groups of controls.
-pub fn rule() -> impl Scene {
-    bsn! {
-        Node { width: percent(100), height: px(1) }
-        BackgroundGradient::from(LinearGradient::to_right(vec![
-            ColorStop::auto(VIOLET.with_alpha(0.7)),
-            ColorStop::auto(VIOLET.with_alpha(0.0)),
-        ]))
-    }
-}
-
 // ── skins: the animated look of interactive widgets ─────────────────
 
 /// How a widget looks in one interaction state.
