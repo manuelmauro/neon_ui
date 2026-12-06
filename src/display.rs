@@ -1,4 +1,5 @@
-//! Widgets that show a value without taking input: meters and stat tiles.
+//! Widgets that show values without taking input: meters, stat tiles and
+//! tables.
 
 use bevy::prelude::*;
 
@@ -123,6 +124,146 @@ impl NeonStat {
     }
 }
 
+/// A column of a [`NeonTable`]: its title and its share of the row.
+#[derive(Clone, Debug, Default, PartialEq, Reflect)]
+#[reflect(Clone, Default)]
+pub struct Column {
+    pub title: String,
+    /// The column's width, in percent of the table's.
+    pub width: f32,
+}
+
+impl Column {
+    pub fn new(title: impl Into<String>, width: f32) -> Self {
+        Self {
+            title: title.into(),
+            width,
+        }
+    }
+}
+
+/// The cells of one row of a [`NeonTable`], one per column.
+pub type Row = Vec<Box<dyn SceneList>>;
+
+/// A table: a header of faint column titles over striped rows, and a
+/// faint row when there are none. Its rows are its children, so the game
+/// fills it and refills it with [`NeonTable::rows`] or [`NeonTable::show`]:
+///
+/// ```ignore
+/// let table = NeonTable::new([Column::new("N", 20.0), Column::new("SCORE", 80.0)])
+///     .empty("no games");
+/// let rows = table.rows(vec![vec![NeonTable::cell("3", theme::TEXT), NeonTable::cell("80%", theme::TEXT)]]);
+/// commands.spawn_scene(bsn! { {table} Children [ {rows} ] });
+/// ```
+///
+/// A cell is any scene list, so a column can hold more than text.
+#[derive(Component, Clone, Debug, Default, PartialEq, Reflect)]
+#[reflect(Component, Clone, Default)]
+#[require(Node)]
+pub struct NeonTable {
+    pub columns: Vec<Column>,
+    /// Written in the last column of the faint row shown when the table
+    /// has no rows; the other columns show a dash.
+    pub empty: String,
+}
+
+impl NeonTable {
+    pub fn new(columns: impl IntoIterator<Item = Column>) -> Self {
+        Self {
+            columns: columns.into_iter().collect(),
+            empty: String::new(),
+        }
+    }
+
+    pub fn empty(mut self, text: impl Into<String>) -> Self {
+        self.empty = text.into();
+        self
+    }
+
+    /// A cell of text in the table's size.
+    pub fn cell(text: impl Into<String>, color: Color) -> Box<dyn SceneList> {
+        let text = text.into();
+        Box::new(bsn_list! { @theme::text(text, theme::FONT_SM, color) })
+    }
+
+    /// The table's children: the header, then `rows` striped, or the faint
+    /// row if there are none.
+    pub fn rows(&self, rows: Vec<Row>) -> Vec<Box<dyn Scene>> {
+        let header = self
+            .columns
+            .iter()
+            .map(|column| Self::cell(column.title.clone(), theme::TEXT_FAINT))
+            .collect();
+        let mut scenes = vec![self.row(header, Color::NONE)];
+        if rows.is_empty() {
+            let last = self.columns.len().saturating_sub(1);
+            let empty = (0..self.columns.len())
+                .map(|i| {
+                    let text = if i == last {
+                        self.empty.as_str()
+                    } else {
+                        "—"
+                    };
+                    Self::cell(text, theme::TEXT_FAINT)
+                })
+                .collect();
+            scenes.push(self.row(empty, Color::NONE));
+        }
+        for (i, cells) in rows.into_iter().enumerate() {
+            let stripe = if i % 2 == 0 {
+                theme::EDGE_FAINT.with_alpha(0.08)
+            } else {
+                Color::NONE
+            };
+            scenes.push(self.row(cells, stripe));
+        }
+        scenes
+    }
+
+    /// Replaces the rows of the table on `entity`.
+    pub fn show(&self, commands: &mut Commands, entity: Entity, rows: Vec<Row>) {
+        commands
+            .entity(entity)
+            .despawn_related::<Children>()
+            .queue_spawn_related_scenes::<Children>(self.rows(rows));
+    }
+
+    fn row(&self, cells: Row, background: Color) -> Box<dyn Scene> {
+        let cells: Vec<_> = cells
+            .into_iter()
+            .zip(self.columns.iter().map(|column| column.width))
+            .map(|(content, width)| {
+                bsn! {
+                    Node {
+                        flex_basis: percent(width),
+                        padding: UiRect::axes(px(4), px(5)),
+                        justify_content: JustifyContent::Center,
+                    }
+                    Children [ {content} ]
+                }
+            })
+            .collect();
+        Box::new(bsn! {
+            Node { align_items: AlignItems::Center }
+            BackgroundColor(background)
+            TableRow
+            Children [ {cells} ]
+        })
+    }
+}
+
+/// A row of a [`NeonTable`], the header included.
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct TableRow;
+
+/// Stacks a table's rows, whatever `Node` the table was given.
+fn stack_table_rows(insert: On<Insert<NeonTable>>, mut nodes: Query<&mut Node>) {
+    if let Ok(mut node) = nodes.get_mut(insert.entity) {
+        node.flex_direction = FlexDirection::Column;
+    }
+}
+
 pub(crate) struct DisplayPlugin;
 
 impl Plugin for DisplayPlugin {
@@ -132,6 +273,9 @@ impl Plugin for DisplayPlugin {
             .register_type::<MeterText>()
             .register_type::<MeterReadout>()
             .register_type::<NeonStat>()
+            .register_type::<NeonTable>()
+            .register_type::<TableRow>()
+            .add_observer(stack_table_rows)
             .add_systems(Update, update_meters);
     }
 }

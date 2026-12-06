@@ -8,14 +8,17 @@ condensed face (Rajdhani) and glows instead of drop shadows.
   dividers; `Skin`s, which ease widgets between their idle, hover, pressed
   and disabled looks; a fix for quick taps that would otherwise leave
   buttons stuck pressed.
-- `controls`: `NeonButton`, `NeonTextButton` and `NeonCheckbox`.
+- `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox` and
+  `NeonPager` (previous and next buttons around "page / pages"; it
+  triggers `PageChanged`).
 - `containers`: `screen_root` and `NeonModal`.
 - `chart`: `NeonChart`, 2D charts drawn with UI nodes (lines, steps and
   glowing markers over scaled axes), with scales, "nice" ticks and label
   formats.
 - `display`: `NeonMeter` (a label, a glowing bar filled to a value, and the
-  value as a percentage; a dash without one) and `NeonStat` (a large value
-  over a caption).
+  value as a percentage; a dash without one), `NeonStat` (a large value
+  over a caption) and `NeonTable` (faint column titles over striped rows
+  of any cell scenes, with a faint row when empty).
 - `focus`: focus rings for keyboard navigation.
 - `safe_area`: lays out `SafeAreaRoot`s inside the safe area on Android
   and iOS.
