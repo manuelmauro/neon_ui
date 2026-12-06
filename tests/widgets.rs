@@ -17,6 +17,7 @@ use neon_ui::{
     NeonUiPlugin,
     containers::NeonModal,
     controls::{NeonButton, NeonTextButton},
+    display::{MeterFill, MeterReadout, NeonMeter},
     theme::{self, OwnTextColor},
 };
 
@@ -182,4 +183,31 @@ fn text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own() {
         theme::KEY.idle.text
     );
     assert_eq!(world.get::<TextColor>(own).unwrap().0, kept);
+}
+
+#[test]
+fn a_meter_fills_to_its_value_and_follows_it() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonMeter { @label: "POSITION", value: { Some(0.8) } }
+    });
+    app.update();
+
+    let fill = find::<MeterFill>(&mut app);
+    let readout = find::<MeterReadout>(&mut app);
+    let world = app.world();
+    assert_eq!(world.get::<Node>(fill).unwrap().width, percent(80));
+    assert_eq!(world.get::<Text>(readout).unwrap().0, "80%");
+    assert_eq!(world.get::<TextColor>(readout).unwrap().0, theme::TEXT);
+
+    let meter = find::<NeonMeter>(&mut app);
+    app.world_mut().get_mut::<NeonMeter>(meter).unwrap().value = None;
+    app.update();
+    let world = app.world();
+    assert_eq!(world.get::<Node>(fill).unwrap().width, percent(0));
+    assert_eq!(world.get::<Text>(readout).unwrap().0, "—");
+    assert_eq!(
+        world.get::<TextColor>(readout).unwrap().0,
+        theme::TEXT_FAINT
+    );
 }

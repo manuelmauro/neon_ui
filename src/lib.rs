@@ -6,6 +6,7 @@
 //! - [`controls`]: buttons and checkboxes, as scene components with props.
 //! - [`containers`]: screen roots and modal panels.
 //! - [`chart`]: 2D charts (lines, steps, markers over scaled axes).
+//! - [`display`]: meters and stat tiles, which show a value.
 //! - [`focus`]: focus rings for keyboard navigation.
 //! - [`safe_area`]: keeps screen roots clear of notches and rounded corners
 //!   on phones.
@@ -32,6 +33,7 @@ use bevy::{
 pub mod chart;
 pub mod containers;
 pub mod controls;
+pub mod display;
 pub mod focus;
 pub mod safe_area;
 mod scale;
@@ -85,6 +87,7 @@ impl Plugin for NeonUiPlugin {
             controls::ControlsPlugin,
             containers::ContainersPlugin,
             chart::ChartPlugin,
+            display::DisplayPlugin,
             focus::FocusPlugin,
             safe_area::SafeAreaPlugin,
             scale::ScalePlugin {

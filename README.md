@@ -13,6 +13,9 @@ condensed face (Rajdhani) and glows instead of drop shadows.
 - `chart`: `NeonChart`, 2D charts drawn with UI nodes (lines, steps and
   glowing markers over scaled axes), with scales, "nice" ticks and label
   formats.
+- `display`: `NeonMeter` (a label, a glowing bar filled to a value, and the
+  value as a percentage; a dash without one) and `NeonStat` (a large value
+  over a caption).
 - `focus`: focus rings for keyboard navigation.
 - `safe_area`: lays out `SafeAreaRoot`s inside the safe area on Android
   and iOS.
