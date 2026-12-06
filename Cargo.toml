@@ -1,0 +1,27 @@
+[package]
+name = "neon_ui"
+version = "0.1.0"
+edition = "2024"
+description = "Neon-over-deep-space UI kit for Bevy games: theme, skinned widgets, safe area and UI scaling"
+# Not published yet: it lives next to its first game until its API settles.
+publish = false
+
+[dependencies]
+# Only what the kit itself uses, so it never turns features on for a game
+# (Cargo features add up across a build). Rendering is the game's choice.
+bevy = { workspace = true, features = [
+    "bevy_asset",
+    "bevy_log",
+    "bevy_picking",
+    "bevy_scene",
+    "bevy_state",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_ui_widgets",
+    "bevy_window",
+    "ui_picking",
+] }
+
+# The safe area on iOS is read from winit's window.
+[target.'cfg(target_os = "ios")'.dependencies]
+bevy = { workspace = true, features = ["bevy_winit"] }
