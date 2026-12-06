@@ -1,0 +1,255 @@
+//! A chart laid out in logical pixels: plain shapes, worked out without
+//! Bevy systems, then drawn with UI nodes.
+//!
+//! Data goes through three spaces: data units, a fraction of each axis
+//! (from its [`Scale`](super::Scale)), then pixels inside the chart's node,
+//! with y growing downwards.
+
+use bevy::{math::DVec2, prelude::*};
+
+use crate::chart::{Axis, Mark, NeonChart, Series, Side};
+
+/// Everything a chart draws, in logical pixels from its top left corner.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drawing {
+    /// Grid lines and series' lines, back to front.
+    pub segments: Vec<Segment>,
+    pub markers: Vec<Marker>,
+    pub labels: Vec<Label>,
+}
+
+/// A straight line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Segment {
+    pub from: Vec2,
+    pub to: Vec2,
+    pub width: f32,
+    pub color: Color,
+    pub glow: Option<(Color, f32)>,
+}
+
+/// A square marker.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Marker {
+    pub center: Vec2,
+    pub side: f32,
+    pub color: Color,
+    pub glow: Option<(Color, f32)>,
+}
+
+/// An axis label, beside the chart, at the height of its value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Label {
+    pub text: String,
+    pub side: Side,
+    pub y: f32,
+    pub color: Color,
+}
+
+/// Lays `chart` out in an area of `size`.
+pub fn layout(chart: &NeonChart, size: Vec2) -> Drawing {
+    let mut drawing = Drawing::default();
+    for axis in &chart.axes {
+        for value in axis.ticks.values(&axis.scale) {
+            let y = y_of(axis, value, size);
+            if let Some(color) = axis.grid {
+                drawing.segments.push(Segment {
+                    from: Vec2::new(0.0, y),
+                    to: Vec2::new(size.x, y),
+                    width: 1.0,
+                    color,
+                    glow: None,
+                });
+            }
+            drawing.labels.push(Label {
+                text: axis.format.format(value),
+                side: axis.side,
+                y,
+                color: axis.color,
+            });
+        }
+    }
+    for series in &chart.series {
+        let Some(axis) = chart.axis_on(series.side) else {
+            warn_once!(
+                "a chart series is drawn against a {:?} axis the chart lacks",
+                series.side
+            );
+            continue;
+        };
+        let points: Vec<Vec2> = series
+            .data
+            .iter()
+            .map(|&point| to_pixels(chart, axis, point, size))
+            .collect();
+        draw_series(&mut drawing, series, &points);
+    }
+    drawing
+}
+
+fn draw_series(drawing: &mut Drawing, series: &Series, points: &[Vec2]) {
+    let glow = (series.glow > 0.0).then(|| (series.glow_tint(), series.glow));
+    let segment = |from: Vec2, to: Vec2| Segment {
+        from,
+        to,
+        width: series.width,
+        color: series.color,
+        glow,
+    };
+    match series.mark {
+        Mark::Line => {
+            for pair in points.windows(2) {
+                drawing.segments.push(segment(pair[0], pair[1]));
+            }
+        }
+        Mark::Step => {
+            for pair in points.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                let corner = Vec2::new(b.x, a.y);
+                drawing.segments.push(segment(a, corner));
+                if corner != b {
+                    drawing.segments.push(segment(corner, b));
+                }
+            }
+        }
+        Mark::Points => {
+            let last = points.len().saturating_sub(1);
+            for (i, &center) in points.iter().enumerate() {
+                let side = match series.last_width {
+                    Some(width) if i == last => width,
+                    _ => series.width,
+                };
+                drawing.markers.push(Marker {
+                    center,
+                    side,
+                    color: series.color,
+                    glow,
+                });
+            }
+        }
+    }
+}
+
+fn to_pixels(chart: &NeonChart, axis: &Axis, point: DVec2, size: Vec2) -> Vec2 {
+    let x = chart.x.normalize(point.x) as f32 * size.x;
+    Vec2::new(x, y_of(axis, point.y, size))
+}
+
+fn y_of(axis: &Axis, value: f64, size: Vec2) -> f32 {
+    size.y * (1.0 - axis.scale.normalize(value) as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chart::{Format, Scale, Ticks};
+
+    const SIZE: Vec2 = Vec2::new(300.0, 200.0);
+
+    fn chart(series: Series) -> NeonChart {
+        NeonChart::new(Scale::linear(0.0, 2.0))
+            .axis(Axis::left(Scale::linear(0.0, 10.0)))
+            .series(series)
+    }
+
+    fn data(points: &[(f64, f64)]) -> Vec<DVec2> {
+        points.iter().map(|&(x, y)| DVec2::new(x, y)).collect()
+    }
+
+    #[test]
+    fn data_lands_inside_the_area_with_higher_values_higher_up() {
+        let drawing = layout(
+            &chart(Series::points(data(&[(0.0, 0.0), (2.0, 10.0)]))),
+            SIZE,
+        );
+        let centers: Vec<_> = drawing.markers.iter().map(|m| m.center).collect();
+        assert_eq!(centers, vec![Vec2::new(0.0, 200.0), Vec2::new(300.0, 0.0)]);
+    }
+
+    #[test]
+    fn a_line_joins_neighbouring_points() {
+        let drawing = layout(
+            &chart(Series::line(data(&[(0.0, 0.0), (1.0, 5.0), (2.0, 5.0)]))),
+            SIZE,
+        );
+        assert_eq!(drawing.segments.len(), 2);
+        assert_eq!(drawing.segments[0].to, Vec2::new(150.0, 100.0));
+    }
+
+    #[test]
+    fn a_step_goes_across_then_up_and_skips_flat_risers() {
+        let drawing = layout(
+            &chart(Series::step(data(&[(0.0, 0.0), (1.0, 0.0), (2.0, 10.0)]))),
+            SIZE,
+        );
+        let ends: Vec<_> = drawing.segments.iter().map(|s| (s.from, s.to)).collect();
+        assert_eq!(
+            ends,
+            vec![
+                (Vec2::new(0.0, 200.0), Vec2::new(150.0, 200.0)),
+                (Vec2::new(150.0, 200.0), Vec2::new(300.0, 200.0)),
+                (Vec2::new(300.0, 200.0), Vec2::new(300.0, 0.0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_last_marker_can_stand_out() {
+        let series = Series::points(data(&[(0.0, 1.0), (1.0, 2.0)]))
+            .width(7.0)
+            .emphasize_last(12.0);
+        let sides: Vec<_> = layout(&chart(series), SIZE)
+            .markers
+            .iter()
+            .map(|m| m.side)
+            .collect();
+        assert_eq!(sides, vec![7.0, 12.0]);
+    }
+
+    #[test]
+    fn a_single_point_on_a_flat_scale_is_centred() {
+        let mut chart = chart(Series::points(data(&[(0.0, 5.0)])));
+        chart.x = Scale::linear(0.0, 0.0);
+        let drawing = layout(&chart, SIZE);
+        assert_eq!(drawing.markers[0].center, Vec2::new(150.0, 100.0));
+    }
+
+    #[test]
+    fn ticks_label_both_axes_and_grid_lines_only_where_asked() {
+        let chart = NeonChart::new(Scale::linear(0.0, 1.0))
+            .axis(
+                Axis::left(Scale::linear(1.0, 3.0))
+                    .ticks(Ticks::Step(1.0))
+                    .grid(Color::WHITE),
+            )
+            .axis(
+                Axis::right(Scale::linear(0.0, 100.0))
+                    .ticks(Ticks::Nice(3))
+                    .format(Format::percent()),
+            );
+        let drawing = layout(&chart, SIZE);
+        let labels: Vec<_> = drawing
+            .labels
+            .iter()
+            .map(|l| (l.text.as_str(), l.side, l.y))
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                ("1", Side::Left, 200.0),
+                ("2", Side::Left, 100.0),
+                ("3", Side::Left, 0.0),
+                ("0%", Side::Right, 200.0),
+                ("50%", Side::Right, 100.0),
+                ("100%", Side::Right, 0.0),
+            ]
+        );
+        assert_eq!(drawing.segments.len(), 3, "a grid line per left tick");
+    }
+
+    #[test]
+    fn a_series_without_its_axis_is_left_out() {
+        let series = Series::line(data(&[(0.0, 1.0), (1.0, 2.0)])).on(Side::Right);
+        assert!(layout(&chart(series), SIZE).segments.is_empty());
+    }
+}
