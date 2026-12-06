@@ -10,13 +10,18 @@ use bevy::{
     prelude::*,
     scene::ScenePlugin,
     ui::{InteractionDisabled, UiScale},
-    ui_widgets::{Activate, ModalDialog, ModalDialogBarrier, ModalDialogPlugin, RequestClose},
+    ui_widgets::{
+        Activate, ModalDialog, ModalDialogBarrier, ModalDialogPlugin, RequestClose, ValueChange,
+    },
     window::SystemCursorIcon,
 };
 use neon_ui::{
     NeonUiPlugin,
     containers::NeonModal,
-    controls::{NeonButton, NeonPager, NeonTextButton, PageChanged, PagerLabel, PagerStep},
+    controls::{
+        NeonButton, NeonPager, NeonStepper, NeonTextButton, PageChanged, PagerLabel, PagerStep,
+        StepperKey, StepperValue,
+    },
     display::{
         BarFill, Column, Dot, MeterReadout, NeonBar, NeonDots, NeonMeter, NeonStat, NeonTable,
         StatValue, TableRow,
@@ -392,4 +397,54 @@ fn dots_light_the_current_step() {
     app.world_mut().get_mut::<NeonDots>(dots).unwrap().current = 2;
     app.update();
     assert_eq!(lit(&mut app), vec![2]);
+}
+
+/// Applies a stepper's change, as a game's observer would.
+fn accept_step(change: On<ValueChange<i64>>, mut steppers: Query<&mut NeonStepper>) {
+    steppers.get_mut(change.source).unwrap().value = change.value;
+}
+
+fn step(app: &mut App, key: StepperKey) {
+    let button = app
+        .world_mut()
+        .query::<(Entity, &StepperKey)>()
+        .iter(app.world())
+        .find(|(_, k)| **k == key)
+        .unwrap()
+        .0;
+    app.world_mut().trigger(Activate { entity: button });
+    app.update();
+}
+
+fn disabled_keys(app: &mut App) -> Vec<StepperKey> {
+    app.world_mut()
+        .query_filtered::<&StepperKey, With<InteractionDisabled>>()
+        .iter(app.world())
+        .copied()
+        .collect()
+}
+
+#[test]
+fn a_stepper_steps_within_its_range() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonStepper { @suffix: "-BACK", value: 1, min: 1, max: 2 }
+        on(accept_step)
+    });
+    app.update();
+    let text = find::<StepperValue>(&mut app);
+    assert_eq!(app.world().get::<Text>(text).unwrap().0, "1-BACK");
+    assert_eq!(disabled_keys(&mut app), vec![StepperKey::Down]);
+
+    // Already at the bottom: nothing changes.
+    step(&mut app, StepperKey::Down);
+    assert_eq!(app.world().get::<Text>(text).unwrap().0, "1-BACK");
+
+    step(&mut app, StepperKey::Up);
+    assert_eq!(app.world().get::<Text>(text).unwrap().0, "2-BACK");
+    assert_eq!(disabled_keys(&mut app), vec![StepperKey::Up]);
+
+    // At the top: nothing changes.
+    step(&mut app, StepperKey::Up);
+    assert_eq!(app.world().get::<Text>(text).unwrap().0, "2-BACK");
 }

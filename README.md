@@ -8,9 +8,10 @@ condensed face (Rajdhani) and glows instead of drop shadows.
   dividers; `Skin`s, which ease widgets between their idle, hover, pressed
   and disabled looks; a fix for quick taps that would otherwise leave
   buttons stuck pressed.
-- `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox` and
-  `NeonPager` (previous and next buttons around "page / pages"; it
-  triggers `PageChanged`).
+- `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox`, `NeonPager`
+  (previous and next buttons around "page / pages"; it triggers
+  `PageChanged`) and `NeonStepper` (a whole number between − and + keys,
+  kept within a range; it triggers `ValueChange<i64>`).
 - `containers`: `screen_root`, `NeonModal`, `NeonHeader` (a caption on the
   left, anything on the right) and `NeonCallout` (a row with a coloured
   stripe on its left, for cases or rules told apart by colour).
