@@ -4,17 +4,18 @@ A UI kit for [Bevy] 0.20 games, extracted from nback: neon over deep space,
 with square corners, hairline frames with a thick accent stripe, a
 condensed face (Rajdhani) and glows instead of drop shadows.
 
-- `theme`: palette, typography and spacing tokens; text, panels and
-  dividers; `Skin`s, which ease widgets between their idle, hover, pressed
-  and disabled looks; a fix for quick taps that would otherwise leave
+- `theme`: palette, typography and spacing tokens; text and panels;
+  `Skin`s, which ease widgets between their idle, hover, pressed and
+  disabled looks; a fix for quick taps that would otherwise leave
   buttons stuck pressed.
 - `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox`, `NeonPager`
   (previous and next buttons around "page / pages"; it triggers
   `PageChanged`) and `NeonStepper` (a whole number between − and + keys,
   kept within a range; it triggers `ValueChange<i64>`).
-- `containers`: `screen_root`, `NeonModal`, `NeonHeader` (a caption on the
-  left, anything on the right) and `NeonCallout` (a row with a coloured
-  stripe on its left, for cases or rules told apart by colour).
+- `containers`: `screen_root`, `rule` (a divider), `NeonModal`,
+  `NeonHeader` (a caption on the left, anything on the right) and
+  `NeonCallout` (a row with a coloured stripe on its left, for cases or
+  rules told apart by colour).
 - `chart`: `NeonChart`, 2D charts drawn with UI nodes (lines, steps and
   glowing markers over scaled axes), with scales, "nice" ticks and label
   formats; `NeonLegend`, a swatch and caption per series.
