@@ -5,6 +5,7 @@
 //!   taps that would leave buttons stuck pressed).
 //! - [`controls`]: buttons and checkboxes, as scene components with props.
 //! - [`containers`]: screen roots and modal panels.
+//! - [`chart`]: 2D charts (lines, steps, markers over scaled axes).
 //! - [`focus`]: focus rings for keyboard navigation.
 //! - [`safe_area`]: keeps screen roots clear of notches and rounded corners
 //!   on phones.
@@ -28,6 +29,7 @@ use bevy::{
     prelude::*,
 };
 
+pub mod chart;
 pub mod containers;
 pub mod controls;
 pub mod focus;
@@ -66,8 +68,8 @@ impl PluginGroup for NeonUiPlugins {
     }
 }
 
-/// The kit alone: fonts, skins, controls, focus rings, the safe area and UI
-/// scaling. Usually added through [`NeonUiPlugins`].
+/// The kit alone: fonts, skins, controls, charts, focus rings, the safe area
+/// and UI scaling. Usually added through [`NeonUiPlugins`].
 pub struct NeonUiPlugin {
     /// The window size, in logical pixels, that the UI's `Val::Px` values
     /// are authored for. The UI is scaled uniformly to fit the window.
@@ -82,6 +84,7 @@ impl Plugin for NeonUiPlugin {
             theme::ThemePlugin,
             controls::ControlsPlugin,
             containers::ContainersPlugin,
+            chart::ChartPlugin,
             focus::FocusPlugin,
             safe_area::SafeAreaPlugin,
             scale::ScalePlugin {

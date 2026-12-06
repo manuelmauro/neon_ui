@@ -10,6 +10,9 @@ condensed face (Rajdhani) and glows instead of drop shadows.
   buttons stuck pressed.
 - `controls`: `NeonButton`, `NeonTextButton` and `NeonCheckbox`.
 - `containers`: `screen_root` and `NeonModal`.
+- `chart`: `NeonChart`, 2D charts drawn with UI nodes (lines, steps and
+  glowing markers over scaled axes), with scales, "nice" ticks and label
+  formats.
 - `focus`: focus rings for keyboard navigation.
 - `safe_area`: lays out `SafeAreaRoot`s inside the safe area on Android
   and iOS.
@@ -74,6 +77,38 @@ palette, as nback does in `src/style.rs`.
   ```rust
   neon_ui::export_android_safe_area!(Java_com_example_game_MainActivity_setSafeArea);
   ```
+
+## Charts
+
+A `NeonChart` holds a horizontal scale, up to one vertical `Axis` per side
+and a list of `Series`, all in data units, and redraws whenever its data
+or its laid-out size changes:
+
+```rust
+use neon_ui::chart::{Axis, Format, NeonChart, Scale, Series, Side, Ticks};
+
+let scores: Vec<DVec2> = (0..10).map(|i| DVec2::new(i as f64, 50.0 + 4.0 * i as f64)).collect();
+let chart = NeonChart::new(Scale::linear(0.0, 9.0))
+    .axis(
+        Axis::right(Scale::linear(0.0, 100.0))
+            .ticks(Ticks::Nice(3))
+            .format(Format::percent())
+            .color(theme::MINT),
+    )
+    .series(Series::line(scores.clone()).on(Side::Right).color(theme::MINT).width(1.5))
+    .series(Series::points(scores).on(Side::Right).color(theme::MINT).width(7.0).emphasize_last(12.0));
+
+commands.spawn_scene(bsn! {
+    chart
+    Node { width: percent(100), height: px(240) }
+});
+```
+
+Axis labels sit just outside the chart's node, so leave about 30 logical
+pixels for them on each side that has an axis. A series is drawn against
+the axis on its side; one whose side has no axis is left out. Bars,
+categorical or logarithmic axes, x-axis labels and hover come when a chart
+needs them.
 
 ## Bevy features
 
