@@ -31,6 +31,7 @@ use bevy::{
 };
 
 pub mod chart;
+mod children;
 pub mod containers;
 pub mod controls;
 pub mod display;
