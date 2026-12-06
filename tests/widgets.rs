@@ -17,7 +17,10 @@ use neon_ui::{
     NeonUiPlugin,
     containers::NeonModal,
     controls::{NeonButton, NeonPager, NeonTextButton, PageChanged, PagerLabel, PagerStep},
-    display::{Column, MeterFill, MeterReadout, NeonMeter, NeonTable, TableRow},
+    display::{
+        BarFill, Column, Dot, MeterReadout, NeonBar, NeonDots, NeonMeter, NeonStat, NeonTable,
+        StatValue, TableRow,
+    },
     theme::{self, OwnTextColor},
 };
 
@@ -193,7 +196,7 @@ fn a_meter_fills_to_its_value_and_follows_it() {
     });
     app.update();
 
-    let fill = find::<MeterFill>(&mut app);
+    let fill = find::<BarFill>(&mut app);
     let readout = find::<MeterReadout>(&mut app);
     let world = app.world();
     assert_eq!(world.get::<Node>(fill).unwrap().width, percent(80));
@@ -316,4 +319,77 @@ fn a_short_page_is_padded_to_min_rows() {
     // Already a full page: nothing added.
     let full: Vec<_> = (0..5).flat_map(|_| one()).collect();
     assert_eq!(table.rows(full).len(), 6);
+}
+
+#[test]
+fn a_bar_follows_its_value_and_colours() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonBar { value: 0.25 }
+    });
+    app.update();
+    let fill = find::<BarFill>(&mut app);
+    assert_eq!(app.world().get::<Node>(fill).unwrap().width, percent(25));
+
+    let bar = find::<NeonBar>(&mut app);
+    *app.world_mut().get_mut::<NeonBar>(bar).unwrap() = NeonBar {
+        value: 0.9,
+        color: theme::MAGENTA,
+        glow: theme::GLOW_MAGENTA,
+    };
+    app.update();
+    let world = app.world();
+    assert_eq!(world.get::<Node>(fill).unwrap().width, percent(90));
+    assert_eq!(
+        world.get::<BackgroundColor>(fill).unwrap().0,
+        theme::MAGENTA
+    );
+    assert_eq!(
+        world.get::<BoxShadow>(fill).unwrap().0[0].color,
+        theme::GLOW_MAGENTA
+    );
+}
+
+#[test]
+fn a_stat_writes_its_value_and_follows_it() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonStat { value: {"1/24".to_string()}, @caption: "ROUND", @caption_above: true }
+    });
+    app.update();
+    let value = find::<StatValue>(&mut app);
+    assert_eq!(app.world().get::<Text>(value).unwrap().0, "1/24");
+    let stat = find::<NeonStat>(&mut app);
+    assert_eq!(
+        app.world().get::<Node>(stat).unwrap().flex_direction,
+        FlexDirection::ColumnReverse,
+        "the caption goes on top"
+    );
+
+    app.world_mut().get_mut::<NeonStat>(stat).unwrap().value = "2/24".into();
+    app.update();
+    assert_eq!(app.world().get::<Text>(value).unwrap().0, "2/24");
+}
+
+#[test]
+fn dots_light_the_current_step() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonDots { @count: 3, current: 1 }
+    });
+    app.update();
+    let lit = |app: &mut App| -> Vec<usize> {
+        app.world_mut()
+            .query::<(&Dot, &BackgroundColor)>()
+            .iter(app.world())
+            .filter(|(_, color)| color.0 == theme::MINT)
+            .map(|(dot, _)| dot.index)
+            .collect()
+    };
+    assert_eq!(lit(&mut app), vec![1]);
+
+    let dots = find::<NeonDots>(&mut app);
+    app.world_mut().get_mut::<NeonDots>(dots).unwrap().current = 2;
+    app.update();
+    assert_eq!(lit(&mut app), vec![2]);
 }

@@ -40,7 +40,66 @@ impl Plugin for ChartPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<NeonChart>()
             .register_type::<DrawnSize>()
+            .register_type::<NeonLegend>()
             .add_systems(Update, redraw_charts);
+    }
+}
+
+/// A chart's key: a glowing swatch and a caption for each series, in a
+/// centred row.
+///
+/// ```ignore
+/// bsn! { @NeonLegend { @entries: vec![LegendEntry::new("LEVEL", theme::VIOLET)] } }
+/// ```
+#[derive(SceneComponent, Clone, Debug, Default, Reflect)]
+#[scene(NeonLegendProps)]
+#[reflect(Component, Clone, Default)]
+pub struct NeonLegend;
+
+/// One series in a [`NeonLegend`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct LegendEntry {
+    pub label: String,
+    pub color: Color,
+}
+
+impl LegendEntry {
+    pub fn new(label: impl Into<String>, color: Color) -> Self {
+        Self {
+            label: label.into(),
+            color,
+        }
+    }
+}
+
+/// Props of a [`NeonLegend`].
+#[derive(Default)]
+pub struct NeonLegendProps {
+    pub entries: Vec<LegendEntry>,
+}
+
+impl NeonLegend {
+    fn scene(props: NeonLegendProps) -> impl Scene {
+        let entries: Vec<_> = props
+            .entries
+            .into_iter()
+            .map(|LegendEntry { label, color }| {
+                bsn! {
+                    Node { align_items: AlignItems::Center, column_gap: px(8) }
+                    Children [
+                        Node { width: px(14), height: px(4) }
+                        BackgroundColor(color)
+                        BoxShadow::new(color.with_alpha(0.6), px(0), px(0), px(0), px(8))
+                        --
+                        @theme::caption(label)
+                    ]
+                }
+            })
+            .collect();
+        bsn! {
+            Node { justify_content: JustifyContent::Center, column_gap: px(28) }
+            Children [ {entries} ]
+        }
     }
 }
 
