@@ -12,13 +12,15 @@
 use bevy::prelude::*;
 
 /// A full-screen UI root that should stay inside the safe area.
-#[derive(Component, Clone, Default)]
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
 pub struct SafeAreaRoot;
 
 pub(crate) struct SafeAreaPlugin;
 
 impl Plugin for SafeAreaPlugin {
     fn build(&self, app: &mut App) {
+        app.register_type::<SafeAreaRoot>();
         #[cfg(any(target_os = "android", target_os = "ios"))]
         app.init_resource::<SafeAreaPx>()
             .init_resource::<AppliedInsets>()
@@ -28,8 +30,6 @@ impl Plugin for SafeAreaPlugin {
                     .chain()
                     .before(bevy::ui::UiSystems::Layout),
             );
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let _ = app;
     }
 }
 

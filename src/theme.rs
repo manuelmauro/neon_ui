@@ -8,23 +8,18 @@
 
 use bevy::{
     color::Mix,
+    ecs::system::SystemParam,
     input::touch::{TouchInput, TouchPhase},
-    input_focus::{
-        InputFocus, InputFocusVisible,
-        tab_navigation::{TabIndex, TabNavigationPlugin},
-    },
-    picking::{
-        cursor::{CursorIconPlugin, EntityCursor},
-        events::PointerPress,
-        hover::Hovered,
-        pointer::PointerId,
-    },
+    input_focus::{InputFocus, InputFocusVisible, tab_navigation::TabIndex},
+    picking::{cursor::EntityCursor, events::PointerPress, hover::Hovered, pointer::PointerId},
     prelude::*,
     text::{FontSourceTemplate, LetterSpacing},
-    ui::Pressed,
-    ui_widgets::{ActivateOnPress, Button},
+    ui::{InteractionDisabled, Pressed},
+    ui_widgets::Button,
     window::SystemCursorIcon,
 };
+
+use crate::focus::FocusIndicator;
 
 /// Body face. Embedded by [`crate::NeonUiPlugin`].
 pub const FONT: &str = "embedded://neon_ui/fonts/Rajdhani-SemiBold.ttf";
@@ -88,13 +83,13 @@ pub const TRACK: Color = rgba(157, 123, 255, 0.12);
 
 // ── typography and spacing ──────────────────────────────────────────
 
-pub const FONT_XS: f32 = 16.0;
-pub const FONT_SM: f32 = 20.0;
-pub const FONT_MD: f32 = 24.0;
-pub const FONT_LG: f32 = 28.0;
-pub const FONT_XL: f32 = 34.0;
-pub const FONT_2XL: f32 = 44.0;
-pub const FONT_3XL: f32 = 64.0;
+pub const FONT_XS: FontSize = FontSize::Px(16.0);
+pub const FONT_SM: FontSize = FontSize::Px(20.0);
+pub const FONT_MD: FontSize = FontSize::Px(24.0);
+pub const FONT_LG: FontSize = FontSize::Px(28.0);
+pub const FONT_XL: FontSize = FontSize::Px(34.0);
+pub const FONT_2XL: FontSize = FontSize::Px(44.0);
+pub const FONT_3XL: FontSize = FontSize::Px(64.0);
 
 pub const SP_XS: Val = Val::Px(4.0);
 pub const SP_SM: Val = Val::Px(8.0);
@@ -103,34 +98,56 @@ pub const SP_LG: Val = Val::Px(24.0);
 pub const SP_XL: Val = Val::Px(32.0);
 
 /// A text node in the body face.
-pub fn text(content: impl Into<String>, size: f32, color: Color) -> impl Scene {
-    styled_text(content.into(), FONT, size, 0.5, color)
+pub fn text(content: impl Into<String>, size: FontSize, color: Color) -> impl Scene {
+    styled_text(content.into(), FONT, size, LetterSpacing::Px(0.5), color)
 }
 
 /// A text node in the display face, spaced out like a label on a console.
-pub fn display(content: impl Into<String>, size: f32, color: Color) -> impl Scene {
-    styled_text(content.into(), FONT_DISPLAY, size, size * 0.08, color)
+pub fn display(content: impl Into<String>, size: FontSize, color: Color) -> impl Scene {
+    styled_text(
+        content.into(),
+        FONT_DISPLAY,
+        size,
+        tracking(size, 0.08),
+        color,
+    )
 }
 
 /// A small spaced-out caption above a group of controls.
 pub fn caption(content: impl Into<String>) -> impl Scene {
-    styled_text(content.into(), FONT_DISPLAY, FONT_XS, 3.0, TEXT_MUTED)
+    styled_text(
+        content.into(),
+        FONT_DISPLAY,
+        FONT_XS,
+        LetterSpacing::Px(3.0),
+        TEXT_MUTED,
+    )
+}
+
+/// Letter spacing of `em` times the font size. Only pixel and rem sizes
+/// can be followed; viewport-relative sizes get no extra spacing.
+fn tracking(size: FontSize, em: f32) -> LetterSpacing {
+    match size {
+        FontSize::Px(px) => LetterSpacing::Px(px * em),
+        FontSize::Rem(rem) => LetterSpacing::Rem(rem * em),
+        _ => LetterSpacing::Px(0.0),
+    }
 }
 
 fn styled_text(
     content: String,
     font: &'static str,
-    size: f32,
-    spacing: f32,
+    size: FontSize,
+    spacing: LetterSpacing,
     color: Color,
 ) -> impl Scene {
     bsn! {
         Text(content)
         TextFont {
             font: FontSourceTemplate::Handle(font),
-            font_size: FontSize::Px(size),
+            font_size: size,
         }
-        LetterSpacing::Px(spacing)
+        spacing
         TextColor(color)
     }
 }
@@ -169,13 +186,15 @@ pub fn rule() -> impl Scene {
 // ── skins: the animated look of interactive widgets ─────────────────
 
 /// How a widget looks in one interaction state.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 pub struct Look {
     pub fill: Color,
     /// The hairline frame.
     pub edge: Color,
     /// The thick stripe on the left edge.
     pub stripe: Color,
+    /// Text anywhere inside the widget, except under [`OwnTextColor`] or
+    /// another skinned widget.
     pub text: Color,
     pub glow: Color,
     /// How far the widget slides right, in logical pixels.
@@ -208,14 +227,16 @@ impl Look {
     }
 }
 
-/// The looks of a widget at rest, under the pointer and pressed. Widgets
-/// ease between them; see [`animate_skins`].
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+/// The looks of a widget at rest, under the pointer, pressed, and while
+/// [`InteractionDisabled`]. Widgets ease between them.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Component, Clone, Default)]
 #[require(SkinState)]
 pub struct Skin {
     pub idle: Look,
     pub hover: Look,
     pub press: Look,
+    pub disabled: Look,
 }
 
 impl Default for Skin {
@@ -225,8 +246,10 @@ impl Default for Skin {
 }
 
 impl Skin {
-    fn pick(&self, pressed: bool, hovered: bool) -> Look {
-        if pressed {
+    fn pick(&self, disabled: bool, pressed: bool, hovered: bool) -> Look {
+        if disabled {
+            self.disabled
+        } else if pressed {
             self.press
         } else if hovered {
             self.hover
@@ -237,8 +260,25 @@ impl Skin {
 }
 
 /// The look currently on screen, between two [`Skin`] looks while easing.
-#[derive(Component, Clone, Copy, Default)]
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
 pub struct SkinState(Option<Look>);
+
+/// Keeps the text colour of this entity and everything under it, instead of
+/// taking the text colour of the [`Skin`] around it.
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct OwnTextColor;
+
+/// A widget that can't be used right now: faded, flat and still.
+pub const DISABLED: Look = Look {
+    fill: FILL_IDLE,
+    edge: EDGE_FAINT,
+    stripe: VIOLET_DIM,
+    text: TEXT_FAINT,
+    glow: NO_GLOW,
+    nudge: 0.0,
+};
 
 const ROW_HOVER: Look = Look {
     fill: FILL_HOVER,
@@ -265,6 +305,7 @@ pub const ROW: Skin = Skin {
         fill: FILL_PRESS,
         ..ROW_HOVER
     },
+    disabled: DISABLED,
 };
 
 /// The action a screen leads to: a magenta slab.
@@ -293,6 +334,7 @@ pub const ROW_ACCENT: Skin = Skin {
         glow: GLOW_MINT,
         nudge: 10.0,
     },
+    disabled: DISABLED,
 };
 
 /// A small square control (steppers, pagination): lights up, doesn't move.
@@ -306,6 +348,7 @@ pub const KEY: Skin = Skin {
         nudge: 0.0,
         ..ROW.press
     },
+    disabled: DISABLED,
 };
 
 /// A checked checkbox.
@@ -320,6 +363,7 @@ pub const TOGGLE_ON: Skin = Skin {
     },
     hover: KEY.hover,
     press: KEY.press,
+    disabled: DISABLED,
 };
 
 /// An unchecked checkbox.
@@ -334,12 +378,19 @@ pub const TOGGLE_OFF: Skin = Skin {
     },
     hover: KEY.hover,
     press: KEY.press,
+    disabled: DISABLED,
 };
 
-/// Pointer cursor, keyboard focusability and focus ring shared by all
-/// interactive widgets.
+/// Marks a widget made with [`interactive`].
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct Interactive;
+
+/// Pointer cursor (a "not allowed" one while [`InteractionDisabled`]),
+/// keyboard focusability and focus ring shared by all interactive widgets.
 pub fn interactive() -> impl Scene {
     bsn! {
+        Interactive
         EntityCursor::System(SystemCursorIcon::Pointer)
         TabIndex(0)
         FocusIndicator
@@ -367,45 +418,44 @@ pub fn skinned(skin: Skin) -> impl Scene {
     }
 }
 
-/// Turns a UI node into a skinned button with its content centred: the
-/// headless widget (which inserts/removes [`Pressed`] and triggers
-/// `Activate`) plus hover tracking. Size it with a `Node` patch.
-/// Buttons activate on press-down, so attach actions with
-/// `on(|activate: On<Activate>, ...| ...)`.
-pub fn button(skin: Skin) -> impl Scene {
-    bsn! {
-        @interactive()
-        @skinned(skin)
-        Button
-        ActivateOnPress
-        Node {
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-        }
-    }
-}
-
-/// A skinned [`button`] labelled in the display face, the label coloured
-/// by the skin.
-pub fn text_button(label: impl Into<String>, skin: Skin, font_size: f32) -> impl Scene {
-    let label = label.into();
-    let color = skin.idle.text;
-    bsn! {
-        @button(skin)
-        Children [ @display(label, font_size, color) ]
-    }
-}
-
-/// Registers cursor icons, tab navigation, focus rings and skin easing.
+/// Registers skin easing, the disabled cursor and the fix for quick taps.
 pub(crate) struct ThemePlugin;
 
 impl Plugin for ThemePlugin {
     fn build(&self, app: &mut App) {
-        // Pointer-click focus comes with `UiWidgetsPlugins` (part of `DefaultPlugins`).
-        app.add_plugins((CursorIconPlugin, TabNavigationPlugin))
+        app.register_type::<Skin>()
+            .register_type::<SkinState>()
+            .register_type::<OwnTextColor>()
+            .register_type::<Interactive>()
             .add_observer(track_touch_presses)
-            .add_systems(Update, (release_touch_presses, animate_skins).chain())
-            .add_systems(PostUpdate, update_focus_outlines);
+            .add_observer(show_disabled_cursor)
+            .add_observer(show_enabled_cursor)
+            .add_systems(Update, (release_touch_presses, animate_skins).chain());
+    }
+}
+
+fn show_disabled_cursor(
+    add: On<Add<InteractionDisabled>>,
+    widgets: Query<(), With<Interactive>>,
+    mut commands: Commands,
+) {
+    if widgets.contains(add.entity) {
+        commands
+            .entity(add.entity)
+            .insert(EntityCursor::System(SystemCursorIcon::NotAllowed));
+    }
+}
+
+fn show_enabled_cursor(
+    remove: On<Remove<InteractionDisabled>>,
+    widgets: Query<(), With<Interactive>>,
+    mut commands: Commands,
+) {
+    if widgets.contains(remove.entity) {
+        // The widget may be on its way out.
+        commands
+            .entity(remove.entity)
+            .try_insert(EntityCursor::System(SystemCursorIcon::Pointer));
     }
 }
 
@@ -450,35 +500,6 @@ fn release_touch_presses(
     }
 }
 
-/// Marks a widget that shows a focus ring while it has keyboard focus.
-#[derive(Component, Clone, Default)]
-pub struct FocusIndicator;
-
-/// Outlines the focused widget while focus is visible (i.e. after keyboard
-/// navigation; pointer presses hide it again).
-fn update_focus_outlines(
-    mut commands: Commands,
-    focus: Res<InputFocus>,
-    focus_visible: Res<InputFocusVisible>,
-    indicators: Query<Entity, With<FocusIndicator>>,
-) {
-    if !focus.is_changed() && !focus_visible.is_changed() {
-        return;
-    }
-    let focused = focus.get().filter(|_| focus_visible.0);
-    for entity in &indicators {
-        if focused == Some(entity) {
-            commands.entity(entity).insert(Outline {
-                width: px(2),
-                offset: px(3),
-                color: FOCUS_RING,
-            });
-        } else {
-            commands.entity(entity).remove::<Outline>();
-        }
-    }
-}
-
 /// How fast widgets ease towards their target look (per second; the
 /// remaining difference shrinks by `e^-rate` each second).
 const SKIN_EASE_RATE: f32 = 24.0;
@@ -489,19 +510,19 @@ type SkinQuery<'w> = (
     &'w mut SkinState,
     Option<&'w Hovered>,
     Has<Pressed>,
+    Has<InteractionDisabled>,
     &'w mut BackgroundColor,
     &'w mut BorderColor,
     &'w mut BoxShadow,
     &'w mut UiTransform,
-    Option<&'w Children>,
 );
 
 /// Eases every skinned widget towards the look of its interaction state and
-/// colours its text children to match.
+/// colours the text inside it to match.
 fn animate_skins(
     time: Res<Time>,
     mut widgets: Query<SkinQuery>,
-    mut texts: Query<&mut TextColor>,
+    mut texts: SkinTexts,
     focus: Res<InputFocus>,
     focus_visible: Res<InputFocusVisible>,
 ) {
@@ -514,15 +535,15 @@ fn animate_skins(
             mut state,
             hovered,
             pressed,
+            disabled,
             mut bg,
             mut border,
             mut shadow,
             mut transform,
-            children,
         ) = item;
         // Keyboard focus looks like hover, so the keyboard user sees where they are.
         let hovered = hovered.is_some_and(|h| h.get()) || focused == Some(entity);
-        let target = skin.pick(pressed, hovered);
+        let target = skin.pick(disabled, pressed, hovered);
         let look = match state.0 {
             Some(current) if current == target => continue,
             Some(current) if current.distance(&target) > 0.002 => current.mix(&target, t),
@@ -541,10 +562,37 @@ fn animate_skins(
             style.color = look.glow;
         }
         transform.translation.x = px(look.nudge);
-        for child in children.into_iter().flatten() {
-            if let Ok(mut color) = texts.get_mut(*child) {
-                color.0 = look.text;
+        texts.paint(entity, look.text);
+    }
+}
+
+type PaintStop = Or<(With<Skin>, With<OwnTextColor>)>;
+
+/// The text inside skinned widgets.
+#[derive(SystemParam)]
+struct SkinTexts<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    colors: Query<'w, 's, &'static mut TextColor>,
+    /// Where painting stops: nested widgets paint their own text.
+    stops: Query<'w, 's, (), PaintStop>,
+    stack: Local<'s, Vec<Entity>>,
+}
+
+impl SkinTexts<'_, '_> {
+    /// Colours the text under `widget`, down to nested skinned widgets and
+    /// [`OwnTextColor`].
+    fn paint(&mut self, widget: Entity, color: Color) {
+        let stack = &mut *self.stack;
+        stack.clear();
+        stack.extend(self.children.get(widget).into_iter().flatten());
+        while let Some(entity) = stack.pop() {
+            if self.stops.contains(entity) {
+                continue;
             }
+            if let Ok(mut text) = self.colors.get_mut(entity) {
+                text.0 = color;
+            }
+            stack.extend(self.children.get(entity).into_iter().flatten());
         }
     }
 }
@@ -554,11 +602,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pressed_beats_hovered_beats_idle() {
-        assert_eq!(ROW.pick(true, true), ROW.press);
-        assert_eq!(ROW.pick(true, false), ROW.press);
-        assert_eq!(ROW.pick(false, true), ROW.hover);
-        assert_eq!(ROW.pick(false, false), ROW.idle);
+    fn disabled_beats_pressed_beats_hovered_beats_idle() {
+        assert_eq!(ROW.pick(true, true, true), ROW.disabled);
+        assert_eq!(ROW.pick(false, true, true), ROW.press);
+        assert_eq!(ROW.pick(false, true, false), ROW.press);
+        assert_eq!(ROW.pick(false, false, true), ROW.hover);
+        assert_eq!(ROW.pick(false, false, false), ROW.idle);
     }
 
     #[test]
