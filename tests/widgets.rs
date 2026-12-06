@@ -10,14 +10,14 @@ use bevy::{
     prelude::*,
     scene::ScenePlugin,
     ui::{InteractionDisabled, UiScale},
-    ui_widgets::{ModalDialog, ModalDialogBarrier, ModalDialogPlugin, RequestClose},
+    ui_widgets::{Activate, ModalDialog, ModalDialogBarrier, ModalDialogPlugin, RequestClose},
     window::SystemCursorIcon,
 };
 use neon_ui::{
     NeonUiPlugin,
     containers::NeonModal,
-    controls::{NeonButton, NeonTextButton},
-    display::{MeterFill, MeterReadout, NeonMeter},
+    controls::{NeonButton, NeonPager, NeonTextButton, PageChanged, PagerLabel, PagerStep},
+    display::{Column, MeterFill, MeterReadout, NeonMeter, NeonTable, TableRow},
     theme::{self, OwnTextColor},
 };
 
@@ -210,4 +210,110 @@ fn a_meter_fills_to_its_value_and_follows_it() {
         world.get::<TextColor>(readout).unwrap().0,
         theme::TEXT_FAINT
     );
+}
+
+/// The pages a pager turned to, in order.
+#[derive(Resource, Default)]
+struct Turned(Vec<usize>);
+
+fn record_turn(changed: On<PageChanged>, mut turned: ResMut<Turned>) {
+    turned.0.push(changed.page);
+}
+
+fn press(app: &mut App, step: PagerStep) {
+    let button = app
+        .world_mut()
+        .query::<(Entity, &PagerStep)>()
+        .iter(app.world())
+        .find(|(_, s)| **s == step)
+        .unwrap()
+        .0;
+    app.world_mut().trigger(Activate { entity: button });
+    app.update();
+}
+
+#[test]
+fn a_pager_turns_within_its_pages() {
+    let mut app = app();
+    app.init_resource::<Turned>();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonPager { pages: 2 }
+        on(record_turn)
+    });
+    app.update();
+    let label = find::<PagerLabel>(&mut app);
+    assert_eq!(app.world().get::<Text>(label).unwrap().0, "1 / 2");
+
+    // At the first page, back goes nowhere.
+    press(&mut app, PagerStep::Previous);
+    press(&mut app, PagerStep::Next);
+    // At the last page, on goes nowhere.
+    press(&mut app, PagerStep::Next);
+
+    assert_eq!(app.world().resource::<Turned>().0, vec![1]);
+    assert_eq!(app.world().get::<Text>(label).unwrap().0, "2 / 2");
+}
+
+fn rows(app: &mut App) -> usize {
+    app.world_mut()
+        .query_filtered::<(), With<TableRow>>()
+        .iter(app.world())
+        .count()
+}
+
+fn texts(app: &mut App) -> Vec<String> {
+    app.world_mut()
+        .query::<&Text>()
+        .iter(app.world())
+        .map(|text| text.0.clone())
+        .collect()
+}
+
+#[test]
+fn a_table_shows_its_rows_or_the_empty_row() {
+    let mut app = app();
+    let table = NeonTable::new([Column::new("N", 50.0), Column::new("SCORE", 50.0)]).empty("none");
+    let cells = || {
+        vec![
+            NeonTable::cell("3", theme::TEXT),
+            NeonTable::cell("80%", theme::TEXT),
+        ]
+    };
+    let children = table.rows(vec![cells(), cells()]);
+    let shown = table.clone();
+    app.world_mut().commands().spawn_scene(bsn! {
+        shown
+        Children [ {children} ]
+    });
+    app.update();
+    // The header and two rows, stacked.
+    assert_eq!(rows(&mut app), 3);
+    let entity = find::<NeonTable>(&mut app);
+    assert_eq!(
+        app.world().get::<Node>(entity).unwrap().flex_direction,
+        FlexDirection::Column
+    );
+
+    let mut commands = app.world_mut().commands();
+    table.show(&mut commands, entity, Vec::new());
+    // Swapped as soon as the command runs, without waiting a frame, so
+    // the table is never drawn empty.
+    app.world_mut().flush();
+    // The header and the empty row, whose last cell says so.
+    assert_eq!(rows(&mut app), 2);
+    let texts = texts(&mut app);
+    assert!(texts.contains(&"none".to_string()), "{texts:?}");
+    assert!(!texts.contains(&"80%".to_string()), "{texts:?}");
+    assert_eq!(app.world().get::<Children>(entity).unwrap().len(), 2);
+}
+
+#[test]
+fn a_short_page_is_padded_to_min_rows() {
+    let table = NeonTable::new([Column::new("N", 100.0)]).min_rows(5);
+    let one = || vec![vec![NeonTable::cell("3", theme::TEXT)]];
+    // The header, the row and four blank rows.
+    assert_eq!(table.rows(one()).len(), 6);
+    // Already a full page: nothing added.
+    let full: Vec<_> = (0..5).flat_map(|_| one()).collect();
+    assert_eq!(table.rows(full).len(), 6);
 }
