@@ -1,4 +1,5 @@
-//! Whole-screen building blocks: screen roots and modal panels.
+//! Layout building blocks: screen roots, modal panels, headers and
+//! callouts.
 
 use bevy::{
     input_focus::tab_navigation::TabGroup,
@@ -84,10 +85,96 @@ impl NeonModal {
     }
 }
 
+/// A screen's or section's heading: its title as a caption on the left,
+/// and on the right whatever goes with it (a subtitle, a counter,
+/// buttons). Patch in a `Node` to size it.
+///
+/// ```ignore
+/// bsn! { @NeonHeader { @title: "PROGRESS", @aside: {bsn_list! { @theme::caption("LAST 9 GAMES") }} } }
+/// ```
+#[derive(SceneComponent, Default, Clone, Reflect)]
+#[scene(NeonHeaderProps)]
+#[reflect(Component, Clone, Default)]
+pub struct NeonHeader;
+
+/// Props of a [`NeonHeader`].
+pub struct NeonHeaderProps {
+    pub title: String,
+    /// What sits on the right.
+    pub aside: Box<dyn SceneList>,
+}
+
+impl Default for NeonHeaderProps {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            aside: Box::new(bsn_list! {}),
+        }
+    }
+}
+
+impl NeonHeader {
+    fn scene(props: NeonHeaderProps) -> impl Scene {
+        bsn! {
+            Node {
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+            }
+            Children [
+                @theme::caption(props.title)
+                --
+                {props.aside}
+            ]
+        }
+    }
+}
+
+/// A row on a deep surface with a thick stripe of colour on its left, for
+/// cases, rules or results told apart by colour (a hit in mint, a miss in
+/// magenta). Its contents are laid out in a row; patch in a `Node` to
+/// change that.
+#[derive(SceneComponent, Default, Clone, Reflect)]
+#[scene(NeonCalloutProps)]
+#[reflect(Component, Clone, Default)]
+pub struct NeonCallout;
+
+/// Props of a [`NeonCallout`].
+pub struct NeonCalloutProps {
+    /// The stripe's colour.
+    pub color: Color,
+    pub contents: Box<dyn SceneList>,
+}
+
+impl Default for NeonCalloutProps {
+    fn default() -> Self {
+        Self {
+            color: theme::VIOLET,
+            contents: Box::new(bsn_list! {}),
+        }
+    }
+}
+
+impl NeonCallout {
+    fn scene(props: NeonCalloutProps) -> impl Scene {
+        bsn! {
+            Node {
+                padding: UiRect::axes(px(12), px(8)),
+                border: UiRect::left(px(3)),
+                align_items: AlignItems::Center,
+            }
+            BorderColor::all(props.color)
+            BackgroundColor(theme::SURFACE_DEEP)
+            Children [ {props.contents} ]
+        }
+    }
+}
+
 pub(crate) struct ContainersPlugin;
 
 impl Plugin for ContainersPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<NeonModal>();
+        app.register_type::<NeonModal>()
+            .register_type::<NeonHeader>()
+            .register_type::<NeonCallout>();
     }
 }

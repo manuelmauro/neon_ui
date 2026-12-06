@@ -1,13 +1,77 @@
-//! Widgets that show values without taking input: meters, stat tiles and
-//! tables.
+//! Widgets that show values without taking input: bars, meters, stat
+//! tiles, step dots and tables.
 
 use bevy::prelude::*;
 
 use crate::{children::ReplaceChildrenExt, theme};
 
-/// A labelled meter: the label, a track filled to the value with a glow,
-/// and the value as a percentage. Without a value it shows a dash and
-/// fades its text, for "no data yet".
+/// A bar filled to a value: a track, and a fill with a glow. The value
+/// and colours live on the component, so change them and the bar follows
+/// (a timer turning red near the end, say). Patch in a `Node` to size it;
+/// the fill is as thick as the bar.
+///
+/// ```ignore
+/// bsn! { @NeonBar { value: 0.4 } Node { width: percent(100), height: px(4) } }
+/// ```
+#[derive(SceneComponent, Clone, Debug, PartialEq, Reflect)]
+#[scene(NeonBarProps)]
+#[reflect(Component, Clone, Default)]
+pub struct NeonBar {
+    /// How full the bar is, from 0 to 1.
+    pub value: f32,
+    /// The fill's colour.
+    pub color: Color,
+    /// The fill's glow.
+    pub glow: Color,
+}
+
+impl Default for NeonBar {
+    fn default() -> Self {
+        Self {
+            value: 0.0,
+            color: theme::MINT,
+            glow: theme::GLOW_MINT,
+        }
+    }
+}
+
+/// Props of a [`NeonBar`].
+pub struct NeonBarProps {
+    /// How far the glow spills around the fill.
+    pub glow_radius: Val,
+}
+
+impl Default for NeonBarProps {
+    fn default() -> Self {
+        Self {
+            glow_radius: px(10),
+        }
+    }
+}
+
+impl NeonBar {
+    fn scene(props: NeonBarProps) -> impl Scene {
+        bsn! {
+            Node { width: percent(100), height: px(8) }
+            BackgroundColor(theme::TRACK)
+            Children [
+                Node { width: percent(0), height: percent(100) }
+                BackgroundColor(theme::MINT)
+                BoxShadow::new(theme::GLOW_MINT, px(0), px(0), px(0), {props.glow_radius})
+                BarFill
+            ]
+        }
+    }
+}
+
+/// The filled part of a [`NeonBar`].
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct BarFill;
+
+/// A labelled meter: the label, a [`NeonBar`] filled to the value, and the
+/// value as a percentage. Without a value it shows a dash and fades its
+/// text, for "no data yet".
 ///
 /// The value lives on the component: change `value` and the meter follows.
 ///
@@ -53,14 +117,8 @@ impl NeonMeter {
                 MeterText
                 Node { width: {props.label_width} }
                 --
+                @NeonBar { color: {props.color}, glow: {props.glow} }
                 Node { flex_grow: 1., height: px(8) }
-                BackgroundColor(theme::TRACK)
-                Children [
-                    Node { width: percent(0), height: percent(100) }
-                    BackgroundColor({props.color})
-                    BoxShadow::new(props.glow, px(0), px(0), px(0), px(10))
-                    MeterFill
-                ]
                 --
                 @theme::text("", theme::FONT_SM, theme::TEXT)
                 MeterText
@@ -79,11 +137,6 @@ impl NeonMeter {
     }
 }
 
-/// The filled part of a [`NeonMeter`]'s track.
-#[derive(Component, Clone, Copy, Default, Reflect)]
-#[reflect(Component, Clone, Default)]
-pub struct MeterFill;
-
 /// The text of a [`NeonMeter`] that fades without a value.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
@@ -94,34 +147,119 @@ pub struct MeterText;
 #[reflect(Component, Clone, Default)]
 pub struct MeterReadout;
 
-/// A large value over a small caption, like "3-BACK" over "BEST LEVEL".
-#[derive(SceneComponent, Clone, Debug, Default, Reflect)]
+/// A large value with a small caption: "3-BACK" over "BEST LEVEL", or, with
+/// `caption_above`, "ROUND" over "4/24". Centred; patch in a `Node` with
+/// other `align_items` to line it up on a side.
+///
+/// The value lives on the component: change `value` and the text follows.
+///
+/// ```ignore
+/// bsn! { @NeonStat { value: {"3-BACK".to_string()}, @caption: "BEST LEVEL" } }
+/// ```
+#[derive(SceneComponent, Clone, Debug, Default, PartialEq, Reflect)]
 #[scene(NeonStatProps)]
 #[reflect(Component, Clone, Default)]
-pub struct NeonStat;
+pub struct NeonStat {
+    pub value: String,
+}
 
 /// Props of a [`NeonStat`].
-#[derive(Default)]
 pub struct NeonStatProps {
-    pub value: String,
     pub caption: String,
+    /// The caption over the value instead of under it.
+    pub caption_above: bool,
+    /// The value's size.
+    pub size: FontSize,
+    /// The value's colour.
+    pub color: Color,
+}
+
+impl Default for NeonStatProps {
+    fn default() -> Self {
+        Self {
+            caption: String::new(),
+            caption_above: false,
+            size: theme::FONT_XL,
+            color: theme::TEXT,
+        }
+    }
 }
 
 impl NeonStat {
     fn scene(props: NeonStatProps) -> impl Scene {
+        let direction = if props.caption_above {
+            FlexDirection::ColumnReverse
+        } else {
+            FlexDirection::Column
+        };
         bsn! {
             Node {
-                flex_direction: FlexDirection::Column,
+                flex_direction: direction,
                 align_items: AlignItems::Center,
                 row_gap: px(4),
             }
             Children [
-                @theme::display(props.value, theme::FONT_XL, theme::TEXT)
+                @theme::display("", props.size, props.color)
+                StatValue
                 --
                 @theme::caption(props.caption)
             ]
         }
     }
+}
+
+/// The value text of a [`NeonStat`].
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct StatValue;
+
+/// A row of dots, one per step, the current one long and lit: where a
+/// player is in a short sequence, such as the pages of a tutorial.
+///
+/// The current step lives on the component: change `current` and the dots
+/// follow.
+///
+/// ```ignore
+/// bsn! { @NeonDots { @count: 5, current: 0 } }
+/// ```
+#[derive(SceneComponent, Clone, Debug, Default, PartialEq, Reflect)]
+#[scene(NeonDotsProps)]
+#[reflect(Component, Clone, Default)]
+pub struct NeonDots {
+    /// The lit dot, counted from 0.
+    pub current: usize,
+}
+
+/// Props of a [`NeonDots`].
+#[derive(Default)]
+pub struct NeonDotsProps {
+    /// How many dots there are.
+    pub count: usize,
+}
+
+impl NeonDots {
+    fn scene(props: NeonDotsProps) -> impl Scene {
+        let dots: Vec<_> = (0..props.count)
+            .map(|index| {
+                bsn! {
+                    Dot { index: {index} }
+                    Node { width: px(8), height: px(8) }
+                    BackgroundColor(theme::EDGE)
+                }
+            })
+            .collect();
+        bsn! {
+            Node { justify_content: JustifyContent::Center, column_gap: px(6) }
+            Children [ {dots} ]
+        }
+    }
+}
+
+/// One dot of a [`NeonDots`].
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct Dot {
+    pub index: usize,
 }
 
 /// A column of a [`NeonTable`]: its title and its share of the row.
@@ -286,15 +424,57 @@ pub(crate) struct DisplayPlugin;
 
 impl Plugin for DisplayPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<NeonMeter>()
-            .register_type::<MeterFill>()
+        app.register_type::<NeonBar>()
+            .register_type::<BarFill>()
+            .register_type::<NeonMeter>()
             .register_type::<MeterText>()
             .register_type::<MeterReadout>()
             .register_type::<NeonStat>()
+            .register_type::<StatValue>()
+            .register_type::<NeonDots>()
+            .register_type::<Dot>()
             .register_type::<NeonTable>()
             .register_type::<TableRow>()
             .add_observer(stack_table_rows)
-            .add_systems(Update, update_meters);
+            .add_systems(
+                Update,
+                (
+                    // Meters set their bars' values, which bars then draw.
+                    (update_meters, update_bars).chain(),
+                    update_stats,
+                    update_dots,
+                ),
+            );
+    }
+}
+
+type BarFills<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Node,
+        &'static mut BackgroundColor,
+        &'static mut BoxShadow,
+    ),
+    With<BarFill>,
+>;
+
+/// Fills each new or changed bar to its value, in its colours.
+fn update_bars(
+    bars: Query<(Entity, &NeonBar), Changed<NeonBar>>,
+    children: Query<&Children>,
+    mut fills: BarFills,
+) {
+    for (entity, bar) in &bars {
+        for part in children.iter_descendants(entity) {
+            if let Ok((mut node, mut color, mut shadow)) = fills.get_mut(part) {
+                node.width = percent(bar.value.clamp(0.0, 1.0) * 100.0);
+                color.0 = bar.color;
+                if let Some(style) = shadow.0.first_mut() {
+                    style.color = bar.glow;
+                }
+            }
+        }
     }
 }
 
@@ -309,29 +489,61 @@ type MeterTexts<'w, 's> = Query<
     With<MeterText>,
 >;
 
-/// Fills each new or changed meter to its value and writes the readout.
+/// Fills each new or changed meter's bar to its value and writes the
+/// readout.
 fn update_meters(
     meters: Query<(Entity, &NeonMeter), Changed<NeonMeter>>,
     children: Query<&Children>,
-    mut fills: Query<&mut Node, With<MeterFill>>,
+    mut bars: Query<&mut NeonBar>,
     mut texts: MeterTexts,
 ) {
     for (entity, meter) in &meters {
-        let fill = meter.value.map_or(0.0, |v| v.clamp(0.0, 1.0) * 100.0);
         let color = if meter.value.is_some() {
             theme::TEXT
         } else {
             theme::TEXT_FAINT
         };
         for part in children.iter_descendants(entity) {
-            if let Ok(mut node) = fills.get_mut(part) {
-                node.width = percent(fill);
+            if let Ok(mut bar) = bars.get_mut(part) {
+                bar.value = meter.value.unwrap_or(0.0);
             }
             if let Ok((mut text_color, text, is_readout)) = texts.get_mut(part) {
                 text_color.0 = color;
                 if is_readout && let Some(mut text) = text {
                     text.0 = meter.readout();
                 }
+            }
+        }
+    }
+}
+
+/// Writes each new or changed stat's value.
+fn update_stats(
+    stats: Query<(Entity, &NeonStat), Changed<NeonStat>>,
+    children: Query<&Children>,
+    mut values: Query<&mut Text, With<StatValue>>,
+) {
+    for (entity, stat) in &stats {
+        for part in children.iter_descendants(entity) {
+            if let Ok(mut text) = values.get_mut(part) {
+                text.0.clone_from(&stat.value);
+            }
+        }
+    }
+}
+
+/// Lights the current dot of each new or changed row of dots.
+fn update_dots(
+    rows: Query<(Entity, &NeonDots), Changed<NeonDots>>,
+    children: Query<&Children>,
+    mut dots: Query<(&Dot, &mut Node, &mut BackgroundColor)>,
+) {
+    for (entity, row) in &rows {
+        for part in children.iter_descendants(entity) {
+            if let Ok((dot, mut node, mut color)) = dots.get_mut(part) {
+                let current = dot.index == row.current;
+                node.width = px(if current { 22.0 } else { 8.0 });
+                color.0 = if current { theme::MINT } else { theme::EDGE };
             }
         }
     }

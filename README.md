@@ -11,14 +11,18 @@ condensed face (Rajdhani) and glows instead of drop shadows.
 - `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox` and
   `NeonPager` (previous and next buttons around "page / pages"; it
   triggers `PageChanged`).
-- `containers`: `screen_root` and `NeonModal`.
+- `containers`: `screen_root`, `NeonModal`, `NeonHeader` (a caption on the
+  left, anything on the right) and `NeonCallout` (a row with a coloured
+  stripe on its left, for cases or rules told apart by colour).
 - `chart`: `NeonChart`, 2D charts drawn with UI nodes (lines, steps and
   glowing markers over scaled axes), with scales, "nice" ticks and label
-  formats.
-- `display`: `NeonMeter` (a label, a glowing bar filled to a value, and the
-  value as a percentage; a dash without one), `NeonStat` (a large value
-  over a caption) and `NeonTable` (faint column titles over striped rows
-  of any cell scenes, with a faint row when empty).
+  formats; `NeonLegend`, a swatch and caption per series.
+- `display`: `NeonBar` (a track and a glowing fill, its value and colours
+  on the component), `NeonMeter` (a label, a bar filled to a value, and
+  the value as a percentage; a dash without one), `NeonStat` (a large
+  value with a caption under or over it), `NeonDots` (one dot per step,
+  the current one lit) and `NeonTable` (faint column titles over striped
+  rows of any cell scenes, with a faint row when empty).
 - `focus`: focus rings for keyboard navigation.
 - `safe_area`: lays out `SafeAreaRoot`s inside the safe area on Android
   and iOS.
