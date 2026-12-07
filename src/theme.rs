@@ -1093,6 +1093,84 @@ mod tests {
         }
     }
 
+    /// The neon palette draws the kit's skins in the colours they had as
+    /// constants, before the palette: nback looks as it did.
+    #[test]
+    fn the_neon_palette_keeps_the_skins_colours() {
+        use neon::*;
+        let look = |fill, edge, stripe, text, glow, nudge| Shade {
+            fill,
+            edge,
+            stripe,
+            text,
+            glow,
+            nudge,
+        };
+        let no_glow = rgba(157, 123, 255, 0.0);
+        let row_hover = look(FILL_HOVER, MINT, MINT, MINT, GLOW_MINT, 10.0);
+        let disabled = look(FILL_IDLE, EDGE_FAINT, VIOLET_DIM, TEXT_FAINT, no_glow, 0.0);
+        let cases = [
+            (
+                ROW.idle,
+                look(FILL_IDLE, EDGE, VIOLET, VIOLET, no_glow, 0.0),
+            ),
+            (ROW.hover, row_hover),
+            (
+                ROW.press,
+                Shade {
+                    fill: FILL_PRESS,
+                    ..row_hover
+                },
+            ),
+            (ROW.disabled, disabled),
+            (
+                ROW_ACCENT.idle,
+                look(MAGENTA, MAGENTA, MAGENTA, INK, GLOW_MAGENTA, 0.0),
+            ),
+            (
+                ROW_ACCENT.hover,
+                look(MINT, MINT, MINT, INK, GLOW_MINT, 10.0),
+            ),
+            (
+                ROW_ACCENT.press,
+                look(rgb(60, 200, 150), MINT, MINT, INK, GLOW_MINT, 10.0),
+            ),
+            (
+                KEY.hover,
+                Shade {
+                    nudge: 0.0,
+                    ..row_hover
+                },
+            ),
+            (
+                KEY.press,
+                Shade {
+                    fill: FILL_PRESS,
+                    nudge: 0.0,
+                    ..row_hover
+                },
+            ),
+            (
+                TOGGLE_ON.idle,
+                look(
+                    rgb(12, 34, 34),
+                    rgba(94, 255, 196, 0.35),
+                    MINT,
+                    TEXT,
+                    no_glow,
+                    0.0,
+                ),
+            ),
+            (
+                TOGGLE_OFF.idle,
+                look(FILL_IDLE, EDGE_FAINT, VIOLET_DIM, TEXT_MUTED, no_glow, 0.0),
+            ),
+        ];
+        for (i, (skin, was)) in cases.into_iter().enumerate() {
+            assert_eq!(skin.resolve(&Palette::NEON), was, "case {i}");
+        }
+    }
+
     #[test]
     fn easing_runs_from_one_look_to_the_other() {
         let palette = Palette::NEON;
