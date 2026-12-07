@@ -32,6 +32,7 @@ use bevy::{
 };
 pub use scale::ScaleToFitPlugin;
 
+pub mod anim;
 pub mod chart;
 mod children;
 pub mod containers;
@@ -87,6 +88,7 @@ impl Plugin for NeonUiPlugin {
         embedded_asset!(app, "fonts/Rajdhani-Bold.ttf");
         app.add_plugins((
             theme::ThemePlugin,
+            anim::AnimPlugin,
             controls::ControlsPlugin,
             containers::ContainersPlugin,
             chart::ChartPlugin,

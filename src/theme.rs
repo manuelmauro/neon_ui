@@ -554,8 +554,8 @@ pub struct Look {
     /// another skinned widget.
     pub text: Tint,
     pub glow: Tint,
-    /// How far the widget slides right, in logical pixels.
-    pub nudge: f32,
+    /// How far the widget slides, in logical pixels: right and down.
+    pub nudge: Vec2,
 }
 
 impl Look {
@@ -581,7 +581,7 @@ pub struct Shade {
     pub stripe: Color,
     pub text: Color,
     pub glow: Color,
-    pub nudge: f32,
+    pub nudge: Vec2,
 }
 
 impl Shade {
@@ -606,7 +606,7 @@ impl Shade {
             .max(color(self.stripe, other.stripe))
             .max(color(self.text, other.text))
             .max(color(self.glow, other.glow))
-            .max((self.nudge - other.nudge).abs() / 100.0)
+            .max((self.nudge - other.nudge).abs().max_element() / 100.0)
     }
 }
 
@@ -672,7 +672,7 @@ pub const DISABLED: Look = Look {
     stripe: Tint::CHROME_DIM,
     text: Tint::TEXT_FAINT,
     glow: Tint::NO_GLOW,
-    nudge: 0.0,
+    nudge: Vec2::new(0.0, 0.0),
 };
 
 const ROW_HOVER: Look = Look {
@@ -681,7 +681,7 @@ const ROW_HOVER: Look = Look {
     stripe: Tint::POINTER,
     text: Tint::POINTER,
     glow: Tint::GLOW_POINTER,
-    nudge: 10.0,
+    nudge: Vec2::new(10.0, 0.0),
 };
 
 /// A menu entry: a chrome outline, lit in the pointer's colour and nudged
@@ -693,7 +693,7 @@ pub const ROW: Skin = Skin {
         stripe: Tint::CHROME,
         text: Tint::CHROME,
         glow: Tint::NO_GLOW,
-        nudge: 0.0,
+        nudge: Vec2::new(0.0, 0.0),
     },
     hover: ROW_HOVER,
     press: Look {
@@ -711,7 +711,7 @@ pub const ROW_ACCENT: Skin = Skin {
         stripe: Tint::FORWARD,
         text: Tint::INK,
         glow: Tint::GLOW_FORWARD,
-        nudge: 0.0,
+        nudge: Vec2::new(0.0, 0.0),
     },
     hover: Look {
         fill: Tint::POINTER,
@@ -719,7 +719,7 @@ pub const ROW_ACCENT: Skin = Skin {
         stripe: Tint::POINTER,
         text: Tint::INK,
         glow: Tint::GLOW_POINTER,
-        nudge: 10.0,
+        nudge: Vec2::new(10.0, 0.0),
     },
     press: Look {
         fill: Tint::POINTER_PRESS,
@@ -727,7 +727,7 @@ pub const ROW_ACCENT: Skin = Skin {
         stripe: Tint::POINTER,
         text: Tint::INK,
         glow: Tint::GLOW_POINTER,
-        nudge: 10.0,
+        nudge: Vec2::new(10.0, 0.0),
     },
     disabled: DISABLED,
 };
@@ -741,7 +741,7 @@ pub const ROW_SELECTED: Skin = Skin {
         stripe: Tint::FORWARD,
         text: Tint::FORWARD,
         glow: Tint::NO_GLOW,
-        nudge: 0.0,
+        nudge: Vec2::new(0.0, 0.0),
     },
     hover: Look {
         fill: Tint::FORWARD_SOFT,
@@ -749,7 +749,7 @@ pub const ROW_SELECTED: Skin = Skin {
         stripe: Tint::FORWARD,
         text: Tint::FORWARD,
         glow: Tint::GLOW_POINTER,
-        nudge: 10.0,
+        nudge: Vec2::new(10.0, 0.0),
     },
     press: Look {
         fill: Tint::FILL_PRESS,
@@ -757,7 +757,7 @@ pub const ROW_SELECTED: Skin = Skin {
         stripe: Tint::FORWARD,
         text: Tint::FORWARD,
         glow: Tint::GLOW_POINTER,
-        nudge: 10.0,
+        nudge: Vec2::new(10.0, 0.0),
     },
     disabled: DISABLED,
 };
@@ -771,18 +771,18 @@ pub const ROW_INERT: Skin = Skin::still(Look {
     stripe: Tint::CHROME_DIM,
     text: Tint::TEXT_MUTED,
     glow: Tint::NO_GLOW,
-    nudge: 0.0,
+    nudge: Vec2::new(0.0, 0.0),
 });
 
 /// A small square control (steppers, pagination): lights up, doesn't move.
 pub const KEY: Skin = Skin {
     idle: ROW.idle,
     hover: Look {
-        nudge: 0.0,
+        nudge: Vec2::new(0.0, 0.0),
         ..ROW.hover
     },
     press: Look {
-        nudge: 0.0,
+        nudge: Vec2::new(0.0, 0.0),
         ..ROW.press
     },
     disabled: DISABLED,
@@ -796,7 +796,7 @@ pub const TOGGLE_ON: Skin = Skin {
         stripe: Tint::POINTER,
         text: Tint::TEXT,
         glow: Tint::NO_GLOW,
-        nudge: 0.0,
+        nudge: Vec2::new(0.0, 0.0),
     },
     hover: KEY.hover,
     press: KEY.press,
@@ -811,7 +811,7 @@ pub const TOGGLE_OFF: Skin = Skin {
         stripe: Tint::CHROME_DIM,
         text: Tint::TEXT_MUTED,
         glow: Tint::NO_GLOW,
-        nudge: 0.0,
+        nudge: Vec2::new(0.0, 0.0),
     },
     hover: KEY.hover,
     press: KEY.press,
@@ -880,6 +880,8 @@ impl Plugin for ThemePlugin {
             .register_type::<Skin>()
             .register_type::<SkinState>()
             .register_type::<OwnTextColor>()
+            .register_type::<SkinIcon>()
+            .register_type::<SkinStripe>()
             .register_type::<Interactive>()
             .add_observer(track_touch_presses)
             .add_observer(show_disabled_cursor)
@@ -1016,27 +1018,42 @@ fn animate_skins(
         if let Some(style) = shadow.0.first_mut() {
             style.color = look.glow;
         }
-        transform.translation.x = px(look.nudge);
-        texts.paint(entity, look.text);
+        transform.translation = Val2::px(look.nudge.x, look.nudge.y);
+        texts.paint(entity, look.text, look.stripe);
     }
 }
 
 type PaintStop = Or<(With<Skin>, With<OwnTextColor>)>;
+
+/// Tints an image inside a skinned widget in the skin's text colour: a
+/// white glyph drawn as an icon takes the colour its label would.
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct SkinIcon;
+
+/// Draws the border of a node inside a skinned widget in the skin's stripe
+/// colour: a mark made of edges, such as a chevron, lights with its widget.
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct SkinStripe;
 
 /// The text inside skinned widgets.
 #[derive(SystemParam)]
 struct SkinTexts<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     colors: Query<'w, 's, &'static mut TextColor>,
+    icons: Query<'w, 's, &'static mut ImageNode, With<SkinIcon>>,
+    marks: Query<'w, 's, &'static mut BorderColor, (With<SkinStripe>, Without<Skin>)>,
     /// Where painting stops: nested widgets paint their own text.
     stops: Query<'w, 's, (), PaintStop>,
     stack: Local<'s, Vec<Entity>>,
 }
 
 impl SkinTexts<'_, '_> {
-    /// Colours the text under `widget`, down to nested skinned widgets and
+    /// Colours the text and [`SkinIcon`]s under `widget` `color`, and its
+    /// [`SkinStripe`]s `stripe`, down to nested skinned widgets and
     /// [`OwnTextColor`].
-    fn paint(&mut self, widget: Entity, color: Color) {
+    fn paint(&mut self, widget: Entity, color: Color, stripe: Color) {
         let stack = &mut *self.stack;
         stack.clear();
         stack.extend(self.children.get(widget).into_iter().flatten());
@@ -1046,6 +1063,12 @@ impl SkinTexts<'_, '_> {
             }
             if let Ok(mut text) = self.colors.get_mut(entity) {
                 text.0 = color;
+            }
+            if let Ok(mut icon) = self.icons.get_mut(entity) {
+                icon.color = color;
+            }
+            if let Ok(mut mark) = self.marks.get_mut(entity) {
+                *mark = BorderColor::all(stripe);
             }
             stack.extend(self.children.get(entity).into_iter().flatten());
         }
@@ -1098,13 +1121,13 @@ mod tests {
     #[test]
     fn the_neon_palette_keeps_the_skins_colours() {
         use neon::*;
-        let look = |fill, edge, stripe, text, glow, nudge| Shade {
+        let look = |fill, edge, stripe, text, glow, nudge: f32| Shade {
             fill,
             edge,
             stripe,
             text,
             glow,
-            nudge,
+            nudge: Vec2::new(nudge, 0.0),
         };
         let no_glow = rgba(157, 123, 255, 0.0);
         let row_hover = look(FILL_HOVER, MINT, MINT, MINT, GLOW_MINT, 10.0);
@@ -1138,7 +1161,7 @@ mod tests {
             (
                 KEY.hover,
                 Shade {
-                    nudge: 0.0,
+                    nudge: Vec2::new(0.0, 0.0),
                     ..row_hover
                 },
             ),
@@ -1146,7 +1169,7 @@ mod tests {
                 KEY.press,
                 Shade {
                     fill: FILL_PRESS,
-                    nudge: 0.0,
+                    nudge: Vec2::new(0.0, 0.0),
                     ..row_hover
                 },
             ),

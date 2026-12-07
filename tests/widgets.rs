@@ -559,3 +559,51 @@ fn a_stepper_steps_within_its_range() {
     step(&mut app, StepperKey::Up);
     assert_eq!(app.world().get::<Text>(text).unwrap().0, "2-BACK");
 }
+
+/// Under the pointer a skin lights its icons in its text colour and its
+/// marks in its stripe colour, and nudges the widget its look's way.
+#[test]
+fn a_skin_lights_its_icons_and_marks() {
+    let mut app = app();
+    let lifted = theme::Skin {
+        hover: theme::Look {
+            nudge: Vec2::new(0.0, -3.0),
+            ..theme::ROW.hover
+        },
+        ..theme::ROW
+    };
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node @theme::skinned(lifted) bevy::picking::hover::Hovered Children [
+            Node ImageNode theme::SkinIcon
+            --
+            Node BorderColor theme::SkinStripe
+        ]
+    });
+    app.update();
+    let world = app.world_mut();
+    let widget = world
+        .query_filtered::<Entity, With<theme::Skin>>()
+        .single(world)
+        .unwrap();
+    world
+        .entity_mut(widget)
+        .insert(bevy::picking::hover::Hovered(true));
+    // No time passes: the first look is put on at once.
+    world.entity_mut(widget).insert(theme::SkinState::default());
+    app.update();
+    let world = app.world_mut();
+    let icon = world
+        .query_filtered::<&ImageNode, With<theme::SkinIcon>>()
+        .single(world)
+        .unwrap()
+        .color;
+    assert_eq!(icon, neon::MINT);
+    let mark = world
+        .query_filtered::<&BorderColor, With<theme::SkinStripe>>()
+        .single(world)
+        .unwrap()
+        .top;
+    assert_eq!(mark, neon::MINT);
+    let nudge = world.get::<UiTransform>(widget).unwrap().translation;
+    assert_eq!(nudge, Val2::px(0.0, -3.0));
+}

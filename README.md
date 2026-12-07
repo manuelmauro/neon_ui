@@ -8,8 +8,11 @@ Which neons, and which faces, are the game's.
 - `theme`: the `Palette` and `Fonts` resources, `Tint`s (a colour by its
   role in the palette, or a fixed one), typography and spacing tokens;
   text and panels; `Skin`s, which ease widgets between their idle, hover,
-  pressed and disabled looks; a fix for quick taps that would otherwise
-  leave buttons stuck pressed.
+  pressed and disabled looks, nudging them any way and lighting their
+  `SkinIcon`s and `SkinStripe` marks along; a fix for quick taps that
+  would otherwise leave buttons stuck pressed.
+- `anim`: `FadeOut`, which takes a node and everything under it to
+  transparent, then leaves it or despawns it.
 - `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox`, `NeonPager`
   (previous and next buttons around "page / pages"; it triggers
   `PageChanged`) and `NeonStepper` (a whole number between − and + keys,
