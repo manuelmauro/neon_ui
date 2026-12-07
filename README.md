@@ -162,9 +162,14 @@ The kit enables only the Bevy features it uses (`just clippy` checks
 that it builds with them alone). Rendering (`bevy_ui_render`, a window
 backend) is the game's choice.
 
-## Fonts
+## License
 
-Rajdhani is under the SIL Open Font License; see
+The code is available under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option. The Rajdhani font is under the SIL Open Font License; see
 [src/fonts/Rajdhani-OFL.txt](src/fonts/Rajdhani-OFL.txt).
 
 [Bevy]: https://bevy.org
