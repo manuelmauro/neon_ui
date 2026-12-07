@@ -3,11 +3,16 @@
 
 use bevy::{prelude::*, ui::UiScale, window::PrimaryWindow};
 
-pub(crate) struct ScalePlugin {
+/// Scales the UI uniformly so that the reference size fits the window: the
+/// largest `UiScale` at which it does. Part of [`crate::NeonUiPlugins`];
+/// disable it there if the game sets `UiScale` itself.
+pub struct ScaleToFitPlugin {
+    /// The window size, in logical pixels, that the UI's `Val::Px` values
+    /// are authored for.
     pub reference_size: Vec2,
 }
 
-impl Plugin for ScalePlugin {
+impl Plugin for ScaleToFitPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ReferenceSize(self.reference_size))
             .add_systems(Update, fit_ui_scale);

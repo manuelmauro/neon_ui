@@ -1,4 +1,4 @@
-//! Focus rings: a mint outline around what keyboard focus is on, shown
+//! Focus rings: an outline in the pointer's colour around what keyboard focus is on, shown
 //! after keyboard navigation and hidden again by the pointer.
 
 use bevy::{
@@ -9,7 +9,7 @@ use bevy::{
     ui_widgets::MenuFocusSystem,
 };
 
-use crate::theme::FOCUS_RING;
+use crate::theme::Palette;
 
 /// Shows a focus ring on this entity while it, or something inside it, has
 /// keyboard focus. Put it on the part of a widget the ring should go around.
@@ -38,11 +38,13 @@ impl Plugin for FocusPlugin {
     }
 }
 
-fn ring() -> Outline {
+/// The ring: an outline in the pointer's colour, as keyboard focus looks
+/// like hover.
+fn ring(palette: &Palette) -> Outline {
     Outline {
         width: px(2),
         offset: px(3),
-        color: FOCUS_RING,
+        color: palette.pointer,
     }
 }
 
@@ -56,14 +58,14 @@ type Indicators<'w, 's> = Query<
 /// Outlines the indicators around the focused entity while focus is visible.
 fn update_focus_rings(
     mut commands: Commands,
-    focus: Res<InputFocus>,
-    focus_visible: Res<InputFocusVisible>,
+    (focus, focus_visible): (Res<InputFocus>, Res<InputFocusVisible>),
     indicators: Indicators,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     mut lit: Local<HashSet<Entity>>,
+    palette: Res<Palette>,
 ) {
-    if !focus.is_changed() && !focus_visible.is_changed() {
+    if !focus.is_changed() && !focus_visible.is_changed() && !palette.is_changed() {
         return;
     }
     lit.clear();
@@ -78,7 +80,7 @@ fn update_focus_rings(
     }
     for (entity, _, _) in &indicators {
         if lit.contains(&entity) {
-            commands.entity(entity).insert(ring());
+            commands.entity(entity).insert(ring(&palette));
         } else {
             commands.entity(entity).remove::<Outline>();
         }

@@ -1,19 +1,28 @@
 //! Design tokens, typography and the animated look of interactive widgets.
 //!
-//! The look is neon over deep space: violet is the interface's own chrome,
-//! mint is what the pointer (or the keyboard) is on, magenta is the way
-//! forward. Square corners, hairline frames with a thick accent stripe, a
-//! condensed face, and glows instead of drop shadows. Surfaces are
-//! translucent, so a scene drawn behind the UI shows through.
+//! The look is neon over deep space, in three neons with a job each: the
+//! interface's own chrome, what the pointer (or the keyboard) is on, and
+//! the way forward. Square corners, hairline frames with a thick accent
+//! stripe, a condensed face, and glows instead of drop shadows. Surfaces
+//! are translucent, so a scene drawn behind the UI shows through.
+//!
+//! Which colours those are is the game's: the kit draws with the
+//! [`Palette`] resource, [`Palette::NEON`] unless the game inserts its own,
+//! and with the faces of the [`Fonts`] resource. Colours given to the kit
+//! are [`Tint`]s: a role of the palette, or a fixed colour. Set both
+//! resources before spawning: widgets read them when they spawn, and only
+//! skins and the kit's own updates follow a later change.
+
+use std::borrow::Cow;
 
 use bevy::{
     color::Mix,
-    ecs::system::SystemParam,
+    ecs::{system::SystemParam, template::template},
     input::touch::{TouchInput, TouchPhase},
     input_focus::{InputFocus, InputFocusVisible, tab_navigation::TabIndex},
     picking::{cursor::EntityCursor, events::PointerPress, hover::Hovered, pointer::PointerId},
     prelude::*,
-    text::{FontSourceTemplate, LetterSpacing},
+    text::{FontSource, LetterSpacing},
     ui::{InteractionDisabled, Pressed},
     ui_widgets::Button,
     window::SystemCursorIcon,
@@ -21,9 +30,11 @@ use bevy::{
 
 use crate::focus::FocusIndicator;
 
-/// Body face. Embedded by [`crate::NeonUiPlugin`].
+/// Body face embedded by [`crate::NeonUiPlugin`]: the default
+/// [`Fonts::body`].
 pub const FONT: &str = "embedded://neon_ui/fonts/Rajdhani-SemiBold.ttf";
-/// Display face, for titles and numbers that matter.
+/// Display face embedded by [`crate::NeonUiPlugin`], for titles and numbers
+/// that matter: the default [`Fonts::display`].
 pub const FONT_DISPLAY: &str = "embedded://neon_ui/fonts/Rajdhani-Bold.ttf";
 
 /// A colour from 8-bit sRGB components.
@@ -38,48 +49,388 @@ pub const fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
 
 // ── palette ─────────────────────────────────────────────────────────
 
-/// The three neons, and the violet's dim twin for resting frames.
-pub const VIOLET: Color = rgb(157, 123, 255);
-pub const VIOLET_DIM: Color = rgb(92, 72, 170);
-pub const MINT: Color = rgb(94, 255, 196);
-pub const MAGENTA: Color = rgb(255, 79, 196);
+/// The colours of [`Palette::NEON`], by name: violet chrome, mint under the
+/// pointer, magenta forward.
+pub mod neon {
+    use super::{rgb, rgba};
+    use bevy::color::Color;
 
-/// The colour of space; also the clear colour behind the 3D scene.
-pub const VOID: Color = rgb(3, 2, 9);
-/// Panels, translucent so the scene shows through.
-pub const SURFACE: Color = rgba(10, 8, 24, 0.80);
-pub const SURFACE_DEEP: Color = rgba(5, 4, 14, 0.90);
-/// Dims the game behind a modal panel.
-pub const BACKDROP: Color = rgba(2, 1, 8, 0.70);
+    /// The three neons, and the violet's dim twin for resting frames.
+    pub const VIOLET: Color = rgb(157, 123, 255);
+    pub const VIOLET_DIM: Color = rgb(92, 72, 170);
+    pub const MINT: Color = rgb(94, 255, 196);
+    pub const MINT_SOFT: Color = rgb(12, 34, 34);
+    pub const MINT_PRESS: Color = rgb(60, 200, 150);
+    pub const MAGENTA: Color = rgb(255, 79, 196);
+    pub const MAGENTA_SOFT: Color = rgb(44, 10, 34);
 
-/// Frames.
-pub const EDGE: Color = rgba(157, 123, 255, 0.35);
-pub const EDGE_FAINT: Color = rgba(157, 123, 255, 0.14);
+    /// The colour of space; also the clear colour behind the 3D scene.
+    pub const VOID: Color = rgb(3, 2, 9);
+    /// Panels, translucent so the scene shows through.
+    pub const SURFACE: Color = rgba(10, 8, 24, 0.80);
+    pub const SURFACE_DEEP: Color = rgba(5, 4, 14, 0.90);
+    /// Dims the game behind a modal panel.
+    pub const BACKDROP: Color = rgba(2, 1, 8, 0.70);
 
-/// Widget fills at rest, under the pointer and pressed. Opaque: bevy_ui
-/// blends in linear light, where faint translucent tints come out brighter
-/// than they read here. These are the neons faintly over black.
-pub const FILL_IDLE: Color = rgb(17, 13, 36);
-pub const FILL_HOVER: Color = rgb(10, 40, 36);
-pub const FILL_PRESS: Color = rgb(16, 70, 56);
+    /// Frames.
+    pub const EDGE: Color = rgba(157, 123, 255, 0.35);
+    pub const EDGE_FAINT: Color = rgba(157, 123, 255, 0.14);
 
-/// Glows: a neon's light spilling onto what is around it.
-pub const GLOW_VIOLET: Color = rgba(157, 123, 255, 0.30);
-pub const GLOW_MINT: Color = rgba(94, 255, 196, 0.45);
-pub const GLOW_MAGENTA: Color = rgba(255, 79, 196, 0.40);
-/// A transparent glow, for looks that don't shine.
-pub const NO_GLOW: Color = rgba(157, 123, 255, 0.0);
+    /// Widget fills at rest, under the pointer and pressed: the neons
+    /// faintly over black.
+    pub const FILL_IDLE: Color = rgb(17, 13, 36);
+    pub const FILL_HOVER: Color = rgb(10, 40, 36);
+    pub const FILL_PRESS: Color = rgb(16, 70, 56);
 
-pub const TEXT: Color = rgb(234, 231, 255);
-pub const TEXT_MUTED: Color = rgb(150, 142, 200);
-pub const TEXT_FAINT: Color = rgba(150, 142, 200, 0.5);
-/// Text on a neon fill.
-pub const INK: Color = rgb(8, 5, 20);
+    /// Glows: a neon's light spilling onto what is around it.
+    pub const GLOW_VIOLET: Color = rgba(157, 123, 255, 0.30);
+    pub const GLOW_MINT: Color = rgba(94, 255, 196, 0.45);
+    pub const GLOW_MAGENTA: Color = rgba(255, 79, 196, 0.40);
 
-pub const FOCUS_RING: Color = MINT;
+    pub const TEXT: Color = rgb(234, 231, 255);
+    pub const TEXT_MUTED: Color = rgb(150, 142, 200);
+    pub const TEXT_FAINT: Color = rgba(150, 142, 200, 0.5);
+    /// Text on a neon fill.
+    pub const INK: Color = rgb(8, 5, 20);
+}
 
-/// The empty part of a bar or meter.
-pub const TRACK: Color = rgba(157, 123, 255, 0.12);
+/// What a colour of the [`Palette`] is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Reflect)]
+#[reflect(Clone, PartialEq, Hash)]
+pub enum Role {
+    /// The interface's own chrome: frames' stripes, panels' tops, labels.
+    Chrome,
+    /// Chrome at rest or faded, as on a disabled widget.
+    ChromeDim,
+    /// What the pointer or the keyboard is on.
+    Pointer,
+    /// A faint wash of [`Role::Pointer`] over black: a fill that is on.
+    PointerSoft,
+    /// [`Role::Pointer`] pressed, as a fill.
+    PointerPress,
+    /// The way forward: the action a screen leads to, a chosen option.
+    Forward,
+    /// A faint wash of [`Role::Forward`] over black.
+    ForwardSoft,
+    /// The colour of space, behind everything.
+    Void,
+    /// Panels, translucent.
+    Surface,
+    /// Panels deeper down, and their gradients' far end.
+    SurfaceDeep,
+    /// Dims what is behind a modal.
+    Backdrop,
+    /// Hairline frames.
+    Edge,
+    /// Frames that should barely show.
+    EdgeFaint,
+    /// A widget's fill at rest, under the pointer and pressed. Opaque:
+    /// bevy_ui blends in linear light, where faint translucent tints come
+    /// out brighter than they read.
+    FillIdle,
+    FillHover,
+    FillPress,
+    /// The light each neon spills.
+    GlowChrome,
+    GlowPointer,
+    GlowForward,
+    Text,
+    TextMuted,
+    TextFaint,
+    /// Text on a neon fill.
+    Ink,
+}
+
+/// The game's colours, one per [`Role`]. The kit draws with this resource;
+/// insert your own to restyle every widget.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Resource, Clone, Default, PartialEq)]
+pub struct Palette {
+    pub chrome: Color,
+    pub chrome_dim: Color,
+    pub pointer: Color,
+    pub pointer_soft: Color,
+    pub pointer_press: Color,
+    pub forward: Color,
+    pub forward_soft: Color,
+    pub void: Color,
+    pub surface: Color,
+    pub surface_deep: Color,
+    pub backdrop: Color,
+    pub edge: Color,
+    pub edge_faint: Color,
+    pub fill_idle: Color,
+    pub fill_hover: Color,
+    pub fill_press: Color,
+    pub glow_chrome: Color,
+    pub glow_pointer: Color,
+    pub glow_forward: Color,
+    pub text: Color,
+    pub text_muted: Color,
+    pub text_faint: Color,
+    pub ink: Color,
+}
+
+impl Palette {
+    /// Neon over deep space: violet chrome, mint under the pointer, magenta
+    /// forward ([`neon`]).
+    pub const NEON: Palette = Palette {
+        chrome: neon::VIOLET,
+        chrome_dim: neon::VIOLET_DIM,
+        pointer: neon::MINT,
+        pointer_soft: neon::MINT_SOFT,
+        pointer_press: neon::MINT_PRESS,
+        forward: neon::MAGENTA,
+        forward_soft: neon::MAGENTA_SOFT,
+        void: neon::VOID,
+        surface: neon::SURFACE,
+        surface_deep: neon::SURFACE_DEEP,
+        backdrop: neon::BACKDROP,
+        edge: neon::EDGE,
+        edge_faint: neon::EDGE_FAINT,
+        fill_idle: neon::FILL_IDLE,
+        fill_hover: neon::FILL_HOVER,
+        fill_press: neon::FILL_PRESS,
+        glow_chrome: neon::GLOW_VIOLET,
+        glow_pointer: neon::GLOW_MINT,
+        glow_forward: neon::GLOW_MAGENTA,
+        text: neon::TEXT,
+        text_muted: neon::TEXT_MUTED,
+        text_faint: neon::TEXT_FAINT,
+        ink: neon::INK,
+    };
+
+    /// The colour playing `role`.
+    pub const fn get(&self, role: Role) -> Color {
+        match role {
+            Role::Chrome => self.chrome,
+            Role::ChromeDim => self.chrome_dim,
+            Role::Pointer => self.pointer,
+            Role::PointerSoft => self.pointer_soft,
+            Role::PointerPress => self.pointer_press,
+            Role::Forward => self.forward,
+            Role::ForwardSoft => self.forward_soft,
+            Role::Void => self.void,
+            Role::Surface => self.surface,
+            Role::SurfaceDeep => self.surface_deep,
+            Role::Backdrop => self.backdrop,
+            Role::Edge => self.edge,
+            Role::EdgeFaint => self.edge_faint,
+            Role::FillIdle => self.fill_idle,
+            Role::FillHover => self.fill_hover,
+            Role::FillPress => self.fill_press,
+            Role::GlowChrome => self.glow_chrome,
+            Role::GlowPointer => self.glow_pointer,
+            Role::GlowForward => self.glow_forward,
+            Role::Text => self.text,
+            Role::TextMuted => self.text_muted,
+            Role::TextFaint => self.text_faint,
+            Role::Ink => self.ink,
+        }
+    }
+
+    /// The palette of `world`, or [`Palette::NEON`] if it has none.
+    pub fn of(world: &World) -> &Palette {
+        world.get_resource::<Palette>().unwrap_or(&Palette::NEON)
+    }
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self::NEON
+    }
+}
+
+/// A colour given to the kit: a [`Role`] of the [`Palette`], or a fixed
+/// colour, either with its alpha replaced.
+///
+/// ```ignore
+/// theme::text("READY", theme::FONT_MD, Tint::POINTER);
+/// theme::text("READY", theme::FONT_MD, Color::WHITE);
+/// BackgroundColor(Tint::CHROME.with_alpha(0.12).resolve(&palette));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Clone, Default, PartialEq)]
+pub struct Tint {
+    source: TintSource,
+    alpha: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Clone, PartialEq)]
+enum TintSource {
+    Color(Color),
+    Role(Role),
+}
+
+impl Tint {
+    pub const CHROME: Tint = Tint::role(Role::Chrome);
+    pub const CHROME_DIM: Tint = Tint::role(Role::ChromeDim);
+    pub const POINTER: Tint = Tint::role(Role::Pointer);
+    pub const POINTER_SOFT: Tint = Tint::role(Role::PointerSoft);
+    pub const POINTER_PRESS: Tint = Tint::role(Role::PointerPress);
+    pub const FORWARD: Tint = Tint::role(Role::Forward);
+    pub const FORWARD_SOFT: Tint = Tint::role(Role::ForwardSoft);
+    pub const VOID: Tint = Tint::role(Role::Void);
+    pub const SURFACE: Tint = Tint::role(Role::Surface);
+    pub const SURFACE_DEEP: Tint = Tint::role(Role::SurfaceDeep);
+    pub const BACKDROP: Tint = Tint::role(Role::Backdrop);
+    pub const EDGE: Tint = Tint::role(Role::Edge);
+    pub const EDGE_FAINT: Tint = Tint::role(Role::EdgeFaint);
+    pub const FILL_IDLE: Tint = Tint::role(Role::FillIdle);
+    pub const FILL_HOVER: Tint = Tint::role(Role::FillHover);
+    pub const FILL_PRESS: Tint = Tint::role(Role::FillPress);
+    pub const GLOW_CHROME: Tint = Tint::role(Role::GlowChrome);
+    pub const GLOW_POINTER: Tint = Tint::role(Role::GlowPointer);
+    pub const GLOW_FORWARD: Tint = Tint::role(Role::GlowForward);
+    pub const TEXT: Tint = Tint::role(Role::Text);
+    pub const TEXT_MUTED: Tint = Tint::role(Role::TextMuted);
+    pub const TEXT_FAINT: Tint = Tint::role(Role::TextFaint);
+    pub const INK: Tint = Tint::role(Role::Ink);
+    /// Nothing at all.
+    pub const NONE: Tint = Tint::color(Color::NONE);
+    /// A glow that doesn't shine: the chrome's, fully transparent, so a
+    /// widget easing to or from it fades rather than greys.
+    pub const NO_GLOW: Tint = Tint::CHROME.with_alpha(0.0);
+    /// The empty part of a bar or meter.
+    pub const TRACK: Tint = Tint::CHROME.with_alpha(0.12);
+
+    /// The palette's colour for `role`.
+    pub const fn role(role: Role) -> Tint {
+        Tint {
+            source: TintSource::Role(role),
+            alpha: None,
+        }
+    }
+
+    /// A fixed colour, whatever the palette.
+    pub const fn color(color: Color) -> Tint {
+        Tint {
+            source: TintSource::Color(color),
+            alpha: None,
+        }
+    }
+
+    /// The same colour with its alpha replaced by `alpha`.
+    pub const fn with_alpha(self, alpha: f32) -> Tint {
+        Tint {
+            alpha: Some(alpha),
+            ..self
+        }
+    }
+
+    /// The colour this tint is under `palette`.
+    pub fn resolve(&self, palette: &Palette) -> Color {
+        let color = match self.source {
+            TintSource::Color(color) => color,
+            TintSource::Role(role) => palette.get(role),
+        };
+        match self.alpha {
+            Some(alpha) => color.with_alpha(alpha),
+            None => color,
+        }
+    }
+}
+
+/// The palette's text colour.
+impl Default for Tint {
+    fn default() -> Self {
+        Tint::TEXT
+    }
+}
+
+impl From<Color> for Tint {
+    fn from(color: Color) -> Self {
+        Tint::color(color)
+    }
+}
+
+impl From<Role> for Tint {
+    fn from(role: Role) -> Self {
+        Tint::role(role)
+    }
+}
+
+/// A component worked out from the game's [`Palette`] as the scene spawns.
+///
+/// ```ignore
+/// bsn! { Node @{theme::themed(|p| BackgroundColor(p.surface))} }
+/// ```
+pub fn themed<C: Component>(
+    component: impl Fn(&Palette) -> C + Clone + Send + Sync + 'static,
+) -> impl Scene {
+    template(move |context| Ok(component(Palette::of(context.entity.world()))))
+}
+
+/// The colour of a tint, as a component, worked out as the scene spawns.
+pub fn tinted<C: Component>(
+    tint: impl Into<Tint>,
+    component: impl Fn(Color) -> C + Clone + Send + Sync + 'static,
+) -> impl Scene {
+    let tint = tint.into();
+    themed(move |palette| component(tint.resolve(palette)))
+}
+
+/// The faces the kit writes in. Insert your own before spawning to change
+/// them; each is an asset path.
+#[derive(Resource, Clone, Debug, PartialEq, Reflect)]
+#[reflect(Resource, Clone, Default)]
+pub struct Fonts {
+    /// Body text: [`text`], and the text of tables and charts.
+    pub body: Cow<'static, str>,
+    /// Display text: [`display`], [`caption`], buttons' labels and values.
+    pub display: Cow<'static, str>,
+}
+
+impl Default for Fonts {
+    fn default() -> Self {
+        Self {
+            body: Cow::Borrowed(FONT),
+            display: Cow::Borrowed(FONT_DISPLAY),
+        }
+    }
+}
+
+/// One of the [`Fonts`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Body,
+    Display,
+}
+
+impl Fonts {
+    /// The asset path of `face`.
+    pub fn path(&self, face: Face) -> &str {
+        match face {
+            Face::Body => &self.body,
+            Face::Display => &self.display,
+        }
+    }
+}
+
+/// A `TextFont` in `face` at `size`, its handle loaded as the scene spawns.
+pub fn font(face: Face, size: FontSize) -> impl Scene {
+    template(move |context| {
+        let world = context.entity.world();
+        let font = match (
+            world.get_resource::<Fonts>(),
+            world.get_resource::<AssetServer>(),
+        ) {
+            (Some(fonts), Some(server)) => {
+                FontSource::Handle(server.load(fonts.path(face).to_owned()))
+            }
+            (None, Some(server)) => {
+                FontSource::Handle(server.load(Fonts::default().path(face).to_owned()))
+            }
+            _ => FontSource::default(),
+        };
+        Ok(TextFont {
+            font,
+            font_size: size,
+            ..default()
+        })
+    })
+}
 
 // ── typography and spacing ──────────────────────────────────────────
 
@@ -98,18 +449,24 @@ pub const SP_LG: Val = Val::Px(24.0);
 pub const SP_XL: Val = Val::Px(32.0);
 
 /// A text node in the body face.
-pub fn text(content: impl Into<String>, size: FontSize, color: Color) -> impl Scene {
-    styled_text(content.into(), FONT, size, LetterSpacing::Px(0.5), color)
+pub fn text(content: impl Into<String>, size: FontSize, color: impl Into<Tint>) -> impl Scene {
+    styled_text(
+        content.into(),
+        Face::Body,
+        size,
+        LetterSpacing::Px(0.5),
+        color.into(),
+    )
 }
 
 /// A text node in the display face, spaced out like a label on a console.
-pub fn display(content: impl Into<String>, size: FontSize, color: Color) -> impl Scene {
+pub fn display(content: impl Into<String>, size: FontSize, color: impl Into<Tint>) -> impl Scene {
     styled_text(
         content.into(),
-        FONT_DISPLAY,
+        Face::Display,
         size,
         tracking(size, 0.08),
-        color,
+        color.into(),
     )
 }
 
@@ -117,10 +474,10 @@ pub fn display(content: impl Into<String>, size: FontSize, color: Color) -> impl
 pub fn caption(content: impl Into<String>) -> impl Scene {
     styled_text(
         content.into(),
-        FONT_DISPLAY,
+        Face::Display,
         FONT_XS,
         LetterSpacing::Px(3.0),
-        TEXT_MUTED,
+        Tint::TEXT_MUTED,
     )
 }
 
@@ -136,25 +493,38 @@ fn tracking(size: FontSize, em: f32) -> LetterSpacing {
 
 fn styled_text(
     content: String,
-    font: &'static str,
+    face: Face,
     size: FontSize,
     spacing: LetterSpacing,
-    color: Color,
+    color: Tint,
 ) -> impl Scene {
+    let font = font(face, size);
+    let color = tinted(color, TextColor);
     bsn! {
         Text(content)
-        TextFont {
-            font: FontSourceTemplate::Handle(font),
-            font_size: size,
-        }
+        @{font}
         spacing
-        TextColor(color)
+        @{color}
     }
 }
 
-/// A framed translucent panel: hairline edges, a thick violet top and a
+/// A framed translucent panel: hairline edges, a thick chrome top and a
 /// faint glow, like the screens of a ship's console.
 pub fn panel() -> impl Scene {
+    let background = themed(|p| {
+        BackgroundGradient::from(LinearGradient::to_bottom(vec![
+            ColorStop::auto(p.surface),
+            ColorStop::auto(p.surface_deep),
+        ]))
+    });
+    let border = themed(|p| BorderColor {
+        top: p.chrome,
+        right: p.edge,
+        bottom: p.edge,
+        left: p.edge,
+    });
+    let glow =
+        themed(|p| BoxShadow::new(p.glow_chrome.with_alpha(0.06), px(0), px(0), px(0), px(40)));
     bsn! {
         Node {
             flex_direction: FlexDirection::Column,
@@ -163,12 +533,9 @@ pub fn panel() -> impl Scene {
             row_gap: px(14),
             border: UiRect::new(px(1), px(1), px(3), px(1)),
         }
-        BackgroundGradient::from(LinearGradient::to_bottom(vec![
-            ColorStop::auto(SURFACE),
-            ColorStop::auto(SURFACE_DEEP),
-        ]))
-        BorderColor { top: VIOLET, right: EDGE, bottom: EDGE, left: EDGE }
-        BoxShadow::new(GLOW_VIOLET.with_alpha(0.06), px(0), px(0), px(0), px(40))
+        @{background}
+        @{border}
+        @{glow}
     }
 }
 
@@ -176,23 +543,50 @@ pub fn panel() -> impl Scene {
 
 /// How a widget looks in one interaction state.
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Clone, PartialEq)]
 pub struct Look {
-    pub fill: Color,
+    pub fill: Tint,
     /// The hairline frame.
-    pub edge: Color,
+    pub edge: Tint,
     /// The thick stripe on the left edge.
-    pub stripe: Color,
+    pub stripe: Tint,
     /// Text anywhere inside the widget, except under [`OwnTextColor`] or
     /// another skinned widget.
-    pub text: Color,
-    pub glow: Color,
+    pub text: Tint,
+    pub glow: Tint,
     /// How far the widget slides right, in logical pixels.
     pub nudge: f32,
 }
 
 impl Look {
-    fn mix(&self, other: &Look, t: f32) -> Look {
-        Look {
+    /// The colours of this look under `palette`.
+    pub fn resolve(&self, palette: &Palette) -> Shade {
+        Shade {
+            fill: self.fill.resolve(palette),
+            edge: self.edge.resolve(palette),
+            stripe: self.stripe.resolve(palette),
+            text: self.text.resolve(palette),
+            glow: self.glow.resolve(palette),
+            nudge: self.nudge,
+        }
+    }
+}
+
+/// A [`Look`] under a [`Palette`]: the colours on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Clone, PartialEq)]
+pub struct Shade {
+    pub fill: Color,
+    pub edge: Color,
+    pub stripe: Color,
+    pub text: Color,
+    pub glow: Color,
+    pub nudge: f32,
+}
+
+impl Shade {
+    fn mix(&self, other: &Shade, t: f32) -> Shade {
+        Shade {
             fill: self.fill.mix(&other.fill, t),
             edge: self.edge.mix(&other.edge, t),
             stripe: self.stripe.mix(&other.stripe, t),
@@ -202,7 +596,7 @@ impl Look {
         }
     }
 
-    fn distance(&self, other: &Look) -> f32 {
+    fn distance(&self, other: &Shade) -> f32 {
         let color = |a: Color, b: Color| {
             let (a, b) = (a.to_linear().to_vec4(), b.to_linear().to_vec4());
             (a - b).abs().max_element()
@@ -235,6 +629,17 @@ impl Default for Skin {
 }
 
 impl Skin {
+    /// A skin that looks the same whatever the pointer does: a frame drawn
+    /// like a widget's that isn't one.
+    pub const fn still(look: Look) -> Skin {
+        Skin {
+            idle: look,
+            hover: look,
+            press: look,
+            disabled: look,
+        }
+    }
+
     fn pick(&self, disabled: bool, pressed: bool, hovered: bool) -> Look {
         if disabled {
             self.disabled
@@ -248,10 +653,11 @@ impl Skin {
     }
 }
 
-/// The look currently on screen, between two [`Skin`] looks while easing.
+/// The colours currently on screen, between two [`Skin`] looks while
+/// easing.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
-pub struct SkinState(Option<Look>);
+pub struct SkinState(Option<Shade>);
 
 /// Keeps the text colour of this entity and everything under it, instead of
 /// taking the text colour of the [`Skin`] around it.
@@ -261,70 +667,112 @@ pub struct OwnTextColor;
 
 /// A widget that can't be used right now: faded, flat and still.
 pub const DISABLED: Look = Look {
-    fill: FILL_IDLE,
-    edge: EDGE_FAINT,
-    stripe: VIOLET_DIM,
-    text: TEXT_FAINT,
-    glow: NO_GLOW,
+    fill: Tint::FILL_IDLE,
+    edge: Tint::EDGE_FAINT,
+    stripe: Tint::CHROME_DIM,
+    text: Tint::TEXT_FAINT,
+    glow: Tint::NO_GLOW,
     nudge: 0.0,
 };
 
 const ROW_HOVER: Look = Look {
-    fill: FILL_HOVER,
-    edge: MINT,
-    stripe: MINT,
-    text: MINT,
-    glow: GLOW_MINT,
+    fill: Tint::FILL_HOVER,
+    edge: Tint::POINTER,
+    stripe: Tint::POINTER,
+    text: Tint::POINTER,
+    glow: Tint::GLOW_POINTER,
     nudge: 10.0,
 };
 
-/// A menu entry: a violet outline, lit mint and nudged right under the
-/// pointer.
+/// A menu entry: a chrome outline, lit in the pointer's colour and nudged
+/// right under the pointer.
 pub const ROW: Skin = Skin {
     idle: Look {
-        fill: FILL_IDLE,
-        edge: EDGE,
-        stripe: VIOLET,
-        text: VIOLET,
-        glow: NO_GLOW,
+        fill: Tint::FILL_IDLE,
+        edge: Tint::EDGE,
+        stripe: Tint::CHROME,
+        text: Tint::CHROME,
+        glow: Tint::NO_GLOW,
         nudge: 0.0,
     },
     hover: ROW_HOVER,
     press: Look {
-        fill: FILL_PRESS,
+        fill: Tint::FILL_PRESS,
         ..ROW_HOVER
     },
     disabled: DISABLED,
 };
 
-/// The action a screen leads to: a magenta slab.
+/// The action a screen leads to: a slab in the forward colour.
 pub const ROW_ACCENT: Skin = Skin {
     idle: Look {
-        fill: MAGENTA,
-        edge: MAGENTA,
-        stripe: MAGENTA,
-        text: INK,
-        glow: GLOW_MAGENTA,
+        fill: Tint::FORWARD,
+        edge: Tint::FORWARD,
+        stripe: Tint::FORWARD,
+        text: Tint::INK,
+        glow: Tint::GLOW_FORWARD,
         nudge: 0.0,
     },
     hover: Look {
-        fill: MINT,
-        edge: MINT,
-        stripe: MINT,
-        text: INK,
-        glow: GLOW_MINT,
+        fill: Tint::POINTER,
+        edge: Tint::POINTER,
+        stripe: Tint::POINTER,
+        text: Tint::INK,
+        glow: Tint::GLOW_POINTER,
         nudge: 10.0,
     },
     press: Look {
-        fill: rgb(60, 200, 150),
-        edge: MINT,
-        stripe: MINT,
-        text: INK,
-        glow: GLOW_MINT,
+        fill: Tint::POINTER_PRESS,
+        edge: Tint::POINTER,
+        stripe: Tint::POINTER,
+        text: Tint::INK,
+        glow: Tint::GLOW_POINTER,
         nudge: 10.0,
     },
     disabled: DISABLED,
 };
+
+/// A menu entry that is the one chosen: in the forward colour, still lit
+/// and nudged under the pointer.
+pub const ROW_SELECTED: Skin = Skin {
+    idle: Look {
+        fill: Tint::FORWARD_SOFT,
+        edge: Tint::FORWARD,
+        stripe: Tint::FORWARD,
+        text: Tint::FORWARD,
+        glow: Tint::NO_GLOW,
+        nudge: 0.0,
+    },
+    hover: Look {
+        fill: Tint::FORWARD_SOFT,
+        edge: Tint::FORWARD,
+        stripe: Tint::FORWARD,
+        text: Tint::FORWARD,
+        glow: Tint::GLOW_POINTER,
+        nudge: 10.0,
+    },
+    press: Look {
+        fill: Tint::FILL_PRESS,
+        edge: Tint::FORWARD,
+        stripe: Tint::FORWARD,
+        text: Tint::FORWARD,
+        glow: Tint::GLOW_POINTER,
+        nudge: 10.0,
+    },
+    disabled: DISABLED,
+};
+
+/// A row drawn like a menu entry that isn't one, such as a choice with
+/// nothing to choose: muted, and still under the pointer. Spawn it without
+/// [`interactive`], so it takes no focus and shows no pointer cursor.
+pub const ROW_INERT: Skin = Skin::still(Look {
+    fill: Tint::FILL_IDLE,
+    edge: Tint::EDGE_FAINT,
+    stripe: Tint::CHROME_DIM,
+    text: Tint::TEXT_MUTED,
+    glow: Tint::NO_GLOW,
+    nudge: 0.0,
+});
 
 /// A small square control (steppers, pagination): lights up, doesn't move.
 pub const KEY: Skin = Skin {
@@ -343,11 +791,11 @@ pub const KEY: Skin = Skin {
 /// A checked checkbox.
 pub const TOGGLE_ON: Skin = Skin {
     idle: Look {
-        fill: rgb(12, 34, 34),
-        edge: rgba(94, 255, 196, 0.35),
-        stripe: MINT,
-        text: TEXT,
-        glow: NO_GLOW,
+        fill: Tint::POINTER_SOFT,
+        edge: Tint::POINTER.with_alpha(0.35),
+        stripe: Tint::POINTER,
+        text: Tint::TEXT,
+        glow: Tint::NO_GLOW,
         nudge: 0.0,
     },
     hover: KEY.hover,
@@ -358,11 +806,11 @@ pub const TOGGLE_ON: Skin = Skin {
 /// An unchecked checkbox.
 pub const TOGGLE_OFF: Skin = Skin {
     idle: Look {
-        fill: FILL_IDLE,
-        edge: EDGE_FAINT,
-        stripe: VIOLET_DIM,
-        text: TEXT_MUTED,
-        glow: NO_GLOW,
+        fill: Tint::FILL_IDLE,
+        edge: Tint::EDGE_FAINT,
+        stripe: Tint::CHROME_DIM,
+        text: Tint::TEXT_MUTED,
+        glow: Tint::NO_GLOW,
         nudge: 0.0,
     },
     hover: KEY.hover,
@@ -397,12 +845,25 @@ pub const STRIPE_BORDER: UiRect =
 /// Colours come from the [`Skin`].
 pub fn skinned(skin: Skin) -> impl Scene {
     let idle = skin.idle;
+    let fill = tinted(idle.fill, BackgroundColor);
+    let border = themed(move |p| {
+        let (edge, stripe) = (idle.edge.resolve(p), idle.stripe.resolve(p));
+        BorderColor {
+            top: edge,
+            right: edge,
+            bottom: edge,
+            left: stripe,
+        }
+    });
+    let glow = tinted(idle.glow, |color| {
+        BoxShadow::new(color, px(0), px(0), px(0), px(22))
+    });
     bsn! {
         skin
         Node { border: { STRIPE_BORDER } }
-        BackgroundColor({ idle.fill })
-        BorderColor { top: { idle.edge }, right: { idle.edge }, bottom: { idle.edge }, left: { idle.stripe } }
-        BoxShadow::new(idle.glow, px(0), px(0), px(0), px(22))
+        @{fill}
+        @{border}
+        @{glow}
         UiTransform
     }
 }
@@ -412,7 +873,11 @@ pub(crate) struct ThemePlugin;
 
 impl Plugin for ThemePlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<Skin>()
+        app.init_resource::<Palette>()
+            .init_resource::<Fonts>()
+            .register_type::<Palette>()
+            .register_type::<Fonts>()
+            .register_type::<Skin>()
             .register_type::<SkinState>()
             .register_type::<OwnTextColor>()
             .register_type::<Interactive>()
@@ -514,6 +979,7 @@ fn animate_skins(
     mut texts: SkinTexts,
     focus: Res<InputFocus>,
     focus_visible: Res<InputFocusVisible>,
+    palette: Res<Palette>,
 ) {
     let focused = focus.get().filter(|_| focus_visible.0);
     let t = 1.0 - (-SKIN_EASE_RATE * time.delta_secs()).exp();
@@ -532,7 +998,7 @@ fn animate_skins(
         ) = item;
         // Keyboard focus looks like hover, so the keyboard user sees where they are.
         let hovered = hovered.is_some_and(|h| h.get()) || focused == Some(entity);
-        let target = skin.pick(disabled, pressed, hovered);
+        let target = skin.pick(disabled, pressed, hovered).resolve(&palette);
         let look = match state.0 {
             Some(current) if current == target => continue,
             Some(current) if current.distance(&target) > 0.002 => current.mix(&target, t),
@@ -600,8 +1066,37 @@ mod tests {
     }
 
     #[test]
+    fn a_tint_is_a_role_of_the_palette_or_a_fixed_colour() {
+        let palette = Palette {
+            pointer: Color::srgb(1.0, 1.0, 0.0),
+            ..Palette::NEON
+        };
+        assert_eq!(Tint::POINTER.resolve(&palette), palette.pointer);
+        assert_eq!(Tint::POINTER.resolve(&Palette::NEON), neon::MINT);
+        assert_eq!(Tint::from(Color::WHITE).resolve(&palette), Color::WHITE);
+        assert_eq!(
+            Tint::POINTER.with_alpha(0.5).resolve(&palette),
+            palette.pointer.with_alpha(0.5)
+        );
+        assert_eq!(Tint::TRACK.resolve(&Palette::NEON).alpha(), 0.12);
+    }
+
+    #[test]
+    fn a_still_skin_looks_the_same_whatever_the_pointer_does() {
+        for (disabled, pressed, hovered) in [
+            (false, false, false),
+            (false, false, true),
+            (false, true, true),
+            (true, false, false),
+        ] {
+            assert_eq!(ROW_INERT.pick(disabled, pressed, hovered), ROW_INERT.idle);
+        }
+    }
+
+    #[test]
     fn easing_runs_from_one_look_to_the_other() {
-        let (from, to) = (ROW.idle, ROW.hover);
+        let palette = Palette::NEON;
+        let (from, to) = (ROW.idle.resolve(&palette), ROW.hover.resolve(&palette));
         assert_eq!(from.mix(&to, 0.0).distance(&from), 0.0);
         assert!(from.mix(&to, 1.0).distance(&to) < 1e-6);
         let halfway = from.mix(&to, 0.5);

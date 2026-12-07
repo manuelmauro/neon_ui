@@ -12,8 +12,8 @@
 //! ```ignore
 //! let chart = NeonChart::new(Scale::linear(0.0, 9.0))
 //!     .axis(Axis::left(Scale::linear(0.0, 100.0)).ticks(Ticks::Nice(3)).format(Format::percent()))
-//!     .series(Series::line(scores).color(theme::MINT))
-//!     .series(Series::points(scores).color(theme::MINT).emphasize_last(12.0));
+//!     .series(Series::line(scores).color(Tint::POINTER))
+//!     .series(Series::points(scores).color(Tint::POINTER).emphasize_last(12.0));
 //! commands.spawn_scene(bsn! { chart Node { width: percent(100), height: px(240) } });
 //! ```
 //!
@@ -22,7 +22,10 @@
 
 use bevy::prelude::*;
 
-use crate::{children::ReplaceChildrenExt, theme};
+use crate::{
+    children::ReplaceChildrenExt,
+    theme::{self, Palette, Tint, tinted},
+};
 
 pub mod geometry;
 mod model;
@@ -49,7 +52,7 @@ impl Plugin for ChartPlugin {
 /// centred row.
 ///
 /// ```ignore
-/// bsn! { @NeonLegend { @entries: vec![LegendEntry::new("LEVEL", theme::VIOLET)] } }
+/// bsn! { @NeonLegend { @entries: vec![LegendEntry::new("LEVEL", Tint::CHROME)] } }
 /// ```
 #[derive(SceneComponent, Clone, Debug, Default, Reflect)]
 #[scene(NeonLegendProps)]
@@ -60,14 +63,14 @@ pub struct NeonLegend;
 #[derive(Clone, Debug, PartialEq)]
 pub struct LegendEntry {
     pub label: String,
-    pub color: Color,
+    pub color: Tint,
 }
 
 impl LegendEntry {
-    pub fn new(label: impl Into<String>, color: Color) -> Self {
+    pub fn new(label: impl Into<String>, color: impl Into<Tint>) -> Self {
         Self {
             label: label.into(),
-            color,
+            color: color.into(),
         }
     }
 }
@@ -84,12 +87,16 @@ impl NeonLegend {
             .entries
             .into_iter()
             .map(|LegendEntry { label, color }| {
+                let swatch = tinted(color, BackgroundColor);
+                let glow = tinted(color.with_alpha(0.6), |glow| {
+                    BoxShadow::new(glow, px(0), px(0), px(0), px(8))
+                });
                 bsn! {
                     Node { align_items: AlignItems::Center, column_gap: px(8) }
                     Children [
                         Node { width: px(14), height: px(4) }
-                        BackgroundColor(color)
-                        BoxShadow::new(color.with_alpha(0.6), px(0), px(0), px(0), px(8))
+                        @{swatch}
+                        @{glow}
                         --
                         @theme::caption(label)
                     ]
@@ -108,18 +115,19 @@ impl NeonLegend {
 fn redraw_charts(
     mut commands: Commands,
     mut charts: Query<(Entity, Ref<NeonChart>, &ComputedNode, &mut DrawnSize)>,
+    palette: Res<Palette>,
 ) {
     for (entity, chart, node, mut drawn) in &mut charts {
         let size = node.size() * node.inverse_scale_factor();
         if size.x < 1.0 || size.y < 1.0 {
             continue;
         }
-        if !chart.is_changed() && size.abs_diff_eq(drawn.0, 0.5) {
+        if !chart.is_changed() && !palette.is_changed() && size.abs_diff_eq(drawn.0, 0.5) {
             continue;
         }
         drawn.0 = size;
         // In one go, so a redraw never shows an empty chart for a frame.
-        commands.replace_children(entity, parts(&geometry::layout(&chart, size)));
+        commands.replace_children(entity, parts(&geometry::layout(&chart, size, &palette)));
     }
 }
 

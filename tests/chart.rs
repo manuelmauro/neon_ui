@@ -17,9 +17,7 @@ fn app() -> App {
         ScenePlugin,
         InputPlugin,
         InputFocusPlugin,
-        NeonUiPlugin {
-            reference_size: Vec2::new(720.0, 1280.0),
-        },
+        NeonUiPlugin,
     ))
     .init_resource::<UiScale>()
     // Labels hold handles to the kit's fonts, which this app never loads.

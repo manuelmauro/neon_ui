@@ -26,7 +26,7 @@ use neon_ui::{
         BarFill, Column, Dot, MeterReadout, NeonBar, NeonDots, NeonMeter, NeonStat, NeonTable,
         StatValue, TableRow,
     },
-    theme::{self, OwnTextColor},
+    theme::{self, OwnTextColor, Palette, Tint, neon},
 };
 
 fn app() -> App {
@@ -38,9 +38,7 @@ fn app() -> App {
         InputPlugin,
         InputFocusPlugin,
         ModalDialogPlugin,
-        NeonUiPlugin {
-            reference_size: Vec2::new(720.0, 1280.0),
-        },
+        NeonUiPlugin,
     ))
     .init_resource::<UiScale>()
     // Labels hold handles to the embedded fonts, which this app never loads.
@@ -109,7 +107,7 @@ fn a_disabled_button_fades_and_refuses_the_pointer() {
     let world = app.world();
     assert_eq!(
         world.get::<BackgroundColor>(button).unwrap().0,
-        theme::DISABLED.fill
+        theme::DISABLED.fill.resolve(&Palette::NEON)
     );
     assert_eq!(
         world.get::<EntityCursor>(button).unwrap(),
@@ -118,7 +116,7 @@ fn a_disabled_button_fades_and_refuses_the_pointer() {
     let label = find::<Text>(&mut app);
     assert_eq!(
         app.world().get::<TextColor>(label).unwrap().0,
-        theme::DISABLED.text
+        theme::DISABLED.text.resolve(&Palette::NEON)
     );
 
     app.world_mut()
@@ -129,6 +127,125 @@ fn a_disabled_button_fades_and_refuses_the_pointer() {
         app.world().get::<EntityCursor>(button).unwrap(),
         &EntityCursor::System(SystemCursorIcon::Pointer)
     );
+}
+
+/// A palette like abyss's: red chrome, yellow under the pointer, cyan
+/// forward.
+const EMBER: Palette = Palette {
+    chrome: Color::srgb(1.0, 0.38, 0.32),
+    fill_idle: Color::srgb(0.11, 0.05, 0.06),
+    pointer: Color::srgb(0.99, 0.89, 0.03),
+    forward: Color::srgb(0.03, 0.89, 0.99),
+    ..Palette::NEON
+};
+
+#[test]
+fn the_games_palette_draws_the_widgets() {
+    let mut app = app();
+    app.insert_resource(EMBER);
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonTextButton { @label: "GO", @skin: theme::ROW }
+    });
+    app.update();
+
+    let button = find::<NeonTextButton>(&mut app);
+    let label = find::<Text>(&mut app);
+    let world = app.world();
+    assert_eq!(
+        world.get::<BackgroundColor>(button).unwrap().0,
+        EMBER.fill_idle
+    );
+    assert_eq!(world.get::<BorderColor>(button).unwrap().left, EMBER.chrome);
+    assert_eq!(world.get::<TextColor>(label).unwrap().0, EMBER.chrome);
+}
+
+#[test]
+fn a_skin_follows_a_new_palette() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonTextButton { @label: "GO", @skin: theme::ROW }
+    });
+    app.update();
+    let button = find::<NeonTextButton>(&mut app);
+    assert_eq!(
+        app.world().get::<BorderColor>(button).unwrap().left,
+        neon::VIOLET
+    );
+
+    app.insert_resource(EMBER)
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(16),
+        ));
+    // Skins ease towards the new colours as time passes.
+    for _ in 0..60 {
+        app.update();
+    }
+    let left = app.world().get::<BorderColor>(button).unwrap().left;
+    let distance = (left.to_linear().to_vec4() - EMBER.chrome.to_linear().to_vec4())
+        .abs()
+        .max_element();
+    assert!(distance < 0.01, "{left:?} is not {:?}", EMBER.chrome);
+}
+
+#[test]
+fn text_is_written_in_the_games_fonts() {
+    let mut app = app();
+    app.insert_resource(theme::Fonts {
+        body: "ui/fonts/Body.ttf".into(),
+        display: "ui/fonts/Display.ttf".into(),
+    });
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node Children [
+            @theme::text("body", theme::FONT_SM, Tint::TEXT) Inside
+            --
+            @theme::display("display", theme::FONT_SM, Tint::TEXT)
+        ]
+    });
+    app.update();
+
+    let path_of = |app: &mut App, text: &str| {
+        let world = app.world_mut();
+        let mut texts = world.query::<(&Text, &TextFont)>();
+        let (_, font) = texts.iter(world).find(|(t, _)| t.0 == text).unwrap();
+        match &font.font {
+            bevy::text::FontSource::Handle(handle) => handle.path().unwrap().to_string(),
+            other => panic!("{other:?} is not a handle"),
+        }
+    };
+    assert_eq!(path_of(&mut app, "body"), "ui/fonts/Body.ttf");
+    assert_eq!(path_of(&mut app, "display"), "ui/fonts/Display.ttf");
+}
+
+/// A game that sets `UiScale` itself turns the kit's scaling off.
+#[test]
+fn the_scaling_can_be_turned_off() {
+    use bevy::window::{PrimaryWindow, WindowResolution};
+    use neon_ui::ScaleToFitPlugin;
+
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin::default(),
+        InputPlugin,
+        InputFocusPlugin,
+    ))
+    .insert_resource(UiScale(1.25))
+    .add_plugins(
+        neon_ui::NeonUiPlugins {
+            reference_size: Vec2::new(720.0, 1280.0),
+        }
+        .build()
+        .disable::<ScaleToFitPlugin>(),
+    );
+    app.world_mut().spawn((
+        Window {
+            resolution: WindowResolution::new(360, 640),
+            ..default()
+        },
+        PrimaryWindow,
+    ));
+    app.update();
+    assert_eq!(app.world().resource::<UiScale>().0, 1.25);
 }
 
 /// `bevy_feathers` adds both plugins too; a game using both kits disables
@@ -188,7 +305,7 @@ fn text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own() {
     let world = app.world();
     assert_eq!(
         world.get::<TextColor>(nested).unwrap().0,
-        theme::KEY.idle.text
+        theme::KEY.idle.text.resolve(&Palette::NEON)
     );
     assert_eq!(world.get::<TextColor>(own).unwrap().0, kept);
 }
@@ -206,7 +323,7 @@ fn a_meter_fills_to_its_value_and_follows_it() {
     let world = app.world();
     assert_eq!(world.get::<Node>(fill).unwrap().width, percent(80));
     assert_eq!(world.get::<Text>(readout).unwrap().0, "80%");
-    assert_eq!(world.get::<TextColor>(readout).unwrap().0, theme::TEXT);
+    assert_eq!(world.get::<TextColor>(readout).unwrap().0, neon::TEXT);
 
     let meter = find::<NeonMeter>(&mut app);
     app.world_mut().get_mut::<NeonMeter>(meter).unwrap().value = None;
@@ -214,10 +331,7 @@ fn a_meter_fills_to_its_value_and_follows_it() {
     let world = app.world();
     assert_eq!(world.get::<Node>(fill).unwrap().width, percent(0));
     assert_eq!(world.get::<Text>(readout).unwrap().0, "—");
-    assert_eq!(
-        world.get::<TextColor>(readout).unwrap().0,
-        theme::TEXT_FAINT
-    );
+    assert_eq!(world.get::<TextColor>(readout).unwrap().0, neon::TEXT_FAINT);
 }
 
 /// The pages a pager turned to, in order.
@@ -283,8 +397,8 @@ fn a_table_shows_its_rows_or_the_empty_row() {
     let table = NeonTable::new([Column::new("N", 50.0), Column::new("SCORE", 50.0)]).empty("none");
     let cells = || {
         vec![
-            NeonTable::cell("3", theme::TEXT),
-            NeonTable::cell("80%", theme::TEXT),
+            NeonTable::cell("3", Tint::TEXT),
+            NeonTable::cell("80%", Tint::TEXT),
         ]
     };
     let children = table.rows(vec![cells(), cells()]);
@@ -318,7 +432,7 @@ fn a_table_shows_its_rows_or_the_empty_row() {
 #[test]
 fn a_short_page_is_padded_to_min_rows() {
     let table = NeonTable::new([Column::new("N", 100.0)]).min_rows(5);
-    let one = || vec![vec![NeonTable::cell("3", theme::TEXT)]];
+    let one = || vec![vec![NeonTable::cell("3", Tint::TEXT)]];
     // The header, the row and four blank rows.
     assert_eq!(table.rows(one()).len(), 6);
     // Already a full page: nothing added.
@@ -339,19 +453,16 @@ fn a_bar_follows_its_value_and_colours() {
     let bar = find::<NeonBar>(&mut app);
     *app.world_mut().get_mut::<NeonBar>(bar).unwrap() = NeonBar {
         value: 0.9,
-        color: theme::MAGENTA,
-        glow: theme::GLOW_MAGENTA,
+        color: Tint::FORWARD,
+        glow: Tint::GLOW_FORWARD,
     };
     app.update();
     let world = app.world();
     assert_eq!(world.get::<Node>(fill).unwrap().width, percent(90));
-    assert_eq!(
-        world.get::<BackgroundColor>(fill).unwrap().0,
-        theme::MAGENTA
-    );
+    assert_eq!(world.get::<BackgroundColor>(fill).unwrap().0, neon::MAGENTA);
     assert_eq!(
         world.get::<BoxShadow>(fill).unwrap().0[0].color,
-        theme::GLOW_MAGENTA
+        neon::GLOW_MAGENTA
     );
 }
 
@@ -387,7 +498,7 @@ fn dots_light_the_current_step() {
         app.world_mut()
             .query::<(&Dot, &BackgroundColor)>()
             .iter(app.world())
-            .filter(|(_, color)| color.0 == theme::MINT)
+            .filter(|(_, color)| color.0 == neon::MINT)
             .map(|(dot, _)| dot.index)
             .collect()
     };

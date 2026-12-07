@@ -2,12 +2,14 @@
 
 A UI kit for [Bevy] 0.20 games, extracted from [nback]: neon over deep space,
 with square corners, hairline frames with a thick accent stripe, a
-condensed face (Rajdhani) and glows instead of drop shadows.
+condensed face (Rajdhani by default) and glows instead of drop shadows.
+Which neons, and which faces, are the game's.
 
-- `theme`: palette, typography and spacing tokens; text and panels;
-  `Skin`s, which ease widgets between their idle, hover, pressed and
-  disabled looks; a fix for quick taps that would otherwise leave
-  buttons stuck pressed.
+- `theme`: the `Palette` and `Fonts` resources, `Tint`s (a colour by its
+  role in the palette, or a fixed one), typography and spacing tokens;
+  text and panels; `Skin`s, which ease widgets between their idle, hover,
+  pressed and disabled looks; a fix for quick taps that would otherwise
+  leave buttons stuck pressed.
 - `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox`, `NeonPager`
   (previous and next buttons around "page / pages"; it triggers
   `PageChanged`) and `NeonStepper` (a whole number between − and + keys,
@@ -28,8 +30,8 @@ condensed face (Rajdhani) and glows instead of drop shadows.
 - `focus`: focus rings for keyboard navigation.
 - `safe_area`: lays out `SafeAreaRoot`s inside the safe area on Android
   and iOS.
-- UI scaling: `Val::Px` values are authored for a reference size and scaled
-  uniformly to the window.
+- `scale`: `ScaleToFitPlugin`, which scales the UI uniformly so that the
+  reference size its `Val::Px` values are authored for fits the window.
 
 The kit is laid out like `bevy_feathers` and built on the same headless
 `bevy_ui_widgets`, but made for games: skins ease between looks instead
@@ -39,7 +41,7 @@ of switching colour tokens.
 
 ```rust
 use bevy::prelude::*;
-use neon_ui::{NeonUiPlugins, containers, controls::NeonTextButton, theme};
+use neon_ui::{NeonUiPlugins, containers, controls::NeonTextButton, theme::{self, Tint}};
 
 app.add_plugins(NeonUiPlugins {
     reference_size: Vec2::new(720.0, 1280.0),
@@ -51,7 +53,7 @@ commands.spawn_scene(bsn! {
     Children [
         @theme::panel()
         Children [
-            @theme::display("PAUSED", theme::FONT_3XL, theme::VIOLET)
+            @theme::display("PAUSED", theme::FONT_3XL, Tint::CHROME)
             --
             @NeonTextButton { @label: "RESUME", @skin: theme::ROW_ACCENT }
             on(|_: On<Activate>| info!("resume"))
@@ -72,16 +74,48 @@ under `OwnTextColor`.
 and Esc or a press on the backdrop triggers `RequestClose`, which you
 observe on the modal to close it.
 
-A game's own skins are built from the public `Look` fields and the
-palette, as nback does in `src/style.rs`.
+## Theming
+
+The kit draws with the `Palette` resource: a colour per role, such as the
+interface's chrome, what the pointer is on, the way forward, surfaces,
+frames, fills and text. It is `Palette::NEON` (violet chrome, mint under
+the pointer, magenta forward; the colours are named in `theme::neon`)
+unless the game inserts its own:
+
+```rust
+app.insert_resource(Palette {
+    chrome: rgb(255, 98, 81),
+    pointer: rgb(252, 226, 8),
+    forward: rgb(8, 226, 252),
+    ..Palette::NEON
+});
+```
+
+Colours given to the kit are `Tint`s, so a widget can take a role
+(`Tint::POINTER`, `Tint::TEXT_MUTED.with_alpha(0.5)`) or a fixed `Color`.
+The kit's skins (`ROW`, `ROW_ACCENT`, `ROW_SELECTED`, `ROW_INERT`, `KEY`,
+`TOGGLE_ON`, `TOGGLE_OFF`) are made of roles, so they follow the palette.
+A game's own skins are built from the public `Look` fields, of roles or
+colours, as nback does in `src/style.rs`; `Skin::still` makes one that
+doesn't react to the pointer. A game's own scenes take the palette's
+colours with `theme::themed` and `theme::tinted`, which work them out as
+the scene spawns.
+
+Set the palette before spawning: widgets read it as they spawn. Skins,
+focus rings, bars, meters, dots and charts follow a later change; other
+colours keep the palette they spawned with.
 
 - **With `bevy_feathers`:** `FeathersPlugins` adds `TabNavigationPlugin`
   and `CursorIconPlugin` too, so disable them in the kit's group:
   `NeonUiPlugins { .. }.build().disable::<TabNavigationPlugin>().disable::<CursorIconPlugin>()`.
 
-- **Fonts:** the plugin embeds them. Load `theme::FONT` and
-  `theme::FONT_DISPLAY` before the first screen, for example in a loading
+- **Fonts:** text is written in the `Fonts` resource's body and display
+  faces, asset paths that default to the Rajdhani the plugin embeds
+  (`theme::FONT` and `theme::FONT_DISPLAY`). Insert your own to change
+  them, and load them before the first screen, for example in a loading
   state, so that no frame shows without text.
+- **Scaling:** a game that sets `UiScale` itself disables the kit's:
+  `NeonUiPlugins { .. }.build().disable::<ScaleToFitPlugin>()`.
 - **Android:** the activity measures the insets and calls a native
   `setSafeArea(int, int, int, int)`. Export it from the game's crate, named
   after the activity's package and class:
@@ -97,7 +131,7 @@ and a list of `Series`, all in data units, and redraws whenever its data
 or its laid-out size changes:
 
 ```rust
-use neon_ui::chart::{Axis, Format, NeonChart, Scale, Series, Side, Ticks};
+use neon_ui::{chart::{Axis, Format, NeonChart, Scale, Series, Side, Ticks}, theme::Tint};
 
 let scores: Vec<DVec2> = (0..10).map(|i| DVec2::new(i as f64, 50.0 + 4.0 * i as f64)).collect();
 let chart = NeonChart::new(Scale::linear(0.0, 9.0))
@@ -105,10 +139,10 @@ let chart = NeonChart::new(Scale::linear(0.0, 9.0))
         Axis::right(Scale::linear(0.0, 100.0))
             .ticks(Ticks::Nice(3))
             .format(Format::percent())
-            .color(theme::MINT),
+            .color(Tint::POINTER),
     )
-    .series(Series::line(scores.clone()).on(Side::Right).color(theme::MINT).width(1.5))
-    .series(Series::points(scores).on(Side::Right).color(theme::MINT).width(7.0).emphasize_last(12.0));
+    .series(Series::line(scores.clone()).on(Side::Right).color(Tint::POINTER).width(1.5))
+    .series(Series::points(scores).on(Side::Right).color(Tint::POINTER).width(7.0).emphasize_last(12.0));
 
 commands.spawn_scene(bsn! {
     chart

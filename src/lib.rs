@@ -13,10 +13,11 @@
 //! - UI scaling: `Val::Px` values are authored for a reference size and
 //!   scaled uniformly to the window.
 //!
-//! Add [`NeonUiPlugins`] with the size the UI is authored for. The kit
-//! embeds its fonts; load [`theme::FONT`] and [`theme::FONT_DISPLAY`] before
-//! the first screen (e.g. in a loading state) so no frame shows without
-//! text. Scenes are written with `bsn!`; widgets activate on press-down
+//! Add [`NeonUiPlugins`] with the size the UI is authored for. Insert a
+//! [`theme::Palette`] and [`theme::Fonts`] of your own to restyle the kit;
+//! by default it is [`theme::Palette::NEON`] in the Rajdhani it embeds.
+//! Load the fonts before the first screen (e.g. in a loading state) so no
+//! frame shows without text. Scenes are written with `bsn!`; widgets activate on press-down
 //! and report `Activate` (buttons) or `ValueChange<bool>` (checkboxes).
 //!
 //! On Android, the activity reports the safe area through JNI; see
@@ -29,6 +30,7 @@ use bevy::{
     picking::cursor::CursorIconPlugin,
     prelude::*,
 };
+pub use scale::ScaleToFitPlugin;
 
 pub mod chart;
 mod children;
@@ -37,11 +39,14 @@ pub mod controls;
 pub mod display;
 pub mod focus;
 pub mod safe_area;
-mod scale;
+pub mod scale;
 pub mod theme;
 
-/// The kit and the Bevy plugins it needs that `DefaultPlugins` leaves out:
-/// tab navigation and cursor icons.
+/// The kit, the Bevy plugins it needs that `DefaultPlugins` leaves out (tab
+/// navigation and cursor icons), and [`ScaleToFitPlugin`].
+///
+/// A game that sets `UiScale` itself disables the scaling:
+/// `NeonUiPlugins { .. }.build().disable::<ScaleToFitPlugin>()`.
 ///
 /// A game that also adds `bevy_feathers`' `FeathersPlugins`, which adds
 /// both of them too, disables them here (Bevy refuses a plugin added twice):
@@ -65,19 +70,16 @@ impl PluginGroup for NeonUiPlugins {
         PluginGroupBuilder::start::<Self>()
             .add(TabNavigationPlugin)
             .add(CursorIconPlugin)
-            .add(NeonUiPlugin {
+            .add(NeonUiPlugin)
+            .add(ScaleToFitPlugin {
                 reference_size: self.reference_size,
             })
     }
 }
 
-/// The kit alone: fonts, skins, controls, charts, focus rings, the safe area
-/// and UI scaling. Usually added through [`NeonUiPlugins`].
-pub struct NeonUiPlugin {
-    /// The window size, in logical pixels, that the UI's `Val::Px` values
-    /// are authored for. The UI is scaled uniformly to fit the window.
-    pub reference_size: Vec2,
-}
+/// The kit alone: palette, fonts, skins, controls, charts, focus rings and
+/// the safe area. Usually added through [`NeonUiPlugins`].
+pub struct NeonUiPlugin;
 
 impl Plugin for NeonUiPlugin {
     fn build(&self, app: &mut App) {
@@ -91,9 +93,6 @@ impl Plugin for NeonUiPlugin {
             display::DisplayPlugin,
             focus::FocusPlugin,
             safe_area::SafeAreaPlugin,
-            scale::ScalePlugin {
-                reference_size: self.reference_size,
-            },
         ));
     }
 }

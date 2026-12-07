@@ -16,7 +16,7 @@ use bevy::{
     ui_widgets::{Activate, ActivateOnPress, Button, Checkbox, ValueChange},
 };
 
-use crate::theme::{self, Skin};
+use crate::theme::{self, Palette, Skin, Tint, tinted};
 
 /// A skinned button with its caption centred.
 #[derive(SceneComponent, Default, Clone, Reflect)]
@@ -90,7 +90,7 @@ impl NeonTextButton {
     }
 }
 
-/// A labelled check box, the row lit mint while checked.
+/// A labelled check box, the row lit in the pointer's colour while checked.
 ///
 /// Like Bevy's headless [`Checkbox`] it is controlled: activating it
 /// triggers a `ValueChange<bool>`, and the game's observer inserts or
@@ -113,6 +113,8 @@ impl NeonCheckbox {
     fn scene(props: NeonCheckboxProps) -> impl Scene {
         let skin = checkbox_skin(props.checked);
         let (frame, mark) = mark_colors(props.checked);
+        let frame = tinted(frame, BorderColor::all);
+        let mark = tinted(mark, BackgroundColor);
         let checked = props.checked.then_some(bsn! { Checked });
         let text = skin.idle.text;
         bsn! {
@@ -137,11 +139,11 @@ impl NeonCheckbox {
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                 }
-                BorderColor::all(frame)
+                @{frame}
                 CheckFrame
                 Children [
                     Node { width: px(10), height: px(10) }
-                    BackgroundColor(mark)
+                    @{mark}
                     CheckMark
                 ]
                 --
@@ -178,11 +180,11 @@ fn checkbox_skin(checked: bool) -> Skin {
 }
 
 /// Frame of the check box and fill of its mark.
-fn mark_colors(checked: bool) -> (Color, Color) {
+fn mark_colors(checked: bool) -> (Tint, Tint) {
     if checked {
-        (theme::MINT, theme::MINT)
+        (Tint::POINTER, Tint::POINTER)
     } else {
-        (theme::VIOLET_DIM, Color::NONE)
+        (Tint::CHROME_DIM, Tint::NONE)
     }
 }
 
@@ -192,6 +194,7 @@ struct Checkboxes<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     frames: Query<'w, 's, &'static mut BorderColor, With<CheckFrame>>,
     marks: Query<'w, 's, &'static mut BackgroundColor, With<CheckMark>>,
+    palette: Res<'w, Palette>,
 }
 
 impl Checkboxes<'_, '_> {
@@ -202,6 +205,7 @@ impl Checkboxes<'_, '_> {
         };
         *skin = checkbox_skin(checked);
         let (frame, mark) = mark_colors(checked);
+        let (frame, mark) = (frame.resolve(&self.palette), mark.resolve(&self.palette));
         for part in self.children.iter_descendants(entity) {
             if let Ok(mut border) = self.frames.get_mut(part) {
                 *border = BorderColor::all(frame);
@@ -250,7 +254,7 @@ impl NeonPager {
                 on(step_pager)
                 Node { width: px(36), height: px(32) }
                 --
-                @theme::text("", theme::FONT_SM, theme::TEXT_MUTED)
+                @theme::text("", theme::FONT_SM, Tint::TEXT_MUTED)
                 PagerLabel
                 Node { min_width: px(56), justify_content: JustifyContent::Center }
                 --
@@ -398,7 +402,7 @@ impl NeonStepper {
                 --
                 Node { min_width: {props.value_width}, justify_content: JustifyContent::Center }
                 Children [
-                    @theme::display("", props.font_size, theme::TEXT)
+                    @theme::display("", props.font_size, Tint::TEXT)
                     StepperValue { suffix: {props.suffix} }
                 ]
                 --

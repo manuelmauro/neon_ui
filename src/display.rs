@@ -3,7 +3,10 @@
 
 use bevy::prelude::*;
 
-use crate::{children::ReplaceChildrenExt, theme};
+use crate::{
+    children::ReplaceChildrenExt,
+    theme::{self, Palette, Tint, tinted},
+};
 
 /// A bar filled to a value: a track, and a fill with a glow. The value
 /// and colours live on the component, so change them and the bar follows
@@ -20,17 +23,17 @@ pub struct NeonBar {
     /// How full the bar is, from 0 to 1.
     pub value: f32,
     /// The fill's colour.
-    pub color: Color,
+    pub color: Tint,
     /// The fill's glow.
-    pub glow: Color,
+    pub glow: Tint,
 }
 
 impl Default for NeonBar {
     fn default() -> Self {
         Self {
             value: 0.0,
-            color: theme::MINT,
-            glow: theme::GLOW_MINT,
+            color: Tint::POINTER,
+            glow: Tint::GLOW_POINTER,
         }
     }
 }
@@ -51,13 +54,15 @@ impl Default for NeonBarProps {
 
 impl NeonBar {
     fn scene(props: NeonBarProps) -> impl Scene {
+        let track = tinted(Tint::TRACK, BackgroundColor);
+        // The bar's colours come with its first update.
         bsn! {
             Node { width: percent(100), height: px(8) }
-            BackgroundColor(theme::TRACK)
+            @{track}
             Children [
                 Node { width: percent(0), height: percent(100) }
-                BackgroundColor(theme::MINT)
-                BoxShadow::new(theme::GLOW_MINT, px(0), px(0), px(0), {props.glow_radius})
+                BackgroundColor(Color::NONE)
+                BoxShadow::new(Color::NONE, px(0), px(0), px(0), {props.glow_radius})
                 BarFill
             ]
         }
@@ -92,9 +97,9 @@ pub struct NeonMeterProps {
     /// The width the label takes, so the tracks of stacked meters line up.
     pub label_width: Val,
     /// The fill's colour.
-    pub color: Color,
+    pub color: Tint,
     /// The fill's glow.
-    pub glow: Color,
+    pub glow: Tint,
 }
 
 impl Default for NeonMeterProps {
@@ -102,8 +107,8 @@ impl Default for NeonMeterProps {
         Self {
             label: String::new(),
             label_width: px(90),
-            color: theme::MINT,
-            glow: theme::GLOW_MINT,
+            color: Tint::POINTER,
+            glow: Tint::GLOW_POINTER,
         }
     }
 }
@@ -113,14 +118,14 @@ impl NeonMeter {
         bsn! {
             Node { align_items: AlignItems::Center, column_gap: px(12) }
             Children [
-                @theme::display(props.label, theme::FONT_XS, theme::TEXT)
+                @theme::display(props.label, theme::FONT_XS, Tint::TEXT)
                 MeterText
                 Node { width: {props.label_width} }
                 --
                 @NeonBar { color: {props.color}, glow: {props.glow} }
                 Node { flex_grow: 1., height: px(8) }
                 --
-                @theme::text("", theme::FONT_SM, theme::TEXT)
+                @theme::text("", theme::FONT_SM, Tint::TEXT)
                 MeterText
                 MeterReadout
                 Node { width: px(48), justify_content: JustifyContent::End }
@@ -171,7 +176,7 @@ pub struct NeonStatProps {
     /// The value's size.
     pub size: FontSize,
     /// The value's colour.
-    pub color: Color,
+    pub color: Tint,
 }
 
 impl Default for NeonStatProps {
@@ -180,7 +185,7 @@ impl Default for NeonStatProps {
             caption: String::new(),
             caption_above: false,
             size: theme::FONT_XL,
-            color: theme::TEXT,
+            color: Tint::TEXT,
         }
     }
 }
@@ -241,10 +246,11 @@ impl NeonDots {
     fn scene(props: NeonDotsProps) -> impl Scene {
         let dots: Vec<_> = (0..props.count)
             .map(|index| {
+                let color = tinted(Tint::EDGE, BackgroundColor);
                 bsn! {
                     Dot { index: {index} }
                     Node { width: px(8), height: px(8) }
-                    BackgroundColor(theme::EDGE)
+                    @{color}
                 }
             })
             .collect();
@@ -290,7 +296,7 @@ pub type Row = Vec<Box<dyn SceneList>>;
 /// ```ignore
 /// let table = NeonTable::new([Column::new("N", 20.0), Column::new("SCORE", 80.0)])
 ///     .empty("no games");
-/// let rows = table.rows(vec![vec![NeonTable::cell("3", theme::TEXT), NeonTable::cell("80%", theme::TEXT)]]);
+/// let rows = table.rows(vec![vec![NeonTable::cell("3", Tint::TEXT), NeonTable::cell("80%", Tint::TEXT)]]);
 /// commands.spawn_scene(bsn! { {table} Children [ {rows} ] });
 /// ```
 ///
@@ -329,8 +335,8 @@ impl NeonTable {
     }
 
     /// A cell of text in the table's size.
-    pub fn cell(text: impl Into<String>, color: Color) -> Box<dyn SceneList> {
-        let text = text.into();
+    pub fn cell(text: impl Into<String>, color: impl Into<Tint>) -> Box<dyn SceneList> {
+        let (text, color) = (text.into(), color.into());
         Box::new(bsn_list! { @theme::text(text, theme::FONT_SM, color) })
     }
 
@@ -340,9 +346,9 @@ impl NeonTable {
         let header = self
             .columns
             .iter()
-            .map(|column| Self::cell(column.title.clone(), theme::TEXT_FAINT))
+            .map(|column| Self::cell(column.title.clone(), Tint::TEXT_FAINT))
             .collect();
-        let mut scenes = vec![self.row(header, Color::NONE)];
+        let mut scenes = vec![self.row(header, Tint::NONE)];
         if rows.is_empty() {
             let last = self.columns.len().saturating_sub(1);
             let empty = (0..self.columns.len())
@@ -352,16 +358,16 @@ impl NeonTable {
                     } else {
                         "—"
                     };
-                    Self::cell(text, theme::TEXT_FAINT)
+                    Self::cell(text, Tint::TEXT_FAINT)
                 })
                 .collect();
-            scenes.push(self.row(empty, Color::NONE));
+            scenes.push(self.row(empty, Tint::NONE));
         }
         for (i, cells) in rows.into_iter().enumerate() {
             let stripe = if i % 2 == 0 {
-                theme::EDGE_FAINT.with_alpha(0.08)
+                Tint::EDGE_FAINT.with_alpha(0.08)
             } else {
-                Color::NONE
+                Tint::NONE
             };
             scenes.push(self.row(cells, stripe));
         }
@@ -370,9 +376,9 @@ impl NeonTable {
             let blank = self
                 .columns
                 .iter()
-                .map(|_| Self::cell("\u{a0}", Color::NONE))
+                .map(|_| Self::cell("\u{a0}", Tint::NONE))
                 .collect();
-            scenes.push(self.row(blank, Color::NONE));
+            scenes.push(self.row(blank, Tint::NONE));
         }
         scenes
     }
@@ -384,7 +390,7 @@ impl NeonTable {
         commands.replace_children(entity, self.rows(rows));
     }
 
-    fn row(&self, cells: Row, background: Color) -> Box<dyn Scene> {
+    fn row(&self, cells: Row, background: Tint) -> Box<dyn Scene> {
         let cells: Vec<_> = cells
             .into_iter()
             .zip(self.columns.iter().map(|column| column.width))
@@ -399,9 +405,10 @@ impl NeonTable {
                 }
             })
             .collect();
+        let background = tinted(background, BackgroundColor);
         Box::new(bsn! {
             Node { align_items: AlignItems::Center }
-            BackgroundColor(background)
+            @{background}
             TableRow
             Children [ {cells} ]
         })
@@ -461,17 +468,21 @@ type BarFills<'w, 's> = Query<
 
 /// Fills each new or changed bar to its value, in its colours.
 fn update_bars(
-    bars: Query<(Entity, &NeonBar), Changed<NeonBar>>,
+    bars: Query<(Entity, Ref<NeonBar>)>,
     children: Query<&Children>,
     mut fills: BarFills,
+    palette: Res<Palette>,
 ) {
     for (entity, bar) in &bars {
+        if !bar.is_changed() && !palette.is_changed() {
+            continue;
+        }
         for part in children.iter_descendants(entity) {
             if let Ok((mut node, mut color, mut shadow)) = fills.get_mut(part) {
                 node.width = percent(bar.value.clamp(0.0, 1.0) * 100.0);
-                color.0 = bar.color;
+                color.0 = bar.color.resolve(&palette);
                 if let Some(style) = shadow.0.first_mut() {
-                    style.color = bar.glow;
+                    style.color = bar.glow.resolve(&palette);
                 }
             }
         }
@@ -496,12 +507,13 @@ fn update_meters(
     children: Query<&Children>,
     mut bars: Query<&mut NeonBar>,
     mut texts: MeterTexts,
+    palette: Res<Palette>,
 ) {
     for (entity, meter) in &meters {
         let color = if meter.value.is_some() {
-            theme::TEXT
+            palette.text
         } else {
-            theme::TEXT_FAINT
+            palette.text_faint
         };
         for part in children.iter_descendants(entity) {
             if let Ok(mut bar) = bars.get_mut(part) {
@@ -537,13 +549,18 @@ fn update_dots(
     rows: Query<(Entity, &NeonDots), Changed<NeonDots>>,
     children: Query<&Children>,
     mut dots: Query<(&Dot, &mut Node, &mut BackgroundColor)>,
+    palette: Res<Palette>,
 ) {
     for (entity, row) in &rows {
         for part in children.iter_descendants(entity) {
             if let Ok((dot, mut node, mut color)) = dots.get_mut(part) {
                 let current = dot.index == row.current;
                 node.width = px(if current { 22.0 } else { 8.0 });
-                color.0 = if current { theme::MINT } else { theme::EDGE };
+                color.0 = if current {
+                    palette.pointer
+                } else {
+                    palette.edge
+                };
             }
         }
     }

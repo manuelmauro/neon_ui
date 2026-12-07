@@ -8,7 +8,10 @@ use bevy::{
     ui_widgets::{ModalDialog, ModalDialogBarrier},
 };
 
-use crate::{safe_area::SafeAreaRoot, theme};
+use crate::{
+    safe_area::SafeAreaRoot,
+    theme::{self, Tint, themed, tinted},
+};
 
 /// The root of a full-screen UI: fills the window (or, on a phone, its
 /// safe area) as a column, with its own keyboard tab order. Patch in the
@@ -28,12 +31,15 @@ pub fn screen_root() -> impl Scene {
 /// A divider: a one-pixel line fading out to the right, between groups of
 /// controls.
 pub fn rule() -> impl Scene {
+    let gradient = themed(|p| {
+        BackgroundGradient::from(LinearGradient::to_right(vec![
+            ColorStop::auto(p.chrome.with_alpha(0.7)),
+            ColorStop::auto(p.chrome.with_alpha(0.0)),
+        ]))
+    });
     bsn! {
         Node { width: percent(100), height: px(1) }
-        BackgroundGradient::from(LinearGradient::to_right(vec![
-            ColorStop::auto(theme::VIOLET.with_alpha(0.7)),
-            ColorStop::auto(theme::VIOLET.with_alpha(0.0)),
-        ]))
+        @{gradient}
     }
 }
 
@@ -72,6 +78,7 @@ impl Default for NeonModalProps {
 
 impl NeonModal {
     fn scene(props: NeonModalProps) -> impl Scene {
+        let backdrop = tinted(Tint::BACKDROP, BackgroundColor);
         bsn! {
             Node {
                 position_type: PositionType::Absolute,
@@ -85,7 +92,7 @@ impl NeonModal {
             ModalDialogBarrier
             FixedNode
             OverrideClip
-            BackgroundColor(theme::BACKDROP)
+            @{backdrop}
             GlobalZIndex(MODAL_Z)
             Children [
                 @theme::panel()
@@ -153,14 +160,14 @@ pub struct NeonCallout;
 /// Props of a [`NeonCallout`].
 pub struct NeonCalloutProps {
     /// The stripe's colour.
-    pub color: Color,
+    pub color: Tint,
     pub contents: Box<dyn SceneList>,
 }
 
 impl Default for NeonCalloutProps {
     fn default() -> Self {
         Self {
-            color: theme::VIOLET,
+            color: Tint::CHROME,
             contents: Box::new(bsn_list! {}),
         }
     }
@@ -168,14 +175,16 @@ impl Default for NeonCalloutProps {
 
 impl NeonCallout {
     fn scene(props: NeonCalloutProps) -> impl Scene {
+        let stripe = tinted(props.color, BorderColor::all);
+        let surface = tinted(Tint::SURFACE_DEEP, BackgroundColor);
         bsn! {
             Node {
                 padding: UiRect::axes(px(12), px(8)),
                 border: UiRect::left(px(3)),
                 align_items: AlignItems::Center,
             }
-            BorderColor::all(props.color)
-            BackgroundColor(theme::SURFACE_DEEP)
+            @{stripe}
+            @{surface}
             Children [ {props.contents} ]
         }
     }

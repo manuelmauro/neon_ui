@@ -7,7 +7,10 @@
 
 use bevy::{math::DVec2, prelude::*};
 
-use crate::chart::{Axis, Mark, NeonChart, Series, Side};
+use crate::{
+    chart::{Axis, Mark, NeonChart, Series, Side},
+    theme::Palette,
+};
 
 /// Everything a chart draws, in logical pixels from its top left corner.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -46,8 +49,8 @@ pub struct Label {
     pub color: Color,
 }
 
-/// Lays `chart` out in an area of `size`.
-pub fn layout(chart: &NeonChart, size: Vec2) -> Drawing {
+/// Lays `chart` out in an area of `size`, in the colours of `palette`.
+pub fn layout(chart: &NeonChart, size: Vec2, palette: &Palette) -> Drawing {
     let mut drawing = Drawing::default();
     for axis in &chart.axes {
         for value in axis.ticks.values(&axis.scale) {
@@ -57,7 +60,7 @@ pub fn layout(chart: &NeonChart, size: Vec2) -> Drawing {
                     from: Vec2::new(0.0, y),
                     to: Vec2::new(size.x, y),
                     width: 1.0,
-                    color,
+                    color: color.resolve(palette),
                     glow: None,
                 });
             }
@@ -65,7 +68,7 @@ pub fn layout(chart: &NeonChart, size: Vec2) -> Drawing {
                 text: axis.format.format(value),
                 side: axis.side,
                 y,
-                color: axis.color,
+                color: axis.color.resolve(palette),
             });
         }
     }
@@ -82,18 +85,19 @@ pub fn layout(chart: &NeonChart, size: Vec2) -> Drawing {
             .iter()
             .map(|&point| to_pixels(chart, axis, point, size))
             .collect();
-        draw_series(&mut drawing, series, &points);
+        draw_series(&mut drawing, series, &points, palette);
     }
     drawing
 }
 
-fn draw_series(drawing: &mut Drawing, series: &Series, points: &[Vec2]) {
-    let glow = (series.glow > 0.0).then(|| (series.glow_tint(), series.glow));
+fn draw_series(drawing: &mut Drawing, series: &Series, points: &[Vec2], palette: &Palette) {
+    let glow = (series.glow > 0.0).then(|| (series.glow_tint().resolve(palette), series.glow));
+    let color = series.color.resolve(palette);
     let segment = |from: Vec2, to: Vec2| Segment {
         from,
         to,
         width: series.width,
-        color: series.color,
+        color,
         glow,
     };
     match series.mark {
@@ -122,7 +126,7 @@ fn draw_series(drawing: &mut Drawing, series: &Series, points: &[Vec2]) {
                 drawing.markers.push(Marker {
                     center,
                     side,
-                    color: series.color,
+                    color,
                     glow,
                 });
             }
@@ -161,6 +165,7 @@ mod tests {
         let drawing = layout(
             &chart(Series::points(data(&[(0.0, 0.0), (2.0, 10.0)]))),
             SIZE,
+            &Palette::NEON,
         );
         let centers: Vec<_> = drawing.markers.iter().map(|m| m.center).collect();
         assert_eq!(centers, vec![Vec2::new(0.0, 200.0), Vec2::new(300.0, 0.0)]);
@@ -171,6 +176,7 @@ mod tests {
         let drawing = layout(
             &chart(Series::line(data(&[(0.0, 0.0), (1.0, 5.0), (2.0, 5.0)]))),
             SIZE,
+            &Palette::NEON,
         );
         assert_eq!(drawing.segments.len(), 2);
         assert_eq!(drawing.segments[0].to, Vec2::new(150.0, 100.0));
@@ -181,6 +187,7 @@ mod tests {
         let drawing = layout(
             &chart(Series::step(data(&[(0.0, 0.0), (1.0, 0.0), (2.0, 10.0)]))),
             SIZE,
+            &Palette::NEON,
         );
         let ends: Vec<_> = drawing.segments.iter().map(|s| (s.from, s.to)).collect();
         assert_eq!(
@@ -198,7 +205,7 @@ mod tests {
         let series = Series::points(data(&[(0.0, 1.0), (1.0, 2.0)]))
             .width(7.0)
             .emphasize_last(12.0);
-        let sides: Vec<_> = layout(&chart(series), SIZE)
+        let sides: Vec<_> = layout(&chart(series), SIZE, &Palette::NEON)
             .markers
             .iter()
             .map(|m| m.side)
@@ -210,7 +217,7 @@ mod tests {
     fn a_single_point_on_a_flat_scale_is_centred() {
         let mut chart = chart(Series::points(data(&[(0.0, 5.0)])));
         chart.x = Scale::linear(0.0, 0.0);
-        let drawing = layout(&chart, SIZE);
+        let drawing = layout(&chart, SIZE, &Palette::NEON);
         assert_eq!(drawing.markers[0].center, Vec2::new(150.0, 100.0));
     }
 
@@ -227,7 +234,7 @@ mod tests {
                     .ticks(Ticks::Nice(3))
                     .format(Format::percent()),
             );
-        let drawing = layout(&chart, SIZE);
+        let drawing = layout(&chart, SIZE, &Palette::NEON);
         let labels: Vec<_> = drawing
             .labels
             .iter()
@@ -250,6 +257,10 @@ mod tests {
     #[test]
     fn a_series_without_its_axis_is_left_out() {
         let series = Series::line(data(&[(0.0, 1.0), (1.0, 2.0)])).on(Side::Right);
-        assert!(layout(&chart(series), SIZE).segments.is_empty());
+        assert!(
+            layout(&chart(series), SIZE, &Palette::NEON)
+                .segments
+                .is_empty()
+        );
     }
 }

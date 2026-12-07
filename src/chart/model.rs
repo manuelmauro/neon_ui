@@ -1,7 +1,7 @@
 //! What a chart shows: its axes and series, in data units.
 
 use super::scale::{Format, Scale, Ticks};
-use crate::theme;
+use crate::theme::Tint;
 use bevy::{math::DVec2, prelude::*};
 
 /// A chart drawn with UI nodes inside its own node, redrawn whenever its
@@ -72,9 +72,9 @@ pub struct Axis {
     pub ticks: Ticks,
     pub format: Format,
     /// The colour of the labels.
-    pub color: Color,
+    pub color: Tint,
     /// The colour of a line across the chart at every tick; none if `None`.
-    pub grid: Option<Color>,
+    pub grid: Option<Tint>,
 }
 
 impl Axis {
@@ -92,7 +92,7 @@ impl Axis {
             scale,
             ticks: Ticks::None,
             format: Format::integer(),
-            color: theme::TEXT_MUTED,
+            color: Tint::TEXT_MUTED,
             grid: None,
         }
     }
@@ -107,13 +107,13 @@ impl Axis {
         self
     }
 
-    pub fn color(mut self, color: Color) -> Self {
-        self.color = color;
+    pub fn color(mut self, color: impl Into<Tint>) -> Self {
+        self.color = color.into();
         self
     }
 
-    pub fn grid(mut self, color: Color) -> Self {
-        self.grid = Some(color);
+    pub fn grid(mut self, color: impl Into<Tint>) -> Self {
+        self.grid = Some(color.into());
         self
     }
 }
@@ -140,7 +140,7 @@ pub struct Series {
     pub data: Vec<DVec2>,
     /// The vertical axis the series is drawn against.
     pub side: Side,
-    pub color: Color,
+    pub color: Tint,
     /// Line thickness, or the side of a square marker, in logical pixels.
     pub width: f32,
     /// The side of the last marker, to single out the latest value.
@@ -148,7 +148,7 @@ pub struct Series {
     /// How far the series' light spills around it, in logical pixels.
     pub glow: f32,
     /// The colour of the glow; the series' colour, softened, if `None`.
-    pub glow_color: Option<Color>,
+    pub glow_color: Option<Tint>,
 }
 
 impl Series {
@@ -169,7 +169,7 @@ impl Series {
             mark,
             data,
             side: Side::Left,
-            color: theme::VIOLET,
+            color: Tint::CHROME,
             width,
             last_width: None,
             glow: 0.0,
@@ -183,8 +183,8 @@ impl Series {
         self
     }
 
-    pub fn color(mut self, color: Color) -> Self {
-        self.color = color;
+    pub fn color(mut self, color: impl Into<Tint>) -> Self {
+        self.color = color.into();
         self
     }
 
@@ -206,14 +206,14 @@ impl Series {
     }
 
     /// A glow of the given colour.
-    pub fn glow_with(mut self, color: Color, radius: f32) -> Self {
+    pub fn glow_with(mut self, color: impl Into<Tint>, radius: f32) -> Self {
         self.glow = radius;
-        self.glow_color = Some(color);
+        self.glow_color = Some(color.into());
         self
     }
 
     /// The glow's colour.
-    pub(crate) fn glow_tint(&self) -> Color {
+    pub(crate) fn glow_tint(&self) -> Tint {
         self.glow_color
             .unwrap_or_else(|| self.color.with_alpha(0.55))
     }
