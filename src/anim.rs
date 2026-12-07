@@ -53,7 +53,9 @@ struct FadeFrom {
     image: Option<Color>,
 }
 
-pub(crate) struct AnimPlugin;
+/// The animations alone, for a test that wants no more of the kit. Part of
+/// [`NeonUiPlugin`](crate::NeonUiPlugin).
+pub struct AnimPlugin;
 
 impl Plugin for AnimPlugin {
     fn build(&self, app: &mut App) {
