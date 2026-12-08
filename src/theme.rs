@@ -888,7 +888,7 @@ impl Plugin for ThemePlugin {
             .add_observer(show_enabled_cursor)
             .add_systems(
                 Update,
-                (release_touch_presses, animate_skins)
+                (release_touch_presses, animate_skins, paint_newcomers)
                     .chain()
                     .before(FadeSystems),
             );
@@ -1059,9 +1059,22 @@ impl SkinTexts<'_, '_> {
     /// [`SkinStripe`]s `stripe`, down to nested skinned widgets and
     /// [`OwnTextColor`].
     fn paint(&mut self, widget: Entity, color: Color, stripe: Color) {
+        self.stack.clear();
+        self.stack
+            .extend(self.children.get(widget).into_iter().flatten());
+        self.paint_stack(color, stripe);
+    }
+
+    /// Colours `part`, inside a skinned widget, and what is under it as
+    /// [`SkinTexts::paint`] would.
+    fn paint_part(&mut self, part: Entity, color: Color, stripe: Color) {
+        self.stack.clear();
+        self.stack.push(part);
+        self.paint_stack(color, stripe);
+    }
+
+    fn paint_stack(&mut self, color: Color, stripe: Color) {
         let stack = &mut *self.stack;
-        stack.clear();
-        stack.extend(self.children.get(widget).into_iter().flatten());
         while let Some(entity) = stack.pop() {
             if self.stops.contains(entity) {
                 continue;
@@ -1076,6 +1089,43 @@ impl SkinTexts<'_, '_> {
                 *mark = BorderColor::all(stripe);
             }
             stack.extend(self.children.get(entity).into_iter().flatten());
+        }
+    }
+}
+
+type Newcomers = Or<(
+    Added<ChildOf>,
+    Added<Text>,
+    Added<SkinIcon>,
+    Added<SkinStripe>,
+)>;
+
+/// Colours what has just come into a skinned widget (text, [`SkinIcon`]s,
+/// [`SkinStripe`]s) as the widget is now: one that has settled on its look
+/// isn't painted again until its look changes.
+fn paint_newcomers(
+    newcomers: Query<Entity, Newcomers>,
+    parents: Query<&ChildOf>,
+    widgets: Query<&SkinState>,
+    mut texts: SkinTexts,
+) {
+    for entity in &newcomers {
+        if texts.stops.contains(entity) {
+            continue;
+        }
+        // The nearest skinned widget above, unless a stop comes first.
+        let mut shade = None;
+        for above in parents.iter_ancestors(entity) {
+            if let Ok(state) = widgets.get(above) {
+                shade = state.0;
+                break;
+            }
+            if texts.stops.contains(above) {
+                break;
+            }
+        }
+        if let Some(shade) = shade {
+            texts.paint_part(entity, shade.text, shade.stripe);
         }
     }
 }

@@ -718,3 +718,41 @@ fn a_faded_node_ignores_the_pointer() {
     );
     assert_eq!(world.get::<TextColor>(label).unwrap().0.alpha(), 0.0);
 }
+
+/// Icons, marks and text put inside a skinned widget once it has settled
+/// take its colours at once, not at its next change of look.
+#[test]
+fn what_comes_into_a_settled_skin_is_painted() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node @theme::skinned(theme::ROW)
+    });
+    app.update();
+    app.update();
+    let widget = find::<theme::Skin>(&mut app);
+    let world = app.world_mut();
+    let icon = world
+        .spawn((
+            Node::default(),
+            ImageNode::default(),
+            theme::SkinIcon,
+            ChildOf(widget),
+        ))
+        .id();
+    let mark = world
+        .spawn((
+            Node::default(),
+            BorderColor::all(Color::WHITE),
+            theme::SkinStripe,
+            ChildOf(widget),
+        ))
+        .id();
+    let text = world
+        .spawn((Text::new("x"), TextColor(Color::WHITE), ChildOf(widget)))
+        .id();
+    app.update();
+    let world = app.world();
+    assert_eq!(world.get::<ImageNode>(icon).unwrap().color, neon::VIOLET);
+    assert_eq!(world.get::<BorderColor>(mark).unwrap().top, neon::VIOLET);
+    assert_eq!(world.get::<TextColor>(text).unwrap().0, neon::VIOLET);
+}
