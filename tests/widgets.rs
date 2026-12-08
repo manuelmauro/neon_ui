@@ -945,3 +945,54 @@ fn a_look_can_fill_with_a_gradient() {
         Color::NONE
     );
 }
+
+/// A widget can change skins between a gradient fill and a flat one either
+/// way: the gradient comes and goes with the skin.
+#[test]
+fn a_widget_can_swap_a_gradient_skin_for_a_flat_one_and_back() {
+    use theme::FillGradient;
+    let mut app = app();
+    let plate = theme::Skin {
+        idle: theme::Look {
+            fill: Tint::FORWARD,
+            fill_gradient: Some(FillGradient::to_bottom(Tint::FORWARD_SOFT)),
+            ..theme::ROW.idle
+        },
+        ..theme::ROW
+    };
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node @theme::skinned(plate)
+    });
+    app.update();
+    let widget = find::<theme::Skin>(&mut app);
+    // Settle at once rather than ease, by forgetting the look it had.
+    app.world_mut()
+        .entity_mut(widget)
+        .insert((theme::ROW, theme::SkinState::default()));
+    app.update();
+    app.update();
+    assert!(
+        app.world().get::<BackgroundGradient>(widget).is_none(),
+        "the gradient goes with the skin: {:?}",
+        app.world().get::<BackgroundGradient>(widget)
+    );
+    let flat = theme::ROW.idle.resolve(&Palette::NEON).fill;
+    assert_eq!(app.world().get::<BackgroundColor>(widget).unwrap().0, flat);
+
+    app.world_mut()
+        .entity_mut(widget)
+        .insert((plate, theme::SkinState::default()));
+    app.update();
+    app.update();
+    assert_eq!(
+        app.world().get::<BackgroundColor>(widget).unwrap().0,
+        Color::NONE
+    );
+    assert_eq!(
+        stops(&app, widget),
+        (
+            LinearGradient::TO_BOTTOM,
+            vec![neon::MAGENTA, neon::MAGENTA_SOFT]
+        )
+    );
+}

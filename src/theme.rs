@@ -550,8 +550,8 @@ pub struct Look {
     /// it alone. A skin with a gradient in any of its looks draws every
     /// look with one ([`BackgroundGradient`], over a clear
     /// [`BackgroundColor`]): a look without is a gradient from its fill to
-    /// itself. Whether a widget has a gradient is settled by [`skinned`] as
-    /// it spawns: a widget given a skin with one later draws it flat.
+    /// itself. A widget given another skin later gains or loses its
+    /// gradient with it, so a game may swap flat and gradient skins freely.
     pub fill_gradient: Option<FillGradient>,
     /// The hairline frame.
     pub edge: Tint,
@@ -1178,8 +1178,8 @@ fn animate_skins(
     mut texts: SkinTexts,
     focus: Res<InputFocus>,
     focus_visible: Res<InputFocusVisible>,
-    palette: Res<Palette>,
-    easing: Res<SkinEasing>,
+    (palette, easing): (Res<Palette>, Res<SkinEasing>),
+    mut commands: Commands,
 ) {
     let focused = focus.get().filter(|_| focus_visible.0);
     let t = SkinEasing::step(easing.rate, time.delta_secs());
@@ -1201,19 +1201,30 @@ fn animate_skins(
         // Keyboard focus looks like hover, so the keyboard user sees where they are.
         let hovered = hovered.is_some_and(|h| h.get()) || focused == Some(entity);
         let target = skin.pick(disabled, pressed, hovered).resolve(&palette);
+        // A skin swapped for one with a gradient, or without, takes or
+        // drops the widget's gradient, even when the looks match.
+        let gradient_matches = gradient.is_some() == skin.has_gradient();
         let look = match state.0 {
-            Some(current) if current == target => continue,
+            Some(current) if current == target && gradient_matches => continue,
             Some(current) if current.distance(&target) > 0.002 => current.mix(&target, t, glow_t),
             _ => target,
         };
         state.0 = Some(look);
 
-        match gradient {
-            Some(mut gradient) if skin.has_gradient() => {
+        match (gradient, skin.has_gradient()) {
+            (Some(mut gradient), true) => {
                 paint_gradient(&mut gradient, &look);
                 bg.0 = Color::NONE;
             }
-            _ => bg.0 = look.fill,
+            (None, true) => {
+                commands.entity(entity).insert(gradient_of(&look));
+                bg.0 = Color::NONE;
+            }
+            (Some(_), false) => {
+                commands.entity(entity).remove::<BackgroundGradient>();
+                bg.0 = look.fill;
+            }
+            (None, false) => bg.0 = look.fill,
         }
         *border = BorderColor {
             top: look.edge,
@@ -1240,11 +1251,16 @@ fn paint_gradient(gradient: &mut BackgroundGradient, look: &Shade) {
         from.color = look.fill;
         to.color = look.fill_end;
     } else {
-        *gradient = BackgroundGradient::from(LinearGradient::new(
-            look.fill_angle,
-            vec![ColorStop::auto(look.fill), ColorStop::auto(look.fill_end)],
-        ));
+        *gradient = gradient_of(look);
     }
+}
+
+/// `look`'s fill as a gradient.
+fn gradient_of(look: &Shade) -> BackgroundGradient {
+    BackgroundGradient::from(LinearGradient::new(
+        look.fill_angle,
+        vec![ColorStop::auto(look.fill), ColorStop::auto(look.fill_end)],
+    ))
 }
 
 type PaintStop = Or<(With<Skin>, With<OwnTextColor>)>;
