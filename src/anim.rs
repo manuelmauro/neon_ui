@@ -588,6 +588,54 @@ mod tests {
         assert_eq!(app.world().get::<Pickable>(root), None);
     }
 
+    /// Taking the fade away puts back how the node took the pointer when
+    /// the fade found it, not just the default.
+    #[test]
+    fn taking_a_fade_away_puts_back_how_the_node_took_the_pointer() {
+        let mut app = app();
+        let see_through = Pickable {
+            should_block_lower: false,
+            is_hoverable: true,
+        };
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE), see_through))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.2, AfterFade::Stay));
+        app.update();
+        assert_eq!(app.world().get::<Pickable>(root), Some(&Pickable::IGNORE));
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(app.world().get::<Pickable>(root), Some(&see_through));
+    }
+
+    /// A finished fade inserted again with longer to go picks up from
+    /// where it ended, not from how long ago that was: the node comes back
+    /// most of the way and fades from there.
+    #[test]
+    fn a_finished_fade_lengthened_picks_up_where_it_ended() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.2, AfterFade::Stay));
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(alpha(&app, root), 0.0);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(2.0, AfterFade::Stay));
+        app.update();
+        let alpha = alpha(&app, root);
+        assert!(alpha > 0.85, "picked up near the start: {alpha}");
+    }
+
     /// A gradient fill, like a panel's, fades too.
     #[test]
     fn a_gradient_fades() {

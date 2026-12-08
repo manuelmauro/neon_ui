@@ -1394,6 +1394,116 @@ mod tests {
             palette.pointer.with_alpha(0.5)
         );
         assert_eq!(Tint::TRACK.resolve(&Palette::NEON).alpha(), 0.12);
+        assert_eq!(Tint::from(Role::Pointer), Tint::POINTER);
+        assert_eq!(Tint::from(Role::Pointer).resolve(&palette), palette.pointer);
+    }
+
+    /// A world's palette is the one the game inserted, and the neon one
+    /// when it inserted none.
+    #[test]
+    fn the_palette_of_a_world_is_the_games_or_neon() {
+        let mut world = World::new();
+        assert_eq!(Palette::of(&world), &Palette::NEON);
+        let ember = Palette {
+            chrome: Color::srgb(1.0, 0.38, 0.32),
+            ..Palette::NEON
+        };
+        world.insert_resource(ember);
+        assert_eq!(Palette::of(&world), &ember);
+    }
+
+    /// Display text is spaced out in proportion to its size, in the unit
+    /// the size is given in; a size relative to the viewport gets none.
+    #[test]
+    fn display_spacing_follows_the_font_size() {
+        assert_eq!(
+            tracking(FontSize::Px(20.0), 0.08),
+            LetterSpacing::Px(20.0 * 0.08)
+        );
+        assert_eq!(
+            tracking(FontSize::Rem(2.0), 0.08),
+            LetterSpacing::Rem(2.0 * 0.08)
+        );
+        assert_eq!(tracking(FontSize::Vh(5.0), 0.08), LetterSpacing::Px(0.0));
+    }
+
+    /// A look nudged away eases back towards where the other look sits,
+    /// not further out.
+    #[test]
+    fn a_nudge_eases_back_as_well_as_out() {
+        let palette = Palette::NEON;
+        let (out, home) = (ROW.hover.resolve(&palette), ROW.idle.resolve(&palette));
+        assert_eq!(out.nudge, Vec2::new(10.0, 0.0));
+        assert_eq!(out.mix(&home, 0.5, 0.5).nudge, Vec2::new(5.0, 0.0));
+        assert_eq!(out.mix(&home, 1.0, 1.0).nudge, home.nudge);
+    }
+
+    /// How far apart two looks are is their largest difference: a colour
+    /// channel as it is, the glow's radius and spread and the nudge per
+    /// 100px.
+    #[test]
+    fn looks_are_as_far_apart_as_their_largest_difference() {
+        let base = Shade {
+            glow_radius: 10.0,
+            glow_spread: 10.0,
+            nudge: Vec2::new(10.0, 10.0),
+            ..ROW.idle.resolve(&Palette::NEON)
+        };
+        let apart = |a: &Shade, b: &Shade, by: f32| {
+            let distance = a.distance(b);
+            assert!((distance - by).abs() < 1e-6, "{distance} is not {by}");
+        };
+        apart(
+            &base,
+            &Shade {
+                glow_radius: 60.0,
+                ..base
+            },
+            0.5,
+        );
+        apart(
+            &base,
+            &Shade {
+                glow_spread: 60.0,
+                ..base
+            },
+            0.5,
+        );
+        apart(
+            &base,
+            &Shade {
+                nudge: Vec2::new(60.0, 10.0),
+                ..base
+            },
+            0.5,
+        );
+        let black = Shade {
+            fill: Color::linear_rgb(0.0, 0.0, 0.0),
+            ..base
+        };
+        let red = Shade {
+            fill: Color::linear_rgb(0.25, 0.0, 0.0),
+            ..base
+        };
+        apart(&black, &red, 0.25);
+    }
+
+    /// Easing set in seconds is 95% of the way there after those seconds,
+    /// as a CSS transition of that duration would be; no time at all,
+    /// however it is written, is no easing.
+    #[test]
+    fn easing_in_seconds_is_most_of_the_way_there_in_time() {
+        let easing = SkinEasing::from_seconds(0.12, 0.3);
+        let there = SkinEasing::step(easing.rate, 0.12);
+        assert!((there - 0.95).abs() < 1e-3, "{there}");
+        let glow_there = SkinEasing::step(easing.glow_rate, 0.3);
+        assert!((glow_there - 0.95).abs() < 1e-3, "{glow_there}");
+        assert_eq!(SkinEasing::step(easing.rate, 0.0), 0.0);
+        for none in [0.0, -0.0, -1.0] {
+            let easing = SkinEasing::from_seconds(none, none);
+            assert_eq!(easing.rate, f32::INFINITY, "{none}");
+            assert_eq!(easing.glow_rate, f32::INFINITY, "{none}");
+        }
     }
 
     #[test]
