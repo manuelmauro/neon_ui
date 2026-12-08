@@ -847,3 +847,38 @@ fn a_look_sets_how_wide_it_glows() {
     let glow = &app.world().get::<BoxShadow>(widget).unwrap().0[0];
     assert_eq!((glow.blur_radius, glow.spread_radius), (px(26), px(2)));
 }
+
+/// The glow can ease slower than the colours, like CSS transitions of two
+/// durations; by default both ease alike.
+#[test]
+fn the_glow_can_ease_slower_than_the_colours() {
+    assert_eq!(theme::SkinEasing::default(), theme::SkinEasing::DEFAULT);
+    assert_eq!(
+        theme::SkinEasing::DEFAULT.rate,
+        theme::SkinEasing::DEFAULT.glow_rate
+    );
+    let mut app = timed_app();
+    app.insert_resource(theme::SkinEasing::from_seconds(0.12, 0.3));
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node @theme::skinned(theme::ROW)
+    });
+    app.update();
+    let widget = find::<theme::Skin>(&mut app);
+    app.world_mut()
+        .entity_mut(widget)
+        .insert(bevy::picking::hover::Hovered(true));
+    // 0.128s: the colours are there, the glow well short of it.
+    for _ in 0..8 {
+        app.update();
+    }
+    let hover = theme::ROW.hover.resolve(&Palette::NEON);
+    let world = app.world();
+    let fill = world.get::<BackgroundColor>(widget).unwrap().0;
+    let distance = (fill.to_linear().to_vec4() - hover.fill.to_linear().to_vec4())
+        .abs()
+        .max_element();
+    assert!(distance < 0.01, "{fill:?} is not {:?}", hover.fill);
+    let glow = world.get::<BoxShadow>(widget).unwrap().0[0].color.alpha();
+    assert!(glow < 0.8 * hover.glow.alpha(), "glow at {glow}");
+    assert!(glow > 0.2 * hover.glow.alpha(), "glow at {glow}");
+}

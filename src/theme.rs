@@ -596,15 +596,16 @@ pub struct Shade {
 }
 
 impl Shade {
-    fn mix(&self, other: &Shade, t: f32) -> Shade {
+    /// `t` of the way to `other`, and its glow `glow_t` of the way.
+    fn mix(&self, other: &Shade, t: f32, glow_t: f32) -> Shade {
         Shade {
             fill: self.fill.mix(&other.fill, t),
             edge: self.edge.mix(&other.edge, t),
             stripe: self.stripe.mix(&other.stripe, t),
             text: self.text.mix(&other.text, t),
-            glow: self.glow.mix(&other.glow, t),
-            glow_radius: self.glow_radius.lerp(other.glow_radius, t),
-            glow_spread: self.glow_spread.lerp(other.glow_spread, t),
+            glow: self.glow.mix(&other.glow, glow_t),
+            glow_radius: self.glow_radius.lerp(other.glow_radius, glow_t),
+            glow_spread: self.glow_spread.lerp(other.glow_spread, glow_t),
             nudge: self.nudge + (other.nudge - self.nudge) * t,
         }
     }
@@ -923,8 +924,10 @@ impl Plugin for ThemePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Palette>()
             .init_resource::<Fonts>()
+            .init_resource::<SkinEasing>()
             .register_type::<Palette>()
             .register_type::<Fonts>()
+            .register_type::<SkinEasing>()
             .register_type::<Skin>()
             .register_type::<SkinState>()
             .register_type::<OwnTextColor>()
@@ -1009,9 +1012,65 @@ fn release_touch_presses(
     }
 }
 
-/// How fast widgets ease towards their target look (per second; the
-/// remaining difference shrinks by `e^-rate` each second).
-const SKIN_EASE_RATE: f32 = 24.0;
+/// How fast skinned widgets ease towards a new look, as rates per second:
+/// what is left to go shrinks by `e^-rate` each second. Insert your own to
+/// change it; [`SkinEasing::DEFAULT`] unless you do.
+///
+/// ```ignore
+/// // Like CSS transitions of 0.12s on the colours and 0.3s on the glow.
+/// app.insert_resource(SkinEasing::from_seconds(0.12, 0.3));
+/// ```
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Resource, Clone, Default, PartialEq)]
+pub struct SkinEasing {
+    /// The fill, frame, stripe and text colours, and the nudge.
+    pub rate: f32,
+    /// The glow: its colour, radius and spread.
+    pub glow_rate: f32,
+}
+
+impl SkinEasing {
+    /// Everything at 24 per second: most of the way (95%) in an eighth of a
+    /// second.
+    pub const DEFAULT: SkinEasing = SkinEasing {
+        rate: 24.0,
+        glow_rate: 24.0,
+    };
+
+    /// Easing that is most of the way (95%) there after `seconds` for the
+    /// colours and `glow_seconds` for the glow, as a CSS transition of that
+    /// duration would be. No time at all is no easing.
+    pub fn from_seconds(seconds: f32, glow_seconds: f32) -> SkinEasing {
+        // e^-3 is 5% left.
+        let rate = |seconds: f32| {
+            if seconds > 0.0 {
+                3.0 / seconds
+            } else {
+                f32::INFINITY
+            }
+        };
+        SkinEasing {
+            rate: rate(seconds),
+            glow_rate: rate(glow_seconds),
+        }
+    }
+
+    /// How far to go towards the target this frame, at `rate`.
+    fn step(rate: f32, delta: f32) -> f32 {
+        if rate.is_infinite() {
+            // No easing, even in a frame that takes no time.
+            1.0
+        } else {
+            1.0 - (-rate * delta).exp()
+        }
+    }
+}
+
+impl Default for SkinEasing {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 type SkinQuery<'w> = (
     Entity,
@@ -1035,9 +1094,11 @@ fn animate_skins(
     focus: Res<InputFocus>,
     focus_visible: Res<InputFocusVisible>,
     palette: Res<Palette>,
+    easing: Res<SkinEasing>,
 ) {
     let focused = focus.get().filter(|_| focus_visible.0);
-    let t = 1.0 - (-SKIN_EASE_RATE * time.delta_secs()).exp();
+    let t = SkinEasing::step(easing.rate, time.delta_secs());
+    let glow_t = SkinEasing::step(easing.glow_rate, time.delta_secs());
     for item in &mut widgets {
         let (
             entity,
@@ -1056,7 +1117,7 @@ fn animate_skins(
         let target = skin.pick(disabled, pressed, hovered).resolve(&palette);
         let look = match state.0 {
             Some(current) if current == target => continue,
-            Some(current) if current.distance(&target) > 0.002 => current.mix(&target, t),
+            Some(current) if current.distance(&target) > 0.002 => current.mix(&target, t, glow_t),
             _ => target,
         };
         state.0 = Some(look);
@@ -1305,10 +1366,14 @@ mod tests {
     fn easing_runs_from_one_look_to_the_other() {
         let palette = Palette::NEON;
         let (from, to) = (ROW.idle.resolve(&palette), ROW.hover.resolve(&palette));
-        assert_eq!(from.mix(&to, 0.0).distance(&from), 0.0);
-        assert!(from.mix(&to, 1.0).distance(&to) < 1e-6);
-        let halfway = from.mix(&to, 0.5);
+        assert_eq!(from.mix(&to, 0.0, 0.0).distance(&from), 0.0);
+        assert!(from.mix(&to, 1.0, 1.0).distance(&to) < 1e-6);
+        let halfway = from.mix(&to, 0.5, 0.5);
         assert!(halfway.distance(&from) > 0.0 && halfway.distance(&to) > 0.0);
         assert_eq!(halfway.nudge, to.nudge / 2.0);
+        assert_eq!(SkinEasing::step(f32::INFINITY, 0.0), 1.0);
+        let glow_behind = from.mix(&to, 1.0, 0.0);
+        assert_eq!(glow_behind.fill, to.fill);
+        assert_eq!(glow_behind.glow, from.glow);
     }
 }
