@@ -554,6 +554,13 @@ pub struct Look {
     /// another skinned widget.
     pub text: Tint,
     pub glow: Tint,
+    /// How far the glow spills around the widget, blurred, in logical
+    /// pixels (a CSS `box-shadow`'s blur radius); the kit's looks use
+    /// [`GLOW_RADIUS`].
+    pub glow_radius: f32,
+    /// How far the glow reaches out before it starts to blur, in logical
+    /// pixels (a CSS `box-shadow`'s spread radius); 0 in the kit's looks.
+    pub glow_spread: f32,
     /// How far the widget slides, in logical pixels: right and down.
     pub nudge: Vec2,
 }
@@ -567,6 +574,8 @@ impl Look {
             stripe: self.stripe.resolve(palette),
             text: self.text.resolve(palette),
             glow: self.glow.resolve(palette),
+            glow_radius: self.glow_radius,
+            glow_spread: self.glow_spread,
             nudge: self.nudge,
         }
     }
@@ -581,6 +590,8 @@ pub struct Shade {
     pub stripe: Color,
     pub text: Color,
     pub glow: Color,
+    pub glow_radius: f32,
+    pub glow_spread: f32,
     pub nudge: Vec2,
 }
 
@@ -592,6 +603,8 @@ impl Shade {
             stripe: self.stripe.mix(&other.stripe, t),
             text: self.text.mix(&other.text, t),
             glow: self.glow.mix(&other.glow, t),
+            glow_radius: self.glow_radius.lerp(other.glow_radius, t),
+            glow_spread: self.glow_spread.lerp(other.glow_spread, t),
             nudge: self.nudge + (other.nudge - self.nudge) * t,
         }
     }
@@ -606,6 +619,8 @@ impl Shade {
             .max(color(self.stripe, other.stripe))
             .max(color(self.text, other.text))
             .max(color(self.glow, other.glow))
+            .max((self.glow_radius - other.glow_radius).abs() / 100.0)
+            .max((self.glow_spread - other.glow_spread).abs() / 100.0)
             .max((self.nudge - other.nudge).abs().max_element() / 100.0)
     }
 }
@@ -665,6 +680,9 @@ pub struct SkinState(Option<Shade>);
 #[reflect(Component, Clone, Default)]
 pub struct OwnTextColor;
 
+/// How far the kit's looks glow, in logical pixels: [`Look::glow_radius`].
+pub const GLOW_RADIUS: f32 = 22.0;
+
 /// A widget that can't be used right now: faded, flat and still.
 pub const DISABLED: Look = Look {
     fill: Tint::FILL_IDLE,
@@ -672,6 +690,8 @@ pub const DISABLED: Look = Look {
     stripe: Tint::CHROME_DIM,
     text: Tint::TEXT_FAINT,
     glow: Tint::NO_GLOW,
+    glow_radius: GLOW_RADIUS,
+    glow_spread: 0.0,
     nudge: Vec2::new(0.0, 0.0),
 };
 
@@ -681,6 +701,8 @@ const ROW_HOVER: Look = Look {
     stripe: Tint::POINTER,
     text: Tint::POINTER,
     glow: Tint::GLOW_POINTER,
+    glow_radius: GLOW_RADIUS,
+    glow_spread: 0.0,
     nudge: Vec2::new(10.0, 0.0),
 };
 
@@ -693,6 +715,8 @@ pub const ROW: Skin = Skin {
         stripe: Tint::CHROME,
         text: Tint::CHROME,
         glow: Tint::NO_GLOW,
+        glow_radius: GLOW_RADIUS,
+        glow_spread: 0.0,
         nudge: Vec2::new(0.0, 0.0),
     },
     hover: ROW_HOVER,
@@ -711,6 +735,8 @@ pub const ROW_ACCENT: Skin = Skin {
         stripe: Tint::FORWARD,
         text: Tint::INK,
         glow: Tint::GLOW_FORWARD,
+        glow_radius: GLOW_RADIUS,
+        glow_spread: 0.0,
         nudge: Vec2::new(0.0, 0.0),
     },
     hover: Look {
@@ -719,6 +745,8 @@ pub const ROW_ACCENT: Skin = Skin {
         stripe: Tint::POINTER,
         text: Tint::INK,
         glow: Tint::GLOW_POINTER,
+        glow_radius: GLOW_RADIUS,
+        glow_spread: 0.0,
         nudge: Vec2::new(10.0, 0.0),
     },
     press: Look {
@@ -727,6 +755,8 @@ pub const ROW_ACCENT: Skin = Skin {
         stripe: Tint::POINTER,
         text: Tint::INK,
         glow: Tint::GLOW_POINTER,
+        glow_radius: GLOW_RADIUS,
+        glow_spread: 0.0,
         nudge: Vec2::new(10.0, 0.0),
     },
     disabled: DISABLED,
@@ -741,6 +771,8 @@ pub const ROW_SELECTED: Skin = Skin {
         stripe: Tint::FORWARD,
         text: Tint::FORWARD,
         glow: Tint::NO_GLOW,
+        glow_radius: GLOW_RADIUS,
+        glow_spread: 0.0,
         nudge: Vec2::new(0.0, 0.0),
     },
     hover: Look {
@@ -749,6 +781,8 @@ pub const ROW_SELECTED: Skin = Skin {
         stripe: Tint::FORWARD,
         text: Tint::FORWARD,
         glow: Tint::GLOW_POINTER,
+        glow_radius: GLOW_RADIUS,
+        glow_spread: 0.0,
         nudge: Vec2::new(10.0, 0.0),
     },
     press: Look {
@@ -757,6 +791,8 @@ pub const ROW_SELECTED: Skin = Skin {
         stripe: Tint::FORWARD,
         text: Tint::FORWARD,
         glow: Tint::GLOW_POINTER,
+        glow_radius: GLOW_RADIUS,
+        glow_spread: 0.0,
         nudge: Vec2::new(10.0, 0.0),
     },
     disabled: DISABLED,
@@ -771,6 +807,8 @@ pub const ROW_INERT: Skin = Skin::still(Look {
     stripe: Tint::CHROME_DIM,
     text: Tint::TEXT_MUTED,
     glow: Tint::NO_GLOW,
+    glow_radius: GLOW_RADIUS,
+    glow_spread: 0.0,
     nudge: Vec2::new(0.0, 0.0),
 });
 
@@ -796,6 +834,8 @@ pub const TOGGLE_ON: Skin = Skin {
         stripe: Tint::POINTER,
         text: Tint::TEXT,
         glow: Tint::NO_GLOW,
+        glow_radius: GLOW_RADIUS,
+        glow_spread: 0.0,
         nudge: Vec2::new(0.0, 0.0),
     },
     hover: KEY.hover,
@@ -811,6 +851,8 @@ pub const TOGGLE_OFF: Skin = Skin {
         stripe: Tint::CHROME_DIM,
         text: Tint::TEXT_MUTED,
         glow: Tint::NO_GLOW,
+        glow_radius: GLOW_RADIUS,
+        glow_spread: 0.0,
         nudge: Vec2::new(0.0, 0.0),
     },
     hover: KEY.hover,
@@ -855,8 +897,14 @@ pub fn skinned(skin: Skin) -> impl Scene {
             left: stripe,
         }
     });
-    let glow = tinted(idle.glow, |color| {
-        BoxShadow::new(color, px(0), px(0), px(0), px(22))
+    let glow = tinted(idle.glow, move |color| {
+        BoxShadow::new(
+            color,
+            px(0),
+            px(0),
+            px(idle.glow_spread),
+            px(idle.glow_radius),
+        )
     });
     bsn! {
         skin
@@ -1022,6 +1070,8 @@ fn animate_skins(
         };
         if let Some(style) = shadow.0.first_mut() {
             style.color = look.glow;
+            style.blur_radius = px(look.glow_radius);
+            style.spread_radius = px(look.glow_spread);
         }
         transform.translation = Val2::px(look.nudge.x, look.nudge.y);
         texts.paint(entity, look.text, look.stripe);
@@ -1182,6 +1232,8 @@ mod tests {
             stripe,
             text,
             glow,
+            glow_radius: 22.0,
+            glow_spread: 0.0,
             nudge: Vec2::new(nudge, 0.0),
         };
         let no_glow = rgba(157, 123, 255, 0.0);

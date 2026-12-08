@@ -799,3 +799,51 @@ fn the_fades_can_be_added_with_the_kit() {
         assert!(alpha > 0.3 && alpha < 0.7, "halfway: {alpha}");
     }
 }
+
+/// Each look sets how wide its glow spills: the kit's skins keep the 22px
+/// glow they always had, and a game's may glow wider under the pointer.
+#[test]
+fn a_look_sets_how_wide_it_glows() {
+    let mut app = app();
+    let wide = theme::Skin {
+        idle: theme::Look {
+            glow_radius: 14.0,
+            ..theme::ROW.idle
+        },
+        hover: theme::Look {
+            glow_radius: 26.0,
+            glow_spread: 2.0,
+            ..theme::ROW.hover
+        },
+        ..theme::ROW
+    };
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node @theme::skinned(wide)
+    });
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node @theme::skinned(theme::ROW) OwnTextColor
+    });
+    app.update();
+    let world = app.world_mut();
+    let mut widgets =
+        world.query_filtered::<(Entity, &BoxShadow, Has<OwnTextColor>), With<theme::Skin>>();
+    let mut wide_widget = None;
+    for (entity, shadow, plain) in widgets.iter(world) {
+        let glow = &shadow.0[0];
+        if plain {
+            assert_eq!(glow.blur_radius, px(theme::GLOW_RADIUS));
+            assert_eq!(theme::GLOW_RADIUS, 22.0);
+        } else {
+            assert_eq!((glow.blur_radius, glow.spread_radius), (px(14), px(0)));
+            wide_widget = Some(entity);
+        }
+    }
+    let widget = wide_widget.unwrap();
+    world.entity_mut(widget).insert((
+        bevy::picking::hover::Hovered(true),
+        theme::SkinState::default(),
+    ));
+    app.update();
+    let glow = &app.world().get::<BoxShadow>(widget).unwrap().0[0];
+    assert_eq!((glow.blur_radius, glow.spread_radius), (px(26), px(2)));
+}
