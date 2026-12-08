@@ -15,31 +15,37 @@ pub enum AfterFade {
 /// Fades a node and everything under it to transparent over `seconds`:
 /// their fills, frames, glows, text and images, eased in and out (smoothstep). The
 /// colours they have when it is inserted are the ones faded from.
+///
+/// Inserting it again on a node already fading keeps the fade where it is:
+/// the new `seconds` and `then` apply from there on.
 #[derive(Component, Clone, Copy, Debug, Reflect)]
 #[reflect(Component, Clone)]
 pub struct FadeOut {
     pub seconds: f32,
     pub then: AfterFade,
-    elapsed: f32,
 }
 
 impl FadeOut {
     pub const fn new(seconds: f32, then: AfterFade) -> FadeOut {
-        FadeOut {
-            seconds,
-            then,
-            elapsed: 0.0,
-        }
+        FadeOut { seconds, then }
     }
 
-    /// How far it has gone, from 0 to 1, before easing.
-    pub fn progress(&self) -> f32 {
+    /// How far a fade has gone after `elapsed` seconds, from 0 to 1, before
+    /// easing.
+    fn progress(&self, elapsed: f32) -> f32 {
         if self.seconds <= 0.0 {
             1.0
         } else {
-            (self.elapsed / self.seconds).clamp(0.0, 1.0)
+            (elapsed / self.seconds).clamp(0.0, 1.0)
         }
     }
+}
+
+/// How long a fading node has been fading. Kept apart from [`FadeOut`] so
+/// that inserting the fade again doesn't start it over.
+#[derive(Component, Clone, Copy, Debug, Default)]
+struct Fading {
+    elapsed: f32,
 }
 
 /// The colours a fading node had when its fade began.
@@ -80,6 +86,7 @@ fn start_fade(
     mut commands: Commands,
 ) {
     let root = add.entity;
+    commands.entity(root).insert(Fading::default());
     for entity in std::iter::once(root).chain(children.iter_descendants(root)) {
         let Ok((background, border, text, shadow, image)) = colours.get(entity) else {
             continue;
@@ -108,18 +115,18 @@ type Painted<'a> = (
 
 fn fade(
     time: Res<Time>,
-    mut roots: Query<(Entity, &mut FadeOut)>,
+    mut roots: Query<(Entity, &FadeOut, &mut Fading)>,
     mut painted: Query<Painted>,
     mut commands: Commands,
 ) {
-    for (_, mut fade) in &mut roots {
-        fade.elapsed += time.delta_secs();
+    for (_, _, mut fading) in &mut roots {
+        fading.elapsed += time.delta_secs();
     }
     for (from, background, border, text, shadow, image) in &mut painted {
-        let Ok((_, fade)) = roots.get(from.root) else {
+        let Ok((_, fade, fading)) = roots.get(from.root) else {
             continue;
         };
-        let t = fade.progress();
+        let t = fade.progress(fading.elapsed);
         let left = 1.0 - t * t * (3.0 - 2.0 * t);
         let dim = |c: Color| c.with_alpha(c.alpha() * left);
         if let (Some(mut to), Some(from)) = (background, from.background) {
@@ -145,8 +152,8 @@ fn fade(
             to.color = dim(from);
         }
     }
-    for (root, fade) in &roots {
-        if fade.progress() >= 1.0 && fade.then == AfterFade::Despawn {
+    for (root, fade, fading) in &roots {
+        if fade.progress(fading.elapsed) >= 1.0 && fade.then == AfterFade::Despawn {
             commands.entity(root).try_despawn();
         }
     }
@@ -211,5 +218,38 @@ mod tests {
         }
         let background = app.world().get::<BackgroundColor>(root).unwrap();
         assert_eq!(background.0.alpha(), 0.0);
+    }
+
+    fn alpha(app: &App, entity: Entity) -> f32 {
+        app.world()
+            .get::<BackgroundColor>(entity)
+            .unwrap()
+            .0
+            .alpha()
+    }
+
+    /// Inserting a fade again on a node already fading keeps the fade
+    /// running instead of snapping the node back to opaque.
+    #[test]
+    fn a_fade_inserted_again_keeps_running() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        for _ in 0..8 {
+            app.update();
+        }
+        let before = alpha(&app, root);
+        assert!(before < 0.5, "well on its way: {before}");
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        app.update();
+        let after = alpha(&app, root);
+        assert!(after <= before, "kept fading: {before} then {after}");
     }
 }
