@@ -757,6 +757,28 @@ fn what_comes_into_a_settled_skin_is_painted() {
     assert_eq!(world.get::<TextColor>(text).unwrap().0, neon::VIOLET);
 }
 
+/// What is moved into a settled skinned widget is painted as the widget is
+/// now, like what is spawned there.
+#[test]
+fn what_moves_into_a_settled_skin_is_painted() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node @theme::skinned(theme::ROW)
+    });
+    app.update();
+    app.update();
+    let widget = find::<theme::Skin>(&mut app);
+    let elsewhere = app.world_mut().spawn(Node::default()).id();
+    let text = app
+        .world_mut()
+        .spawn((Text::new("x"), TextColor(Color::WHITE), ChildOf(elsewhere)))
+        .id();
+    app.update();
+    app.world_mut().entity_mut(text).insert(ChildOf(widget));
+    app.update();
+    assert_eq!(app.world().get::<TextColor>(text).unwrap().0, neon::VIOLET);
+}
+
 /// A game may add the fades on their own as well as with the kit, before
 /// or after it, and they still run once.
 #[test]

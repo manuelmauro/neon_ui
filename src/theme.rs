@@ -1329,14 +1329,14 @@ impl SkinTexts<'_, '_> {
 }
 
 type Newcomers = Or<(
-    Added<ChildOf>,
+    Changed<ChildOf>,
     Added<Text>,
     Added<SkinIcon>,
     Added<SkinStripe>,
 )>;
 
-/// Colours what has just come into a skinned widget (text, [`SkinIcon`]s,
-/// [`SkinStripe`]s) as the widget is now: one that has settled on its look
+/// Colours what has just come or moved into a skinned widget (text,
+/// [`SkinIcon`]s, [`SkinStripe`]s) as the widget is now: one that has settled on its look
 /// isn't painted again until its look changes.
 fn paint_newcomers(
     newcomers: Query<Entity, Newcomers>,
