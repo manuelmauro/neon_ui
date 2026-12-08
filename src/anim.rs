@@ -14,14 +14,23 @@ pub enum AfterFade {
 
 /// Fades a node and everything under it to transparent over `seconds`:
 /// their fills, frames, glows, text and images, eased in and out (smoothstep).
-/// It fades the colours they would have without it, so a skin easing to
-/// another look meanwhile fades too instead of showing through. The node
-/// and everything under it take no pointer from the moment the fade
-/// begins ([`Pickable::IGNORE`]), so nothing hovers or presses a node on
-/// its way out, nor one left faded with [`AfterFade::Stay`].
 ///
-/// Inserting it again on a node already fading keeps the fade where it is:
-/// the new `seconds` and `then` apply from there on.
+/// - It fades the colours they would have without it, so a skin easing to
+///   another look meanwhile fades too instead of showing through.
+/// - What is spawned under the node while it fades, or after it has faded
+///   and stayed, fades with it.
+/// - A fade inside a fade multiplies: the inner node is as faint as both
+///   make it.
+/// - The node and everything under it take no pointer from the moment the
+///   fade begins ([`Pickable::IGNORE`]), so nothing hovers or presses a
+///   node on its way out, nor one left faded with [`AfterFade::Stay`].
+/// - Inserting it again on a node already fading keeps the fade where it
+///   is: the new `seconds` and `then` apply from there on.
+/// - Removing it puts the node back: its colours unfaded, and on the
+///   pointer as it was.
+///
+/// Once a fade that stays is over, it writes nothing more unless something
+/// else repaints the node.
 #[derive(Component, Clone, Copy, Debug, Reflect)]
 #[reflect(Component, Clone)]
 pub struct FadeOut {
@@ -43,6 +52,12 @@ impl FadeOut {
             (elapsed / self.seconds).clamp(0.0, 1.0)
         }
     }
+
+    /// How much of a node's alpha is left after `elapsed` seconds.
+    fn left(&self, elapsed: f32) -> f32 {
+        let t = self.progress(elapsed);
+        1.0 - t * t * (3.0 - 2.0 * t)
+    }
 }
 
 /// How long a fading node has been fading. Kept apart from [`FadeOut`] so
@@ -52,29 +67,17 @@ struct Fading {
     elapsed: f32,
 }
 
-/// A node under a fade: its colours as the fade found them and as it last
-/// wrote them.
-#[derive(Component, Debug)]
+/// A node under a fade: what to put back when the fade is taken away, and
+/// its colours as the fade found them and as it last wrote them.
+#[derive(Component, Debug, Default)]
 struct Faded {
-    root: Entity,
+    /// Whether the node took the pointer before the fade.
+    pickable: Option<Pickable>,
     background: Option<Track<Color>>,
     border: Option<Track<BorderColor>>,
     text: Option<Track<Color>>,
     shadows: Option<Track<Vec<Color>>>,
     image: Option<Track<Color>>,
-}
-
-impl Faded {
-    fn new(root: Entity) -> Faded {
-        Faded {
-            root,
-            background: None,
-            border: None,
-            text: None,
-            shadows: None,
-            image: None,
-        }
-    }
 }
 
 /// A colour being faded: what it would be without the fade, and what the
@@ -101,6 +104,12 @@ impl<T: Clone + PartialEq> Track<T> {
         track.wrote = dim(&track.base);
         (track.wrote != *current).then(|| track.wrote.clone())
     }
+
+    /// The colour to put back once the fade is gone: the one faded from,
+    /// unless someone else has written another since.
+    fn restore(track: Option<Track<T>>, current: &T) -> Option<T> {
+        track.filter(|t| *current == t.wrote).map(|t| t.base)
+    }
 }
 
 /// The fade systems. Systems that colour nodes, such as the kit's skins,
@@ -116,23 +125,64 @@ impl Plugin for AnimPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<FadeOut>()
             .add_observer(start_fade)
-            .add_systems(Update, fade.in_set(FadeSystems));
+            .add_observer(stop_fade)
+            .add_systems(Update, (adopt_newcomers, fade).chain().in_set(FadeSystems));
     }
 }
 
-/// Marks the node and everything under it as fading, and takes them off
-/// the pointer: a node on its way out takes no hover and no press.
-fn start_fade(add: On<Add<FadeOut>>, children: Query<&Children>, mut commands: Commands) {
-    let root = add.entity;
-    commands.entity(root).insert(Fading::default());
-    for entity in std::iter::once(root).chain(children.iter_descendants(root)) {
-        commands
-            .entity(entity)
-            .insert((Faded::new(root), Pickable::IGNORE));
+/// Marks `entity` and everything under it as fading, and takes them off
+/// the pointer. A node already under another fade keeps what it had.
+fn mark_faded(
+    entity: Entity,
+    children: &Query<&Children>,
+    pickables: &Query<Option<&Pickable>, Without<Faded>>,
+    commands: &mut Commands,
+) {
+    for entity in std::iter::once(entity).chain(children.iter_descendants(entity)) {
+        if let Ok(pickable) = pickables.get(entity) {
+            commands.entity(entity).insert((
+                Faded {
+                    pickable: pickable.copied(),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ));
+        }
+    }
+}
+
+fn start_fade(
+    add: On<Add<FadeOut>>,
+    children: Query<&Children>,
+    pickables: Query<Option<&Pickable>, Without<Faded>>,
+    mut commands: Commands,
+) {
+    commands.entity(add.entity).insert(Fading::default());
+    mark_faded(add.entity, &children, &pickables, &mut commands);
+}
+
+fn stop_fade(remove: On<Remove<FadeOut>>, mut commands: Commands) {
+    commands.entity(remove.entity).try_remove::<Fading>();
+}
+
+/// Marks what has just been put under a fading node as fading too.
+fn adopt_newcomers(
+    newcomers: Query<Entity, (Added<ChildOf>, Without<Faded>)>,
+    parents: Query<&ChildOf>,
+    fades: Query<(), With<FadeOut>>,
+    children: Query<&Children>,
+    pickables: Query<Option<&Pickable>, Without<Faded>>,
+    mut commands: Commands,
+) {
+    for entity in &newcomers {
+        if parents.iter_ancestors(entity).any(|e| fades.contains(e)) {
+            mark_faded(entity, &children, &pickables, &mut commands);
+        }
     }
 }
 
 type Painted<'a> = (
+    Entity,
     &'a mut Faded,
     Option<&'a mut BackgroundColor>,
     Option<&'a mut BorderColor>,
@@ -145,17 +195,61 @@ fn fade(
     time: Res<Time>,
     mut roots: Query<(Entity, &FadeOut, &mut Fading)>,
     mut painted: Query<Painted>,
+    parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
-    for (_, _, mut fading) in &mut roots {
-        fading.elapsed += time.delta_secs();
+    for (_, fade, mut fading) in &mut roots {
+        // A fade that is over leaves its clock alone.
+        if fade.progress(fading.elapsed) < 1.0 {
+            fading.elapsed += time.delta_secs();
+        }
     }
-    for (mut faded, background, border, text, shadow, image) in &mut painted {
-        let Ok((_, fade, fading)) = roots.get(faded.root) else {
+    for (entity, mut faded, background, border, text, shadow, image) in &mut painted {
+        // Every fade around the node, its own included, takes its share.
+        let left = std::iter::once(entity)
+            .chain(parents.iter_ancestors(entity))
+            .filter_map(|e| roots.get(e).ok())
+            .map(|(_, fade, fading)| fade.left(fading.elapsed))
+            .reduce(|a, b| a * b);
+        let Some(left) = left else {
+            // The fade has been taken away: put the node back.
+            let faded = std::mem::take(&mut *faded);
+            if let Some(mut to) = background
+                && let Some(c) = Track::restore(faded.background, &to.0)
+            {
+                to.0 = c;
+            }
+            if let Some(mut to) = border
+                && let Some(c) = Track::restore(faded.border, &to)
+            {
+                *to = c;
+            }
+            if let Some(mut to) = text
+                && let Some(c) = Track::restore(faded.text, &to.0)
+            {
+                to.0 = c;
+            }
+            if let Some(mut to) = shadow {
+                let current: Vec<Color> = to.0.iter().map(|s| s.color).collect();
+                if let Some(colours) = Track::restore(faded.shadows, &current) {
+                    for (style, c) in to.0.iter_mut().zip(colours) {
+                        style.color = c;
+                    }
+                }
+            }
+            if let Some(mut to) = image
+                && let Some(c) = Track::restore(faded.image, &to.color)
+            {
+                to.color = c;
+            }
+            let mut node = commands.entity(entity);
+            node.remove::<Faded>();
+            match faded.pickable {
+                Some(pickable) => node.insert(pickable),
+                None => node.remove::<Pickable>(),
+            };
             continue;
         };
-        let t = fade.progress(fading.elapsed);
-        let left = 1.0 - t * t * (3.0 - 2.0 * t);
         let dim = |c: &Color| c.with_alpha(c.alpha() * left);
         let faded = &mut *faded;
         if let Some(mut to) = background
@@ -293,5 +387,144 @@ mod tests {
         app.update();
         let after = alpha(&app, root);
         assert!(after <= before, "kept fading: {before} then {after}");
+    }
+
+    /// A fade of no time clears the node at once, and despawns it at once
+    /// if asked.
+    #[test]
+    fn a_fade_of_no_time_is_over_at_once() {
+        let mut app = app();
+        let stays = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let goes = app.world_mut().spawn(Node::default()).id();
+        app.world_mut()
+            .entity_mut(stays)
+            .insert(FadeOut::new(0.0, AfterFade::Stay));
+        app.world_mut()
+            .entity_mut(goes)
+            .insert(FadeOut::new(0.0, AfterFade::Despawn));
+        app.update();
+        assert_eq!(alpha(&app, stays), 0.0);
+        assert!(app.world().get_entity(goes).is_err());
+    }
+
+    /// What is spawned under a fading node fades with it.
+    #[test]
+    fn what_comes_under_a_fade_fades_too() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.2, AfterFade::Stay));
+        app.update();
+        app.update();
+        let late = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ChildOf(root),
+            ))
+            .id();
+        app.update();
+        let at_once = alpha(&app, late);
+        assert!(at_once < 1.0, "faded as it arrives: {at_once}");
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(alpha(&app, late), 0.0);
+        assert_eq!(app.world().get::<Pickable>(late), Some(&Pickable::IGNORE));
+    }
+
+    /// A fade inside a fade: the inner node is as faint as both make it, and
+    /// clear once either is over.
+    #[test]
+    fn fades_inside_fades_add_up() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let inner = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ChildOf(root),
+            ))
+            .id();
+        app.world_mut()
+            .entity_mut(inner)
+            .insert(FadeOut::new(10.0, AfterFade::Stay));
+        app.update();
+        app.update();
+        let alone = alpha(&app, inner);
+        assert!(alone < 1.0 && alone > 0.9, "slowly: {alone}");
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        app.update();
+        app.update();
+        let both = alpha(&app, inner);
+        assert!(both < alpha(&app, root), "fainter than either: {both}");
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(alpha(&app, root), 0.0);
+        assert_eq!(alpha(&app, inner), 0.0);
+    }
+
+    /// Once a fade that stays is over, it writes nothing more.
+    #[test]
+    fn a_finished_fade_leaves_the_node_alone() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.2, AfterFade::Stay));
+        for _ in 0..5 {
+            app.update();
+        }
+        let changed = |app: &App| {
+            app.world()
+                .entity(root)
+                .get_ref::<BackgroundColor>()
+                .unwrap()
+                .last_changed()
+        };
+        let then = changed(&app);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(changed(&app), then);
+    }
+
+    /// Taking the fade away puts the node back as it was, and on the
+    /// pointer again.
+    #[test]
+    fn taking_a_fade_away_brings_the_node_back() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.2, AfterFade::Stay));
+        for _ in 0..5 {
+            app.update();
+        }
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(alpha(&app, root), 1.0);
+        assert_eq!(app.world().get::<Pickable>(root), None);
     }
 }

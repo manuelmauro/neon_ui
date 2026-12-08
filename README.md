@@ -11,8 +11,10 @@ Which neons, and which faces, are the game's.
   pressed and disabled looks, nudging them any way and lighting their
   `SkinIcon`s and `SkinStripe` marks along; a fix for quick taps that
   would otherwise leave buttons stuck pressed.
-- `anim`: `FadeOut`, which takes a node and everything under it to
-  transparent, then leaves it or despawns it.
+- `anim`: `FadeOut`, which takes a node and everything under it
+  (including what is spawned there later) to transparent and off the
+  pointer, then leaves it or despawns it. Fades inside fades multiply;
+  removing one puts the node back.
 - `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox`, `NeonPager`
   (previous and next buttons around "page / pages"; it triggers
   `PageChanged`) and `NeonStepper` (a whole number between − and + keys,
