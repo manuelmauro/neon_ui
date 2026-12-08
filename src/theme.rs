@@ -28,7 +28,7 @@ use bevy::{
     window::SystemCursorIcon,
 };
 
-use crate::focus::FocusIndicator;
+use crate::{anim::FadeSystems, focus::FocusIndicator};
 
 /// Body face embedded by [`crate::NeonUiPlugin`]: the default
 /// [`Fonts::body`].
@@ -886,7 +886,12 @@ impl Plugin for ThemePlugin {
             .add_observer(track_touch_presses)
             .add_observer(show_disabled_cursor)
             .add_observer(show_enabled_cursor)
-            .add_systems(Update, (release_touch_presses, animate_skins).chain());
+            .add_systems(
+                Update,
+                (release_touch_presses, animate_skins)
+                    .chain()
+                    .before(FadeSystems),
+            );
     }
 }
 

@@ -1,6 +1,6 @@
 //! Animations a widget plays once: a fade out.
 
-use bevy::prelude::*;
+use bevy::{picking::Pickable, prelude::*};
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -13,8 +13,12 @@ pub enum AfterFade {
 }
 
 /// Fades a node and everything under it to transparent over `seconds`:
-/// their fills, frames, glows, text and images, eased in and out (smoothstep). The
-/// colours they have when it is inserted are the ones faded from.
+/// their fills, frames, glows, text and images, eased in and out (smoothstep).
+/// It fades the colours they would have without it, so a skin easing to
+/// another look meanwhile fades too instead of showing through. The node
+/// and everything under it take no pointer from the moment the fade
+/// begins ([`Pickable::IGNORE`]), so nothing hovers or presses a node on
+/// its way out, nor one left faded with [`AfterFade::Stay`].
 ///
 /// Inserting it again on a node already fading keeps the fade where it is:
 /// the new `seconds` and `then` apply from there on.
@@ -48,16 +52,61 @@ struct Fading {
     elapsed: f32,
 }
 
-/// The colours a fading node had when its fade began.
-#[derive(Component, Clone, Debug)]
-struct FadeFrom {
+/// A node under a fade: its colours as the fade found them and as it last
+/// wrote them.
+#[derive(Component, Debug)]
+struct Faded {
     root: Entity,
-    background: Option<Color>,
-    border: Option<BorderColor>,
-    text: Option<Color>,
-    shadows: Vec<Color>,
-    image: Option<Color>,
+    background: Option<Track<Color>>,
+    border: Option<Track<BorderColor>>,
+    text: Option<Track<Color>>,
+    shadows: Option<Track<Vec<Color>>>,
+    image: Option<Track<Color>>,
 }
+
+impl Faded {
+    fn new(root: Entity) -> Faded {
+        Faded {
+            root,
+            background: None,
+            border: None,
+            text: None,
+            shadows: None,
+            image: None,
+        }
+    }
+}
+
+/// A colour being faded: what it would be without the fade, and what the
+/// fade last wrote. A colour found different from what the fade wrote was
+/// written by someone else, such as a [`Skin`](crate::theme::Skin) easing
+/// to another look: that is the colour faded from then on, so the fade
+/// fades whatever the node would show, and nothing paints it back.
+#[derive(Debug)]
+struct Track<T> {
+    base: T,
+    wrote: T,
+}
+
+impl<T: Clone + PartialEq> Track<T> {
+    /// The colour `current` should be, `dim`med, if it isn't already.
+    fn fade(track: &mut Option<Track<T>>, current: &T, dim: impl Fn(&T) -> T) -> Option<T> {
+        let track = track.get_or_insert_with(|| Track {
+            base: current.clone(),
+            wrote: current.clone(),
+        });
+        if *current != track.wrote {
+            track.base = current.clone();
+        }
+        track.wrote = dim(&track.base);
+        (track.wrote != *current).then(|| track.wrote.clone())
+    }
+}
+
+/// The fade systems. Systems that colour nodes, such as the kit's skins,
+/// run before them, so that the fade has the last word every frame.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FadeSystems;
 
 /// The animations alone, for a test that wants no more of the kit. Part of
 /// [`NeonUiPlugin`](crate::NeonUiPlugin).
@@ -67,45 +116,24 @@ impl Plugin for AnimPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<FadeOut>()
             .add_observer(start_fade)
-            .add_systems(Update, fade);
+            .add_systems(Update, fade.in_set(FadeSystems));
     }
 }
 
-type Colours<'a> = (
-    Option<&'a BackgroundColor>,
-    Option<&'a BorderColor>,
-    Option<&'a TextColor>,
-    Option<&'a BoxShadow>,
-    Option<&'a ImageNode>,
-);
-
-fn start_fade(
-    add: On<Add<FadeOut>>,
-    children: Query<&Children>,
-    colours: Query<Colours>,
-    mut commands: Commands,
-) {
+/// Marks the node and everything under it as fading, and takes them off
+/// the pointer: a node on its way out takes no hover and no press.
+fn start_fade(add: On<Add<FadeOut>>, children: Query<&Children>, mut commands: Commands) {
     let root = add.entity;
     commands.entity(root).insert(Fading::default());
     for entity in std::iter::once(root).chain(children.iter_descendants(root)) {
-        let Ok((background, border, text, shadow, image)) = colours.get(entity) else {
-            continue;
-        };
-        commands.entity(entity).insert(FadeFrom {
-            root,
-            background: background.map(|c| c.0),
-            border: border.copied(),
-            text: text.map(|c| c.0),
-            shadows: shadow
-                .map(|s| s.0.iter().map(|s| s.color).collect())
-                .unwrap_or_default(),
-            image: image.map(|i| i.color),
-        });
+        commands
+            .entity(entity)
+            .insert((Faded::new(root), Pickable::IGNORE));
     }
 }
 
 type Painted<'a> = (
-    &'a FadeFrom,
+    &'a mut Faded,
     Option<&'a mut BackgroundColor>,
     Option<&'a mut BorderColor>,
     Option<&'a mut TextColor>,
@@ -122,34 +150,48 @@ fn fade(
     for (_, _, mut fading) in &mut roots {
         fading.elapsed += time.delta_secs();
     }
-    for (from, background, border, text, shadow, image) in &mut painted {
-        let Ok((_, fade, fading)) = roots.get(from.root) else {
+    for (mut faded, background, border, text, shadow, image) in &mut painted {
+        let Ok((_, fade, fading)) = roots.get(faded.root) else {
             continue;
         };
         let t = fade.progress(fading.elapsed);
         let left = 1.0 - t * t * (3.0 - 2.0 * t);
-        let dim = |c: Color| c.with_alpha(c.alpha() * left);
-        if let (Some(mut to), Some(from)) = (background, from.background) {
-            to.0 = dim(from);
+        let dim = |c: &Color| c.with_alpha(c.alpha() * left);
+        let faded = &mut *faded;
+        if let Some(mut to) = background
+            && let Some(c) = Track::fade(&mut faded.background, &to.0, dim)
+        {
+            to.0 = c;
         }
-        if let (Some(mut to), Some(from)) = (border, from.border) {
-            *to = BorderColor {
-                top: dim(from.top),
-                right: dim(from.right),
-                bottom: dim(from.bottom),
-                left: dim(from.left),
-            };
+        if let Some(mut to) = border
+            && let Some(c) = Track::fade(&mut faded.border, &to, |b| BorderColor {
+                top: dim(&b.top),
+                right: dim(&b.right),
+                bottom: dim(&b.bottom),
+                left: dim(&b.left),
+            })
+        {
+            *to = c;
         }
-        if let (Some(mut to), Some(from)) = (text, from.text) {
-            to.0 = dim(from);
+        if let Some(mut to) = text
+            && let Some(c) = Track::fade(&mut faded.text, &to.0, dim)
+        {
+            to.0 = c;
         }
         if let Some(mut to) = shadow {
-            for (style, from) in to.0.iter_mut().zip(&from.shadows) {
-                style.color = dim(*from);
+            let current: Vec<Color> = to.0.iter().map(|s| s.color).collect();
+            if let Some(colours) = Track::fade(&mut faded.shadows, &current, |cs| {
+                cs.iter().map(dim).collect()
+            }) {
+                for (style, c) in to.0.iter_mut().zip(colours) {
+                    style.color = c;
+                }
             }
         }
-        if let (Some(mut to), Some(from)) = (image, from.image) {
-            to.color = dim(from);
+        if let Some(mut to) = image
+            && let Some(c) = Track::fade(&mut faded.image, &to.color, dim)
+        {
+            to.color = c;
         }
     }
     for (root, fade, fading) in &roots {

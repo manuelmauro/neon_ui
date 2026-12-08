@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 
 use crate::{
+    anim::FadeSystems,
     children::ReplaceChildrenExt,
     theme::{self, Palette, Tint, tinted},
 };
@@ -450,7 +451,9 @@ impl Plugin for DisplayPlugin {
                     (update_meters, update_bars).chain(),
                     update_stats,
                     update_dots,
-                ),
+                )
+                    // A fading bar fades whatever colour it is given.
+                    .before(FadeSystems),
             );
     }
 }

@@ -607,3 +607,114 @@ fn a_skin_lights_its_icons_and_marks() {
     let nudge = world.get::<UiTransform>(widget).unwrap().translation;
     assert_eq!(nudge, Val2::px(0.0, -3.0));
 }
+
+fn timed_app() -> App {
+    let mut app = app();
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_millis(16),
+    ));
+    app
+}
+
+/// A skinned button fading out stays faded while its skin eases to another
+/// look: the skin doesn't paint it back to opaque.
+#[test]
+fn a_fade_beats_a_skin_easing() {
+    use neon_ui::anim::{AfterFade, FadeOut};
+    let mut app = timed_app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonTextButton { @label: "GO", @skin: theme::ROW_ACCENT }
+    });
+    app.update();
+    app.update();
+    let button = find::<NeonTextButton>(&mut app);
+    let label = find::<Text>(&mut app);
+    app.world_mut()
+        .entity_mut(button)
+        .insert(FadeOut::new(0.2, AfterFade::Stay));
+    // Halfway, while the skin eases to its disabled look, the button keeps
+    // getting fainter.
+    for _ in 0..6 {
+        app.update();
+    }
+    app.world_mut()
+        .entity_mut(button)
+        .insert(InteractionDisabled);
+    let mut last = 1.0;
+    for _ in 0..30 {
+        app.update();
+        let alpha = app
+            .world()
+            .get::<BackgroundColor>(button)
+            .unwrap()
+            .0
+            .alpha();
+        assert!(alpha <= last, "{alpha} after {last}");
+        last = alpha;
+    }
+    let world = app.world();
+    assert_eq!(world.get::<BackgroundColor>(button).unwrap().0.alpha(), 0.0);
+    assert_eq!(world.get::<BorderColor>(button).unwrap().left.alpha(), 0.0);
+    assert_eq!(world.get::<TextColor>(label).unwrap().0.alpha(), 0.0);
+}
+
+/// A slow fade fades the look the skin eases to, not the one it had when
+/// the fade began.
+#[test]
+fn a_fade_follows_the_skins_new_look() {
+    use neon_ui::anim::{AfterFade, FadeOut};
+    let mut app = timed_app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonTextButton { @label: "GO", @skin: theme::ROW_ACCENT }
+    });
+    app.update();
+    let button = find::<NeonTextButton>(&mut app);
+    app.world_mut()
+        .entity_mut(button)
+        .insert((FadeOut::new(10.0, AfterFade::Stay), InteractionDisabled));
+    for _ in 0..60 {
+        app.update();
+    }
+    let fill = app.world().get::<BackgroundColor>(button).unwrap().0;
+    let disabled = theme::DISABLED.fill.resolve(&Palette::NEON);
+    assert!(fill.alpha() < 1.0 && fill.alpha() > 0.5, "fading: {fill:?}");
+    let distance = (fill.with_alpha(1.0).to_linear().to_vec4() - disabled.to_linear().to_vec4())
+        .abs()
+        .max_element();
+    assert!(distance < 0.01, "{fill:?} is not {disabled:?}, faded");
+}
+
+/// A node faded out and left in place takes no pointer, and lighting it
+/// up (as hover would) doesn't bring it back.
+#[test]
+fn a_faded_node_ignores_the_pointer() {
+    use bevy::picking::{Pickable, hover::Hovered};
+    use neon_ui::anim::{AfterFade, FadeOut};
+    let mut app = timed_app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonTextButton { @label: "GO", @skin: theme::ROW }
+    });
+    app.update();
+    let button = find::<NeonTextButton>(&mut app);
+    let label = find::<Text>(&mut app);
+    app.world_mut()
+        .entity_mut(button)
+        .insert(FadeOut::new(0.1, AfterFade::Stay));
+    for _ in 0..10 {
+        app.update();
+    }
+    for part in [button, label] {
+        assert_eq!(app.world().get::<Pickable>(part), Some(&Pickable::IGNORE));
+    }
+    app.world_mut().entity_mut(button).insert(Hovered(true));
+    for _ in 0..30 {
+        app.update();
+    }
+    let world = app.world();
+    assert_eq!(world.get::<BackgroundColor>(button).unwrap().0.alpha(), 0.0);
+    assert_eq!(
+        world.get::<BoxShadow>(button).unwrap().0[0].color.alpha(),
+        0.0
+    );
+    assert_eq!(world.get::<TextColor>(label).unwrap().0.alpha(), 0.0);
+}
