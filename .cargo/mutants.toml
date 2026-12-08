@@ -9,3 +9,14 @@
 # The suite runs in well under a second; a mutant that spins (an easing loop
 # that never settles) is cut off rather than waited on.
 minimum_test_timeout = 20
+
+# Mutants no host test can kill, each for a stated reason:
+# - The phone-only parts of the safe area (Android JNI, iOS UIKit through
+#   winit) are compiled only for those targets, so on the host their mutants
+#   change nothing; they can only be tested on a device.
+# - `Format::integer` is `Self::default()`, so replacing its body with
+#   `Default::default()` is the same function.
+exclude_re = [
+  'safe_area\.rs:.*(platform::(measure|store)|set_android_safe_area)',
+  'replace Format::integer -> Self with Default::default\(\)',
+]
