@@ -16,7 +16,11 @@ minimum_test_timeout = 20
 #   change nothing; they can only be tested on a device.
 # - `Format::integer` is `Self::default()`, so replacing its body with
 #   `Default::default()` is the same function.
+# - `stop_fade` only drops the private `Fading` left on a node whose
+#   `FadeOut` was taken away: `fade` reads it only beside a `FadeOut`, and a
+#   new `FadeOut` starts a fresh one, so leaving it changes nothing shown.
 exclude_re = [
   'safe_area\.rs:.*(platform::(measure|store)|set_android_safe_area)',
   'replace Format::integer -> Self with Default::default\(\)',
+  'replace stop_fade with \(\)',
 ]
