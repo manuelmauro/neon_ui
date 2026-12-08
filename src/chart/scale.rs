@@ -200,6 +200,49 @@ mod tests {
         assert_eq!(ticks, vec![0.0, 50.0]);
     }
 
+    /// A scale as wide as `f64::EPSILON` still has an extent: only a
+    /// narrower one collapses to the middle.
+    #[test]
+    fn a_scale_one_epsilon_wide_still_spans_zero_to_one() {
+        let scale = Scale::linear(0.0, f64::EPSILON);
+        assert_eq!(scale.normalize(0.0), 0.0);
+        assert_eq!(scale.normalize(f64::EPSILON), 1.0);
+    }
+
+    /// Nice ticks split the scale's extent, not where it sits: a scale
+    /// away from zero gets the same step as one starting at zero.
+    #[test]
+    fn nice_ticks_split_the_extent_of_a_scale_away_from_zero() {
+        let ticks = Ticks::Nice(3).values(&Scale::linear(100.0, 200.0));
+        assert_eq!(ticks, vec![100.0, 150.0, 200.0]);
+    }
+
+    /// With no extent to split, or one that isn't a number, the step falls
+    /// back to 1.
+    #[test]
+    fn a_nice_step_over_nothing_or_infinity_is_one() {
+        assert_eq!(nice_step(0.0, 3), 1.0);
+        assert_eq!(nice_step(f64::INFINITY, 3), 1.0);
+    }
+
+    /// A step that isn't a positive finite number labels nothing.
+    #[test]
+    fn a_step_that_is_not_a_number_labels_nothing() {
+        let scale = Scale::linear(0.0, 1.0);
+        assert!(Ticks::Step(f64::NAN).values(&scale).is_empty());
+        assert!(Ticks::Step(f64::INFINITY).values(&scale).is_empty());
+    }
+
+    /// Multiples start at the first one at or above the scale's minimum,
+    /// counted in steps, whatever the step's size.
+    #[test]
+    fn steps_start_at_the_first_multiple_in_range() {
+        let ticks = Ticks::Step(10.0).values(&Scale::linear(20.0, 40.0));
+        assert_eq!(ticks, vec![20.0, 30.0, 40.0]);
+        let ticks = Ticks::Step(0.5).values(&Scale::linear(1.0, 2.0));
+        assert_eq!(ticks, vec![1.0, 1.5, 2.0]);
+    }
+
     #[test]
     fn formats() {
         assert_eq!(Format::integer().format(3.0), "3");

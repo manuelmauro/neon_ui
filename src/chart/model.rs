@@ -218,3 +218,45 @@ impl Series {
             .unwrap_or_else(|| self.color.with_alpha(0.55))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An axis's label colour is set without touching the rest of it.
+    #[test]
+    fn an_axis_takes_its_label_colour() {
+        let axis = Axis::right(Scale::linear(0.0, 5.0)).color(Tint::POINTER);
+        assert_eq!(axis.color, Tint::POINTER);
+        assert_eq!(axis.side, Side::Right);
+        assert_eq!(axis.scale, Scale::linear(0.0, 5.0));
+    }
+
+    /// A series' side and colour are set without touching its data or mark.
+    #[test]
+    fn a_series_takes_its_side_and_colour() {
+        let data = vec![DVec2::new(0.0, 1.0)];
+        let series = Series::points(data.clone())
+            .on(Side::Right)
+            .color(Tint::FORWARD);
+        assert_eq!(series.side, Side::Right);
+        assert_eq!(series.color, Tint::FORWARD);
+        assert_eq!(series.mark, Mark::Points);
+        assert_eq!(series.data, data);
+    }
+
+    /// A plain glow is the series' own colour, softened; a coloured glow is
+    /// the colour given.
+    #[test]
+    fn a_glow_is_the_series_colour_softened_or_the_one_given() {
+        let own = Series::line(vec![]).color(Tint::FORWARD).glow(6.0);
+        assert_eq!(own.glow, 6.0);
+        assert_eq!(own.mark, Mark::Line);
+        assert_eq!(own.glow_tint(), Tint::FORWARD.with_alpha(0.55));
+
+        let given = Series::step(vec![]).glow_with(Tint::POINTER, 4.0);
+        assert_eq!(given.glow, 4.0);
+        assert_eq!(given.mark, Mark::Step);
+        assert_eq!(given.glow_tint(), Tint::POINTER);
+    }
+}

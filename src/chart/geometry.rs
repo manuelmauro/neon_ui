@@ -254,6 +254,19 @@ mod tests {
         assert_eq!(drawing.segments.len(), 3, "a grid line per left tick");
     }
 
+    /// A series glows only with a radius above zero, in its glow colour.
+    #[test]
+    fn a_series_glows_only_when_given_a_radius() {
+        let line = || Series::line(data(&[(0.0, 1.0), (1.0, 2.0)]));
+        let glow_of = |series| layout(&chart(series), SIZE, &Palette::NEON).segments[0].glow;
+        assert_eq!(glow_of(line()), None);
+        assert_eq!(glow_of(line().glow(0.0)), None);
+        assert_eq!(
+            glow_of(line().glow_with(Color::WHITE, 4.0)),
+            Some((Color::WHITE, 4.0))
+        );
+    }
+
     #[test]
     fn a_series_without_its_axis_is_left_out() {
         let series = Series::line(data(&[(0.0, 1.0), (1.0, 2.0)])).on(Side::Right);
