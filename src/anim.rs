@@ -13,7 +13,8 @@ pub enum AfterFade {
 }
 
 /// Fades a node and everything under it to transparent over `seconds`:
-/// their fills, frames, glows, text and images, eased in and out (smoothstep).
+/// their fills (gradients too), frames, glows, text and images, eased in and
+/// out (smoothstep).
 ///
 /// - It fades the colours they would have without it, so a skin easing to
 ///   another look meanwhile fades too instead of showing through.
@@ -74,6 +75,7 @@ struct Faded {
     /// Whether the node took the pointer before the fade.
     pickable: Option<Pickable>,
     background: Option<Track<Color>>,
+    gradient: Option<Track<Vec<Color>>>,
     border: Option<Track<BorderColor>>,
     text: Option<Track<Color>>,
     shadows: Option<Track<Vec<Color>>>,
@@ -195,6 +197,7 @@ type Painted<'a> = (
     Entity,
     &'a mut Faded,
     Option<&'a mut BackgroundColor>,
+    Option<&'a mut BackgroundGradient>,
     Option<&'a mut BorderColor>,
     Option<&'a mut TextColor>,
     Option<&'a mut BoxShadow>,
@@ -214,7 +217,7 @@ fn fade(
             fading.elapsed += time.delta_secs();
         }
     }
-    for (entity, mut faded, background, border, text, shadow, image) in &mut painted {
+    for (entity, mut faded, background, gradient, border, text, shadow, image) in &mut painted {
         // Every fade around the node, its own included, takes its share.
         let left = std::iter::once(entity)
             .chain(parents.iter_ancestors(entity))
@@ -228,6 +231,11 @@ fn fade(
                 && let Some(c) = Track::restore(faded.background, &to.0)
             {
                 to.0 = c;
+            }
+            if let Some(mut to) = gradient
+                && let Some(colours) = Track::restore(faded.gradient, &stop_colours(&to))
+            {
+                paint_stops(&mut to, colours);
             }
             if let Some(mut to) = border
                 && let Some(c) = Track::restore(faded.border, &to)
@@ -267,6 +275,13 @@ fn fade(
         {
             to.0 = c;
         }
+        if let Some(mut to) = gradient
+            && let Some(colours) = Track::fade(&mut faded.gradient, &stop_colours(&to), |cs| {
+                cs.iter().map(dim).collect()
+            })
+        {
+            paint_stops(&mut to, colours);
+        }
         if let Some(mut to) = border
             && let Some(c) = Track::fade(&mut faded.border, &to, |b| BorderColor {
                 top: dim(&b.top),
@@ -301,6 +316,34 @@ fn fade(
     for (root, fade, fading) in &roots {
         if fade.progress(fading.elapsed) >= 1.0 && fade.then == AfterFade::Despawn {
             commands.entity(root).try_despawn();
+        }
+    }
+}
+
+/// The colours of a gradient's stops, gradient after gradient.
+fn stop_colours(gradient: &BackgroundGradient) -> Vec<Color> {
+    let mut colours = Vec::new();
+    for gradient in &gradient.0 {
+        match gradient {
+            Gradient::Linear(g) => colours.extend(g.stops.iter().map(|s| s.color)),
+            Gradient::Radial(g) => colours.extend(g.stops.iter().map(|s| s.color)),
+            Gradient::Conic(g) => colours.extend(g.stops.iter().map(|s| s.color)),
+        }
+    }
+    colours
+}
+
+/// Paints a gradient's stops in `colours`, in the order of [`stop_colours`].
+fn paint_stops(gradient: &mut BackgroundGradient, colours: Vec<Color>) {
+    let mut colours = colours.into_iter();
+    for gradient in &mut gradient.0 {
+        let stops: Box<dyn Iterator<Item = &mut Color>> = match gradient {
+            Gradient::Linear(g) => Box::new(g.stops.iter_mut().map(|s| &mut s.color)),
+            Gradient::Radial(g) => Box::new(g.stops.iter_mut().map(|s| &mut s.color)),
+            Gradient::Conic(g) => Box::new(g.stops.iter_mut().map(|s| &mut s.color)),
+        };
+        for (stop, colour) in stops.zip(&mut colours) {
+            *stop = colour;
         }
     }
 }
@@ -536,5 +579,32 @@ mod tests {
         app.update();
         assert_eq!(alpha(&app, root), 1.0);
         assert_eq!(app.world().get::<Pickable>(root), None);
+    }
+
+    /// A gradient fill, like a panel's, fades too.
+    #[test]
+    fn a_gradient_fades() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                    ColorStop::auto(Color::WHITE),
+                    ColorStop::auto(Color::BLACK),
+                ])),
+            ))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.2, AfterFade::Stay));
+        for _ in 0..5 {
+            app.update();
+        }
+        let gradient = app.world().get::<BackgroundGradient>(root).unwrap();
+        let Gradient::Linear(linear) = &gradient.0[0] else {
+            panic!("still linear");
+        };
+        assert!(linear.stops.iter().all(|stop| stop.color.alpha() == 0.0));
     }
 }
