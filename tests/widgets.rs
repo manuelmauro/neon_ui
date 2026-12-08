@@ -882,3 +882,66 @@ fn the_glow_can_ease_slower_than_the_colours() {
     assert!(glow < 0.8 * hover.glow.alpha(), "glow at {glow}");
     assert!(glow > 0.2 * hover.glow.alpha(), "glow at {glow}");
 }
+
+fn stops(app: &App, entity: Entity) -> (f32, Vec<Color>) {
+    let gradient = app.world().get::<BackgroundGradient>(entity).unwrap();
+    let [Gradient::Linear(linear)] = gradient.0.as_slice() else {
+        panic!("one linear gradient: {gradient:?}");
+    };
+    (linear.angle, linear.stops.iter().map(|s| s.color).collect())
+}
+
+/// A look can fill with a two-stop gradient, which eases like a fill; a
+/// skin without one keeps a flat fill.
+#[test]
+fn a_look_can_fill_with_a_gradient() {
+    use theme::FillGradient;
+    let mut app = app();
+    let plate = theme::Skin {
+        idle: theme::Look {
+            fill: Tint::FORWARD,
+            fill_gradient: Some(FillGradient::to_bottom(Tint::FORWARD_SOFT)),
+            ..theme::ROW.idle
+        },
+        ..theme::ROW
+    };
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node @theme::skinned(plate)
+    });
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node @theme::skinned(theme::ROW) OwnTextColor
+    });
+    app.update();
+    let world = app.world_mut();
+    let flat = world
+        .query_filtered::<Entity, (With<theme::Skin>, With<OwnTextColor>)>()
+        .single(world)
+        .unwrap();
+    let widget = world
+        .query_filtered::<Entity, (With<theme::Skin>, Without<OwnTextColor>)>()
+        .single(world)
+        .unwrap();
+    assert!(world.get::<BackgroundGradient>(flat).is_none());
+    assert_eq!(world.get::<BackgroundColor>(widget).unwrap().0, Color::NONE);
+    assert_eq!(
+        stops(&app, widget),
+        (
+            LinearGradient::TO_BOTTOM,
+            vec![neon::MAGENTA, neon::MAGENTA_SOFT]
+        )
+    );
+    // Under the pointer the look is flat: both stops take its fill.
+    app.world_mut().entity_mut(widget).insert((
+        bevy::picking::hover::Hovered(true),
+        theme::SkinState::default(),
+    ));
+    app.update();
+    assert_eq!(
+        stops(&app, widget).1,
+        vec![neon::FILL_HOVER, neon::FILL_HOVER]
+    );
+    assert_eq!(
+        app.world().get::<BackgroundColor>(widget).unwrap().0,
+        Color::NONE
+    );
+}

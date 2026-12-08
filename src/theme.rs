@@ -546,6 +546,13 @@ pub fn panel() -> impl Scene {
 #[reflect(Clone, PartialEq)]
 pub struct Look {
     pub fill: Tint,
+    /// Fills with a two-stop gradient from [`Look::fill`] instead of with
+    /// it alone. A skin with a gradient in any of its looks draws every
+    /// look with one ([`BackgroundGradient`], over a clear
+    /// [`BackgroundColor`]): a look without is a gradient from its fill to
+    /// itself. Whether a widget has a gradient is settled by [`skinned`] as
+    /// it spawns: a widget given a skin with one later draws it flat.
+    pub fill_gradient: Option<FillGradient>,
     /// The hairline frame.
     pub edge: Tint,
     /// The thick stripe on the left edge.
@@ -565,11 +572,48 @@ pub struct Look {
     pub nudge: Vec2,
 }
 
+/// A fill that runs from a [`Look::fill`] to another colour, across the
+/// widget.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Clone, PartialEq)]
+pub struct FillGradient {
+    /// The colour the fill runs to.
+    pub end: Tint,
+    /// Which way it runs, as a [`LinearGradient::angle`]: clockwise from
+    /// up, in radians.
+    pub angle: f32,
+}
+
+impl FillGradient {
+    /// From the fill at the top to `end` at the bottom.
+    pub const fn to_bottom(end: Tint) -> FillGradient {
+        FillGradient {
+            end,
+            angle: LinearGradient::TO_BOTTOM,
+        }
+    }
+
+    /// From the fill on the left to `end` on the right.
+    pub const fn to_right(end: Tint) -> FillGradient {
+        FillGradient {
+            end,
+            angle: LinearGradient::TO_RIGHT,
+        }
+    }
+}
+
 impl Look {
     /// The colours of this look under `palette`.
     pub fn resolve(&self, palette: &Palette) -> Shade {
+        let fill = self.fill.resolve(palette);
         Shade {
-            fill: self.fill.resolve(palette),
+            fill,
+            fill_end: self
+                .fill_gradient
+                .map_or(fill, |gradient| gradient.end.resolve(palette)),
+            fill_angle: self
+                .fill_gradient
+                .map_or(LinearGradient::TO_BOTTOM, |gradient| gradient.angle),
             edge: self.edge.resolve(palette),
             stripe: self.stripe.resolve(palette),
             text: self.text.resolve(palette),
@@ -586,6 +630,9 @@ impl Look {
 #[reflect(Clone, PartialEq)]
 pub struct Shade {
     pub fill: Color,
+    /// Where the fill's gradient ends: [`Shade::fill`] for a flat fill.
+    pub fill_end: Color,
+    pub fill_angle: f32,
     pub edge: Color,
     pub stripe: Color,
     pub text: Color,
@@ -600,6 +647,9 @@ impl Shade {
     fn mix(&self, other: &Shade, t: f32, glow_t: f32) -> Shade {
         Shade {
             fill: self.fill.mix(&other.fill, t),
+            fill_end: self.fill_end.mix(&other.fill_end, t),
+            // Which way a gradient runs doesn't ease.
+            fill_angle: other.fill_angle,
             edge: self.edge.mix(&other.edge, t),
             stripe: self.stripe.mix(&other.stripe, t),
             text: self.text.mix(&other.text, t),
@@ -616,6 +666,8 @@ impl Shade {
             (a - b).abs().max_element()
         };
         color(self.fill, other.fill)
+            .max(color(self.fill_end, other.fill_end))
+            .max((self.fill_angle - other.fill_angle).abs())
             .max(color(self.edge, other.edge))
             .max(color(self.stripe, other.stripe))
             .max(color(self.text, other.text))
@@ -645,6 +697,13 @@ impl Default for Skin {
 }
 
 impl Skin {
+    /// Whether any of its looks fills with a gradient.
+    pub fn has_gradient(&self) -> bool {
+        [self.idle, self.hover, self.press, self.disabled]
+            .iter()
+            .any(|look| look.fill_gradient.is_some())
+    }
+
     /// A skin that looks the same whatever the pointer does: a frame drawn
     /// like a widget's that isn't one.
     pub const fn still(look: Look) -> Skin {
@@ -687,6 +746,7 @@ pub const GLOW_RADIUS: f32 = 22.0;
 /// A widget that can't be used right now: faded, flat and still.
 pub const DISABLED: Look = Look {
     fill: Tint::FILL_IDLE,
+    fill_gradient: None,
     edge: Tint::EDGE_FAINT,
     stripe: Tint::CHROME_DIM,
     text: Tint::TEXT_FAINT,
@@ -698,6 +758,7 @@ pub const DISABLED: Look = Look {
 
 const ROW_HOVER: Look = Look {
     fill: Tint::FILL_HOVER,
+    fill_gradient: None,
     edge: Tint::POINTER,
     stripe: Tint::POINTER,
     text: Tint::POINTER,
@@ -712,6 +773,7 @@ const ROW_HOVER: Look = Look {
 pub const ROW: Skin = Skin {
     idle: Look {
         fill: Tint::FILL_IDLE,
+        fill_gradient: None,
         edge: Tint::EDGE,
         stripe: Tint::CHROME,
         text: Tint::CHROME,
@@ -732,6 +794,7 @@ pub const ROW: Skin = Skin {
 pub const ROW_ACCENT: Skin = Skin {
     idle: Look {
         fill: Tint::FORWARD,
+        fill_gradient: None,
         edge: Tint::FORWARD,
         stripe: Tint::FORWARD,
         text: Tint::INK,
@@ -742,6 +805,7 @@ pub const ROW_ACCENT: Skin = Skin {
     },
     hover: Look {
         fill: Tint::POINTER,
+        fill_gradient: None,
         edge: Tint::POINTER,
         stripe: Tint::POINTER,
         text: Tint::INK,
@@ -752,6 +816,7 @@ pub const ROW_ACCENT: Skin = Skin {
     },
     press: Look {
         fill: Tint::POINTER_PRESS,
+        fill_gradient: None,
         edge: Tint::POINTER,
         stripe: Tint::POINTER,
         text: Tint::INK,
@@ -768,6 +833,7 @@ pub const ROW_ACCENT: Skin = Skin {
 pub const ROW_SELECTED: Skin = Skin {
     idle: Look {
         fill: Tint::FORWARD_SOFT,
+        fill_gradient: None,
         edge: Tint::FORWARD,
         stripe: Tint::FORWARD,
         text: Tint::FORWARD,
@@ -778,6 +844,7 @@ pub const ROW_SELECTED: Skin = Skin {
     },
     hover: Look {
         fill: Tint::FORWARD_SOFT,
+        fill_gradient: None,
         edge: Tint::FORWARD,
         stripe: Tint::FORWARD,
         text: Tint::FORWARD,
@@ -788,6 +855,7 @@ pub const ROW_SELECTED: Skin = Skin {
     },
     press: Look {
         fill: Tint::FILL_PRESS,
+        fill_gradient: None,
         edge: Tint::FORWARD,
         stripe: Tint::FORWARD,
         text: Tint::FORWARD,
@@ -804,6 +872,7 @@ pub const ROW_SELECTED: Skin = Skin {
 /// [`interactive`], so it takes no focus and shows no pointer cursor.
 pub const ROW_INERT: Skin = Skin::still(Look {
     fill: Tint::FILL_IDLE,
+    fill_gradient: None,
     edge: Tint::EDGE_FAINT,
     stripe: Tint::CHROME_DIM,
     text: Tint::TEXT_MUTED,
@@ -831,6 +900,7 @@ pub const KEY: Skin = Skin {
 pub const TOGGLE_ON: Skin = Skin {
     idle: Look {
         fill: Tint::POINTER_SOFT,
+        fill_gradient: None,
         edge: Tint::POINTER.with_alpha(0.35),
         stripe: Tint::POINTER,
         text: Tint::TEXT,
@@ -848,6 +918,7 @@ pub const TOGGLE_ON: Skin = Skin {
 pub const TOGGLE_OFF: Skin = Skin {
     idle: Look {
         fill: Tint::FILL_IDLE,
+        fill_gradient: None,
         edge: Tint::EDGE_FAINT,
         stripe: Tint::CHROME_DIM,
         text: Tint::TEXT_MUTED,
@@ -888,7 +959,19 @@ pub const STRIPE_BORDER: UiRect =
 /// Colours come from the [`Skin`].
 pub fn skinned(skin: Skin) -> impl Scene {
     let idle = skin.idle;
-    let fill = tinted(idle.fill, BackgroundColor);
+    let gradient = skin.has_gradient();
+    let fill = tinted(idle.fill, move |fill| {
+        BackgroundColor(if gradient { Color::NONE } else { fill })
+    });
+    let fill_gradient = gradient.then(|| {
+        themed(move |p| {
+            let shade = idle.resolve(p);
+            BackgroundGradient::from(LinearGradient::new(
+                shade.fill_angle,
+                vec![ColorStop::auto(shade.fill), ColorStop::auto(shade.fill_end)],
+            ))
+        })
+    });
     let border = themed(move |p| {
         let (edge, stripe) = (idle.edge.resolve(p), idle.stripe.resolve(p));
         BorderColor {
@@ -911,6 +994,7 @@ pub fn skinned(skin: Skin) -> impl Scene {
         skin
         Node { border: { STRIPE_BORDER } }
         @{fill}
+        @{fill_gradient}
         @{border}
         @{glow}
         UiTransform
@@ -1080,6 +1164,7 @@ type SkinQuery<'w> = (
     Has<Pressed>,
     Has<InteractionDisabled>,
     &'w mut BackgroundColor,
+    Option<&'w mut BackgroundGradient>,
     &'w mut BorderColor,
     &'w mut BoxShadow,
     &'w mut UiTransform,
@@ -1108,6 +1193,7 @@ fn animate_skins(
             pressed,
             disabled,
             mut bg,
+            gradient,
             mut border,
             mut shadow,
             mut transform,
@@ -1122,7 +1208,13 @@ fn animate_skins(
         };
         state.0 = Some(look);
 
-        bg.0 = look.fill;
+        match gradient {
+            Some(mut gradient) if skin.has_gradient() => {
+                paint_gradient(&mut gradient, &look);
+                bg.0 = Color::NONE;
+            }
+            _ => bg.0 = look.fill,
+        }
         *border = BorderColor {
             top: look.edge,
             right: look.edge,
@@ -1136,6 +1228,22 @@ fn animate_skins(
         }
         transform.translation = Val2::px(look.nudge.x, look.nudge.y);
         texts.paint(entity, look.text, look.stripe);
+    }
+}
+
+/// Draws `look`'s fill as the widget's gradient.
+fn paint_gradient(gradient: &mut BackgroundGradient, look: &Shade) {
+    if let [Gradient::Linear(linear)] = gradient.0.as_mut_slice()
+        && let [from, to] = linear.stops.as_mut_slice()
+    {
+        linear.angle = look.fill_angle;
+        from.color = look.fill;
+        to.color = look.fill_end;
+    } else {
+        *gradient = BackgroundGradient::from(LinearGradient::new(
+            look.fill_angle,
+            vec![ColorStop::auto(look.fill), ColorStop::auto(look.fill_end)],
+        ));
     }
 }
 
@@ -1289,6 +1397,8 @@ mod tests {
         use neon::*;
         let look = |fill, edge, stripe, text, glow, nudge: f32| Shade {
             fill,
+            fill_end: fill,
+            fill_angle: LinearGradient::TO_BOTTOM,
             edge,
             stripe,
             text,
@@ -1310,6 +1420,7 @@ mod tests {
                 ROW.press,
                 Shade {
                     fill: FILL_PRESS,
+                    fill_end: FILL_PRESS,
                     ..row_hover
                 },
             ),
@@ -1337,6 +1448,7 @@ mod tests {
                 KEY.press,
                 Shade {
                     fill: FILL_PRESS,
+                    fill_end: FILL_PRESS,
                     nudge: Vec2::new(0.0, 0.0),
                     ..row_hover
                 },
