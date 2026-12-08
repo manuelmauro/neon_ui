@@ -14,7 +14,8 @@ Which neons, and which faces, are the game's.
 - `anim`: `FadeOut`, which takes a node and everything under it
   (including what is spawned there later) to transparent and off the
   pointer, then leaves it or despawns it. Fades inside fades multiply;
-  removing one puts the node back.
+  removing one puts the node back. `AnimPlugin` adds the fades alone, for
+  a test, and may be added next to the kit's plugins too.
 - `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox`, `NeonPager`
   (previous and next buttons around "page / pages"; it triggers
   `PageChanged`) and `NeonStepper` (a whole number between − and + keys,
@@ -101,10 +102,67 @@ Colours given to the kit are `Tint`s, so a widget can take a role
 The kit's skins (`ROW`, `ROW_ACCENT`, `ROW_SELECTED`, `ROW_INERT`, `KEY`,
 `TOGGLE_ON`, `TOGGLE_OFF`) are made of roles, so they follow the palette.
 A game's own skins are built from the public `Look` fields, of roles or
-colours, as nback does in `src/style.rs`; `Skin::still` makes one that
-doesn't react to the pointer. A game's own scenes take the palette's
-colours with `theme::themed` and `theme::tinted`, which work them out as
-the scene spawns.
+colours, often starting from one of the kit's looks:
+
+```rust
+use bevy::prelude::*;
+use neon_ui::theme::{self, FillGradient, Look, Skin, SkinEasing, Tint};
+
+/// An answer button: lights up in place, glowing wider under the pointer.
+const ANSWER: Skin = Skin {
+    idle: Look {
+        text: Tint::TEXT,
+        glow_radius: 14.0,
+        ..theme::ROW.idle
+    },
+    hover: Look {
+        glow_radius: 26.0,
+        glow_spread: 2.0,
+        nudge: Vec2::ZERO,
+        ..theme::ROW.hover
+    },
+    press: Look {
+        fill: Tint::POINTER,
+        text: Tint::INK,
+        nudge: Vec2::ZERO,
+        ..theme::ROW.press
+    },
+    disabled: theme::DISABLED,
+};
+
+/// A plate in the forward colour, filled top to bottom with a gradient.
+const PLATE: Skin = Skin::still(Look {
+    fill: Tint::FORWARD_SOFT,
+    fill_gradient: Some(FillGradient::to_bottom(Tint::SURFACE_DEEP)),
+    edge: Tint::FORWARD,
+    stripe: Tint::FORWARD,
+    text: Tint::FORWARD,
+    glow: Tint::GLOW_FORWARD,
+    glow_radius: 20.0,
+    glow_spread: 0.0,
+    nudge: Vec2::ZERO,
+});
+
+// Colours ease in about 0.12s and glows in 0.3s, like CSS transitions.
+app.insert_resource(SkinEasing::from_seconds(0.12, 0.3));
+
+commands.spawn_scene(bsn! {
+    @NeonTextButton { @label: "MATCH", @skin: ANSWER }
+});
+commands.spawn_scene(bsn! {
+    Node { padding: UiRect::all(px(12)) }
+    @theme::skinned(PLATE)
+    Children [ @theme::display("TARGET", theme::FONT_SM, Tint::FORWARD) ]
+});
+```
+
+`Skin::still` makes a skin that doesn't react to the pointer, and
+`theme::skinned` draws any node with a skin. The kit's looks glow 22
+pixels wide (`theme::GLOW_RADIUS`) with no spread, and `SkinEasing`
+eases colours and glows alike at 24 per second unless the game inserts
+its own. A game's own scenes take the palette's colours with
+`theme::themed` and `theme::tinted`, which work them out as the scene
+spawns.
 
 Set the palette before spawning: widgets read it as they spawn. Skins,
 focus rings, bars, meters, dots and charts follow a later change; other
