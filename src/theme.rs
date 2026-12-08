@@ -1038,7 +1038,7 @@ fn show_disabled_cursor(
     if widgets.contains(add.entity) {
         commands
             .entity(add.entity)
-            .insert(EntityCursor::System(SystemCursorIcon::NotAllowed));
+            .try_insert(EntityCursor::System(SystemCursorIcon::NotAllowed));
     }
 }
 
@@ -1069,7 +1069,7 @@ fn track_touch_presses(
     if let PointerId::Touch(id) = press.pointer.id
         && buttons.contains(press.entity)
     {
-        commands.entity(press.entity).insert(TouchPress(id));
+        commands.entity(press.entity).try_insert(TouchPress(id));
     }
 }
 
@@ -1090,7 +1090,9 @@ fn release_touch_presses(
         }
         for (entity, press) in &pressed {
             if press.0 == touch.id {
-                commands.entity(entity).remove::<(Pressed, TouchPress)>();
+                commands
+                    .entity(entity)
+                    .try_remove::<(Pressed, TouchPress)>();
             }
         }
     }
@@ -1217,11 +1219,11 @@ fn animate_skins(
                 bg.0 = Color::NONE;
             }
             (None, true) => {
-                commands.entity(entity).insert(gradient_of(&look));
+                commands.entity(entity).try_insert(gradient_of(&look));
                 bg.0 = Color::NONE;
             }
             (Some(_), false) => {
-                commands.entity(entity).remove::<BackgroundGradient>();
+                commands.entity(entity).try_remove::<BackgroundGradient>();
                 bg.0 = look.fill;
             }
             (None, false) => bg.0 = look.fill,

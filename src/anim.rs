@@ -157,7 +157,7 @@ fn mark_faded(
 ) {
     for entity in std::iter::once(entity).chain(children.iter_descendants(entity)) {
         if let Ok(pickable) = pickables.get(entity) {
-            commands.entity(entity).insert((
+            commands.entity(entity).try_insert((
                 Faded {
                     pickable: pickable.copied(),
                     ..default()
@@ -174,7 +174,7 @@ fn start_fade(
     pickables: Query<Option<&Pickable>, Without<Faded>>,
     mut commands: Commands,
 ) {
-    commands.entity(add.entity).insert(Fading::default());
+    commands.entity(add.entity).try_insert(Fading::default());
     mark_faded(add.entity, &children, &pickables, &mut commands);
 }
 

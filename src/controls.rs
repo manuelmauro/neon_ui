@@ -492,9 +492,9 @@ fn update_steppers(
                     StepperKey::Up => stepper.value >= stepper.max,
                 };
                 if at_end {
-                    commands.entity(part).insert(InteractionDisabled);
+                    commands.entity(part).try_insert(InteractionDisabled);
                 } else {
-                    commands.entity(part).remove::<InteractionDisabled>();
+                    commands.entity(part).try_remove::<InteractionDisabled>();
                 }
             }
         }

@@ -80,9 +80,9 @@ fn update_focus_rings(
     }
     for (entity, _, _) in &indicators {
         if lit.contains(&entity) {
-            commands.entity(entity).insert(ring(&palette));
+            commands.entity(entity).try_insert(ring(&palette));
         } else {
-            commands.entity(entity).remove::<Outline>();
+            commands.entity(entity).try_remove::<Outline>();
         }
     }
 }
