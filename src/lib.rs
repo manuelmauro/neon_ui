@@ -1,12 +1,14 @@
 //! A neon-over-deep-space UI kit for Bevy games, extracted from nback.
 //!
-//! - [`theme`]: the palette, typography, spacing, panels, and the animated
-//!   [`Skin`](theme::Skin)s of interactive widgets (with a fix for quick
-//!   taps that would leave buttons stuck pressed).
-//! - [`controls`]: buttons and checkboxes, as scene components with props.
+//! - [`theme`]: the palette, typography, spacing and panels.
+//! - [`skin`]: the animated [`Skin`](skin::Skin)s of interactive widgets
+//!   (with a fix for quick taps that would leave buttons stuck pressed).
+//! - [`controls`]: buttons, checkboxes, pagers and steppers, as scene
+//!   components with props.
 //! - [`containers`]: screen roots and modal panels.
 //! - [`chart`]: 2D charts (lines, steps, markers over scaled axes).
-//! - [`display`]: meters and stat tiles, which show a value.
+//! - [`display`]: bars, meters, stat tiles, step dots and tables, which show
+//!   values.
 //! - [`focus`]: focus rings for keyboard navigation.
 //! - [`safe_area`]: keeps screen roots clear of notches and rounded corners
 //!   on phones.
@@ -41,6 +43,7 @@ pub mod display;
 pub mod focus;
 pub mod safe_area;
 pub mod scale;
+pub mod skin;
 pub mod theme;
 
 /// The kit, the Bevy plugins it needs that `DefaultPlugins` leaves out (tab
@@ -88,6 +91,7 @@ impl Plugin for NeonUiPlugin {
         embedded_asset!(app, "fonts/Rajdhani-Bold.ttf");
         app.add_plugins((
             theme::ThemePlugin,
+            skin::SkinPlugin,
             anim::AnimPlugin,
             controls::ControlsPlugin,
             containers::ContainersPlugin,

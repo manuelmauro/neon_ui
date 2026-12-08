@@ -89,7 +89,7 @@ struct Faded {
 
 /// A colour being faded: what it would be without the fade, and what the
 /// fade last wrote. A colour found different from what the fade wrote was
-/// written by someone else, such as a [`Skin`](crate::theme::Skin) easing
+/// written by someone else, such as a [`Skin`](crate::skin::Skin) easing
 /// to another look: that is the colour faded from then on, so the fade
 /// fades whatever the node would show, and nothing paints it back.
 #[derive(Debug)]

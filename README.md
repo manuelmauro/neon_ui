@@ -7,10 +7,12 @@ Which neons, and which faces, are the game's.
 
 - `theme`: the `Palette` and `Fonts` resources, `Tint`s (a colour by its
   role in the palette, or a fixed one), typography and spacing tokens;
-  text and panels; `Skin`s, which ease widgets between their idle, hover,
-  pressed and disabled looks, nudging them any way and lighting their
-  `SkinIcon`s and `SkinStripe` marks along; a fix for quick taps that
-  would otherwise leave buttons stuck pressed.
+  text and panels.
+- `skin`: `Skin`s, which ease widgets between their idle, hover, pressed
+  and disabled looks, nudging them any way and lighting their `SkinIcon`s
+  and `SkinStripe` marks along; the kit's skins (`skin::ROW`, ...);
+  `skinned` and `interactive`; a fix for quick taps that would otherwise
+  leave buttons stuck pressed.
 - `anim`: `FadeOut`, which takes a node and everything under it
   (including what is spawned there later) to transparent and off the
   pointer, then leaves it or despawns it. Fades inside fades multiply;
@@ -47,7 +49,7 @@ of switching colour tokens.
 
 ```rust
 use bevy::prelude::*;
-use neon_ui::{NeonUiPlugins, containers, controls::NeonTextButton, theme::{self, Tint}};
+use neon_ui::{NeonUiPlugins, containers, controls::NeonTextButton, skin, theme::{self, Tint}};
 
 app.add_plugins(NeonUiPlugins {
     reference_size: Vec2::new(720.0, 1280.0),
@@ -61,7 +63,7 @@ commands.spawn_scene(bsn! {
         Children [
             @theme::display("PAUSED", theme::FONT_3XL, Tint::CHROME)
             --
-            @NeonTextButton { @label: "RESUME", @skin: theme::ROW_ACCENT }
+            @NeonTextButton { @label: "RESUME", @skin: skin::ROW_ACCENT }
             on(|_: On<Activate>| info!("resume"))
             Node { height: px(56) }
         ]
@@ -99,35 +101,38 @@ app.insert_resource(Palette {
 
 Colours given to the kit are `Tint`s, so a widget can take a role
 (`Tint::POINTER`, `Tint::TEXT_MUTED.with_alpha(0.5)`) or a fixed `Color`.
-The kit's skins (`ROW`, `ROW_ACCENT`, `ROW_SELECTED`, `ROW_INERT`, `KEY`,
-`TOGGLE_ON`, `TOGGLE_OFF`) are made of roles, so they follow the palette.
+The kit's skins (`skin::ROW`, `ROW_ACCENT`, `ROW_SELECTED`, `ROW_INERT`,
+`KEY`, `TOGGLE_ON`, `TOGGLE_OFF`) are made of roles, so they follow the palette.
 A game's own skins are built from the public `Look` fields, of roles or
 colours, often starting from one of the kit's looks:
 
 ```rust
 use bevy::prelude::*;
-use neon_ui::theme::{self, FillGradient, Look, Skin, SkinEasing, Tint};
+use neon_ui::{
+    skin::{self, FillGradient, Look, Skin, SkinEasing},
+    theme::{self, Tint},
+};
 
 /// An answer button: lights up in place, glowing wider under the pointer.
 const ANSWER: Skin = Skin {
     idle: Look {
         text: Tint::TEXT,
         glow_radius: 14.0,
-        ..theme::ROW.idle
+        ..skin::ROW.idle
     },
     hover: Look {
         glow_radius: 26.0,
         glow_spread: 2.0,
         nudge: Vec2::ZERO,
-        ..theme::ROW.hover
+        ..skin::ROW.hover
     },
     press: Look {
         fill: Tint::POINTER,
         text: Tint::INK,
         nudge: Vec2::ZERO,
-        ..theme::ROW.press
+        ..skin::ROW.press
     },
-    disabled: theme::DISABLED,
+    disabled: skin::DISABLED,
 };
 
 /// A plate in the forward colour, filled top to bottom with a gradient.
@@ -151,14 +156,14 @@ commands.spawn_scene(bsn! {
 });
 commands.spawn_scene(bsn! {
     Node { padding: UiRect::all(px(12)) }
-    @theme::skinned(PLATE)
+    @skin::skinned(PLATE)
     Children [ @theme::display("TARGET", theme::FONT_SM, Tint::FORWARD) ]
 });
 ```
 
 `Skin::still` makes a skin that doesn't react to the pointer, and
-`theme::skinned` draws any node with a skin. The kit's looks glow 22
-pixels wide (`theme::GLOW_RADIUS`) with no spread, and `SkinEasing`
+`skin::skinned` draws any node with a skin. The kit's looks glow 22
+pixels wide (`skin::GLOW_RADIUS`) with no spread, and `SkinEasing`
 eases colours and glows alike at 24 per second unless the game inserts
 its own. A game's own scenes take the palette's colours with
 `theme::themed` and `theme::tinted`, which work them out as the scene

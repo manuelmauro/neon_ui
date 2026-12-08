@@ -23,7 +23,8 @@ use bevy::{
 };
 use neon_ui::{
     NeonUiPlugin,
-    theme::{self, Look, Skin, Tint},
+    skin::{self, Look, Skin},
+    theme::{self, Tint},
 };
 use std::time::Duration;
 
@@ -124,7 +125,7 @@ fn a_touch_lets_go_of_the_button_it_pressed_when_it_ends() {
 fn a_settled_skin_writes_nothing() {
     let mut app = app();
     app.world_mut().commands().spawn_scene(bsn! {
-        Node @theme::skinned(theme::ROW) Children [
+        Node @skin::skinned(skin::ROW) Children [
             @theme::text("x", theme::FONT_SM, Tint::TEXT)
         ]
     });
@@ -168,12 +169,12 @@ fn a_look_all_but_reached_is_landed_on() {
     let skin = |red: f32| Skin {
         idle: Look {
             fill: Tint::color(Color::linear_rgb(red, 0.0, 0.0)),
-            ..theme::ROW.idle
+            ..skin::ROW.idle
         },
-        ..theme::ROW
+        ..skin::ROW
     };
     app.world_mut().commands().spawn_scene(bsn! {
-        Node @theme::skinned(skin(0.0))
+        Node @skin::skinned(skin(0.0))
     });
     app.update();
     app.update();

@@ -15,7 +15,8 @@ use neon_ui::{
     controls::{CheckFrame, CheckMark, NeonCheckbox},
     focus::{FocusIndicator, FocusWithinIndicator},
     safe_area::SafeAreaRoot,
-    theme::{self, Palette, Skin, Tint},
+    skin::{self, Skin},
+    theme::{Palette, Tint},
 };
 
 fn app() -> App {
@@ -154,7 +155,7 @@ fn a_checkbox_restyles_as_it_is_checked_and_unchecked() {
     });
     app.update();
     let off = (
-        theme::TOGGLE_OFF,
+        skin::TOGGLE_OFF,
         Tint::CHROME_DIM.resolve(&Palette::NEON),
         Tint::NONE.resolve(&Palette::NEON),
     );
@@ -164,10 +165,7 @@ fn a_checkbox_restyles_as_it_is_checked_and_unchecked() {
     app.world_mut().entity_mut(checkbox).insert(Checked);
     app.update();
     let pointer = Palette::NEON.pointer;
-    assert_eq!(
-        checkbox_look(&mut app),
-        (theme::TOGGLE_ON, pointer, pointer)
-    );
+    assert_eq!(checkbox_look(&mut app), (skin::TOGGLE_ON, pointer, pointer));
 
     app.world_mut().entity_mut(checkbox).remove::<Checked>();
     app.update();

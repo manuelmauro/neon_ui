@@ -1,5 +1,5 @@
-//! Interactive widgets, drawn with the [`theme`]'s skins on top of Bevy's
-//! headless widgets.
+//! Interactive widgets, drawn with [`skin`]s on top of Bevy's headless
+//! widgets.
 //!
 //! Each is a scene component: spawn it with `@NeonButton { @skin: ..., }`,
 //! setting only the props you need (the rest have defaults), and patch in a
@@ -16,7 +16,10 @@ use bevy::{
     ui_widgets::{Activate, ActivateOnPress, Button, Checkbox, ValueChange},
 };
 
-use crate::theme::{self, Palette, Skin, Tint, tinted};
+use crate::{
+    skin::{self, Skin},
+    theme::{self, Palette, Tint, tinted},
+};
 
 /// A skinned button with its caption centred.
 #[derive(SceneComponent, Default, Clone, Reflect)]
@@ -27,7 +30,7 @@ pub struct NeonButton;
 /// Props of a [`NeonButton`].
 pub struct NeonButtonProps {
     /// What the button shows. Text anywhere in it takes the skin's text
-    /// colour, unless marked [`theme::OwnTextColor`].
+    /// colour, unless marked [`skin::OwnTextColor`].
     pub caption: Box<dyn SceneList>,
     pub skin: Skin,
 }
@@ -36,7 +39,7 @@ impl Default for NeonButtonProps {
     fn default() -> Self {
         Self {
             caption: Box::new(bsn_list! {}),
-            skin: theme::ROW,
+            skin: skin::ROW,
         }
     }
 }
@@ -44,8 +47,8 @@ impl Default for NeonButtonProps {
 impl NeonButton {
     fn scene(props: NeonButtonProps) -> impl Scene {
         bsn! {
-            @theme::interactive()
-            @theme::skinned(props.skin)
+            @skin::interactive()
+            @skin::skinned(props.skin)
             Button
             ActivateOnPress
             Node {
@@ -74,7 +77,7 @@ impl Default for NeonTextButtonProps {
     fn default() -> Self {
         Self {
             label: String::new(),
-            skin: theme::ROW,
+            skin: skin::ROW,
             font_size: theme::FONT_MD,
         }
     }
@@ -118,8 +121,8 @@ impl NeonCheckbox {
         let checked = props.checked.then_some(bsn! { Checked });
         let text = skin.idle.text;
         bsn! {
-            @theme::interactive()
-            @theme::skinned(skin)
+            @skin::interactive()
+            @skin::skinned(skin)
             Checkbox
             ActivateOnPress
             @{checked}
@@ -173,9 +176,9 @@ fn on_checked_remove(remove: On<Remove<Checked>>, mut checkboxes: Checkboxes) {
 
 fn checkbox_skin(checked: bool) -> Skin {
     if checked {
-        theme::TOGGLE_ON
+        skin::TOGGLE_ON
     } else {
-        theme::TOGGLE_OFF
+        skin::TOGGLE_OFF
     }
 }
 
@@ -249,7 +252,7 @@ impl NeonPager {
                 column_gap: theme::SP_SM,
             }
             Children [
-                @NeonTextButton { @label: "‹", @skin: theme::KEY }
+                @NeonTextButton { @label: "‹", @skin: skin::KEY }
                 PagerStep::Previous
                 on(step_pager)
                 Node { width: px(36), height: px(32) }
@@ -258,7 +261,7 @@ impl NeonPager {
                 PagerLabel
                 Node { min_width: px(56), justify_content: JustifyContent::Center }
                 --
-                @NeonTextButton { @label: "›", @skin: theme::KEY }
+                @NeonTextButton { @label: "›", @skin: skin::KEY }
                 PagerStep::Next
                 on(step_pager)
                 Node { width: px(36), height: px(32) }
@@ -419,7 +422,7 @@ impl NeonStepper {
 
 fn stepper_key(label: &'static str, key: StepperKey) -> impl Scene {
     bsn! {
-        @NeonTextButton { @label: label, @skin: theme::KEY, @font_size: theme::FONT_LG }
+        @NeonTextButton { @label: label, @skin: skin::KEY, @font_size: theme::FONT_LG }
         key
         on(step_stepper)
         Node { width: px(48), height: px(48) }

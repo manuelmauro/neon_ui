@@ -26,7 +26,8 @@ use neon_ui::{
         BarFill, Column, Dot, MeterReadout, NeonBar, NeonDots, NeonMeter, NeonStat, NeonTable,
         StatValue, TableRow,
     },
-    theme::{self, OwnTextColor, Palette, Tint, neon},
+    skin::{self, OwnTextColor},
+    theme::{self, Palette, Tint, neon},
 };
 
 fn app() -> App {
@@ -97,7 +98,7 @@ fn esc_inside_a_modal_requests_close() {
 fn a_disabled_button_fades_and_refuses_the_pointer() {
     let mut app = app();
     app.world_mut().commands().spawn_scene(bsn! {
-        @NeonTextButton { @label: "GO", @skin: theme::ROW_ACCENT }
+        @NeonTextButton { @label: "GO", @skin: skin::ROW_ACCENT }
         InteractionDisabled
     });
     app.update();
@@ -107,7 +108,7 @@ fn a_disabled_button_fades_and_refuses_the_pointer() {
     let world = app.world();
     assert_eq!(
         world.get::<BackgroundColor>(button).unwrap().0,
-        theme::DISABLED.fill.resolve(&Palette::NEON)
+        skin::DISABLED.fill.resolve(&Palette::NEON)
     );
     assert_eq!(
         world.get::<EntityCursor>(button).unwrap(),
@@ -116,7 +117,7 @@ fn a_disabled_button_fades_and_refuses_the_pointer() {
     let label = find::<Text>(&mut app);
     assert_eq!(
         app.world().get::<TextColor>(label).unwrap().0,
-        theme::DISABLED.text.resolve(&Palette::NEON)
+        skin::DISABLED.text.resolve(&Palette::NEON)
     );
 
     app.world_mut()
@@ -144,7 +145,7 @@ fn the_games_palette_draws_the_widgets() {
     let mut app = app();
     app.insert_resource(EMBER);
     app.world_mut().commands().spawn_scene(bsn! {
-        @NeonTextButton { @label: "GO", @skin: theme::ROW }
+        @NeonTextButton { @label: "GO", @skin: skin::ROW }
     });
     app.update();
 
@@ -163,7 +164,7 @@ fn the_games_palette_draws_the_widgets() {
 fn a_skin_follows_a_new_palette() {
     let mut app = app();
     app.world_mut().commands().spawn_scene(bsn! {
-        @NeonTextButton { @label: "GO", @skin: theme::ROW }
+        @NeonTextButton { @label: "GO", @skin: skin::ROW }
     });
     app.update();
     let button = find::<NeonTextButton>(&mut app);
@@ -295,7 +296,7 @@ fn text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own() {
         Children [ Text("kept") TextColor(kept) Kept ]
     };
     app.world_mut().commands().spawn_scene(bsn! {
-        @NeonButton { @skin: theme::KEY, @caption: caption }
+        @NeonButton { @skin: skin::KEY, @caption: caption }
     });
     app.update();
     app.update();
@@ -305,7 +306,7 @@ fn text_deep_in_a_button_follows_its_skin_unless_it_keeps_its_own() {
     let world = app.world();
     assert_eq!(
         world.get::<TextColor>(nested).unwrap().0,
-        theme::KEY.idle.text.resolve(&Palette::NEON)
+        skin::KEY.idle.text.resolve(&Palette::NEON)
     );
     assert_eq!(world.get::<TextColor>(own).unwrap().0, kept);
 }
@@ -565,41 +566,41 @@ fn a_stepper_steps_within_its_range() {
 #[test]
 fn a_skin_lights_its_icons_and_marks() {
     let mut app = app();
-    let lifted = theme::Skin {
-        hover: theme::Look {
+    let lifted = skin::Skin {
+        hover: skin::Look {
             nudge: Vec2::new(0.0, -3.0),
-            ..theme::ROW.hover
+            ..skin::ROW.hover
         },
-        ..theme::ROW
+        ..skin::ROW
     };
     app.world_mut().commands().spawn_scene(bsn! {
-        Node @theme::skinned(lifted) bevy::picking::hover::Hovered Children [
-            Node ImageNode theme::SkinIcon
+        Node @skin::skinned(lifted) bevy::picking::hover::Hovered Children [
+            Node ImageNode skin::SkinIcon
             --
-            Node BorderColor theme::SkinStripe
+            Node BorderColor skin::SkinStripe
         ]
     });
     app.update();
     let world = app.world_mut();
     let widget = world
-        .query_filtered::<Entity, With<theme::Skin>>()
+        .query_filtered::<Entity, With<skin::Skin>>()
         .single(world)
         .unwrap();
     world
         .entity_mut(widget)
         .insert(bevy::picking::hover::Hovered(true));
     // No time passes: the first look is put on at once.
-    world.entity_mut(widget).insert(theme::SkinState::default());
+    world.entity_mut(widget).insert(skin::SkinState::default());
     app.update();
     let world = app.world_mut();
     let icon = world
-        .query_filtered::<&ImageNode, With<theme::SkinIcon>>()
+        .query_filtered::<&ImageNode, With<skin::SkinIcon>>()
         .single(world)
         .unwrap()
         .color;
     assert_eq!(icon, neon::MINT);
     let mark = world
-        .query_filtered::<&BorderColor, With<theme::SkinStripe>>()
+        .query_filtered::<&BorderColor, With<skin::SkinStripe>>()
         .single(world)
         .unwrap()
         .top;
@@ -623,7 +624,7 @@ fn a_fade_beats_a_skin_easing() {
     use neon_ui::anim::{AfterFade, FadeOut};
     let mut app = timed_app();
     app.world_mut().commands().spawn_scene(bsn! {
-        @NeonTextButton { @label: "GO", @skin: theme::ROW_ACCENT }
+        @NeonTextButton { @label: "GO", @skin: skin::ROW_ACCENT }
     });
     app.update();
     app.update();
@@ -665,7 +666,7 @@ fn a_fade_follows_the_skins_new_look() {
     use neon_ui::anim::{AfterFade, FadeOut};
     let mut app = timed_app();
     app.world_mut().commands().spawn_scene(bsn! {
-        @NeonTextButton { @label: "GO", @skin: theme::ROW_ACCENT }
+        @NeonTextButton { @label: "GO", @skin: skin::ROW_ACCENT }
     });
     app.update();
     let button = find::<NeonTextButton>(&mut app);
@@ -676,7 +677,7 @@ fn a_fade_follows_the_skins_new_look() {
         app.update();
     }
     let fill = app.world().get::<BackgroundColor>(button).unwrap().0;
-    let disabled = theme::DISABLED.fill.resolve(&Palette::NEON);
+    let disabled = skin::DISABLED.fill.resolve(&Palette::NEON);
     assert!(fill.alpha() < 1.0 && fill.alpha() > 0.5, "fading: {fill:?}");
     let distance = (fill.with_alpha(1.0).to_linear().to_vec4() - disabled.to_linear().to_vec4())
         .abs()
@@ -692,7 +693,7 @@ fn a_faded_node_ignores_the_pointer() {
     use neon_ui::anim::{AfterFade, FadeOut};
     let mut app = timed_app();
     app.world_mut().commands().spawn_scene(bsn! {
-        @NeonTextButton { @label: "GO", @skin: theme::ROW }
+        @NeonTextButton { @label: "GO", @skin: skin::ROW }
     });
     app.update();
     let button = find::<NeonTextButton>(&mut app);
@@ -725,17 +726,17 @@ fn a_faded_node_ignores_the_pointer() {
 fn what_comes_into_a_settled_skin_is_painted() {
     let mut app = app();
     app.world_mut().commands().spawn_scene(bsn! {
-        Node @theme::skinned(theme::ROW)
+        Node @skin::skinned(skin::ROW)
     });
     app.update();
     app.update();
-    let widget = find::<theme::Skin>(&mut app);
+    let widget = find::<skin::Skin>(&mut app);
     let world = app.world_mut();
     let icon = world
         .spawn((
             Node::default(),
             ImageNode::default(),
-            theme::SkinIcon,
+            skin::SkinIcon,
             ChildOf(widget),
         ))
         .id();
@@ -743,7 +744,7 @@ fn what_comes_into_a_settled_skin_is_painted() {
         .spawn((
             Node::default(),
             BorderColor::all(Color::WHITE),
-            theme::SkinStripe,
+            skin::SkinStripe,
             ChildOf(widget),
         ))
         .id();
@@ -763,11 +764,11 @@ fn what_comes_into_a_settled_skin_is_painted() {
 fn what_moves_into_a_settled_skin_is_painted() {
     let mut app = app();
     app.world_mut().commands().spawn_scene(bsn! {
-        Node @theme::skinned(theme::ROW)
+        Node @skin::skinned(skin::ROW)
     });
     app.update();
     app.update();
-    let widget = find::<theme::Skin>(&mut app);
+    let widget = find::<skin::Skin>(&mut app);
     let elsewhere = app.world_mut().spawn(Node::default()).id();
     let text = app
         .world_mut()
@@ -827,34 +828,34 @@ fn the_fades_can_be_added_with_the_kit() {
 #[test]
 fn a_look_sets_how_wide_it_glows() {
     let mut app = app();
-    let wide = theme::Skin {
-        idle: theme::Look {
+    let wide = skin::Skin {
+        idle: skin::Look {
             glow_radius: 14.0,
-            ..theme::ROW.idle
+            ..skin::ROW.idle
         },
-        hover: theme::Look {
+        hover: skin::Look {
             glow_radius: 26.0,
             glow_spread: 2.0,
-            ..theme::ROW.hover
+            ..skin::ROW.hover
         },
-        ..theme::ROW
+        ..skin::ROW
     };
     app.world_mut().commands().spawn_scene(bsn! {
-        Node @theme::skinned(wide)
+        Node @skin::skinned(wide)
     });
     app.world_mut().commands().spawn_scene(bsn! {
-        Node @theme::skinned(theme::ROW) OwnTextColor
+        Node @skin::skinned(skin::ROW) OwnTextColor
     });
     app.update();
     let world = app.world_mut();
     let mut widgets =
-        world.query_filtered::<(Entity, &BoxShadow, Has<OwnTextColor>), With<theme::Skin>>();
+        world.query_filtered::<(Entity, &BoxShadow, Has<OwnTextColor>), With<skin::Skin>>();
     let mut wide_widget = None;
     for (entity, shadow, plain) in widgets.iter(world) {
         let glow = &shadow.0[0];
         if plain {
-            assert_eq!(glow.blur_radius, px(theme::GLOW_RADIUS));
-            assert_eq!(theme::GLOW_RADIUS, 22.0);
+            assert_eq!(glow.blur_radius, px(skin::GLOW_RADIUS));
+            assert_eq!(skin::GLOW_RADIUS, 22.0);
         } else {
             assert_eq!((glow.blur_radius, glow.spread_radius), (px(14), px(0)));
             wide_widget = Some(entity);
@@ -863,7 +864,7 @@ fn a_look_sets_how_wide_it_glows() {
     let widget = wide_widget.unwrap();
     world.entity_mut(widget).insert((
         bevy::picking::hover::Hovered(true),
-        theme::SkinState::default(),
+        skin::SkinState::default(),
     ));
     app.update();
     let glow = &app.world().get::<BoxShadow>(widget).unwrap().0[0];
@@ -874,18 +875,18 @@ fn a_look_sets_how_wide_it_glows() {
 /// durations; by default both ease alike.
 #[test]
 fn the_glow_can_ease_slower_than_the_colours() {
-    assert_eq!(theme::SkinEasing::default(), theme::SkinEasing::DEFAULT);
+    assert_eq!(skin::SkinEasing::default(), skin::SkinEasing::DEFAULT);
     assert_eq!(
-        theme::SkinEasing::DEFAULT.rate,
-        theme::SkinEasing::DEFAULT.glow_rate
+        skin::SkinEasing::DEFAULT.rate,
+        skin::SkinEasing::DEFAULT.glow_rate
     );
     let mut app = timed_app();
-    app.insert_resource(theme::SkinEasing::from_seconds(0.12, 0.3));
+    app.insert_resource(skin::SkinEasing::from_seconds(0.12, 0.3));
     app.world_mut().commands().spawn_scene(bsn! {
-        Node @theme::skinned(theme::ROW)
+        Node @skin::skinned(skin::ROW)
     });
     app.update();
-    let widget = find::<theme::Skin>(&mut app);
+    let widget = find::<skin::Skin>(&mut app);
     app.world_mut()
         .entity_mut(widget)
         .insert(bevy::picking::hover::Hovered(true));
@@ -893,7 +894,7 @@ fn the_glow_can_ease_slower_than_the_colours() {
     for _ in 0..8 {
         app.update();
     }
-    let hover = theme::ROW.hover.resolve(&Palette::NEON);
+    let hover = skin::ROW.hover.resolve(&Palette::NEON);
     let world = app.world();
     let fill = world.get::<BackgroundColor>(widget).unwrap().0;
     let distance = (fill.to_linear().to_vec4() - hover.fill.to_linear().to_vec4())
@@ -917,30 +918,30 @@ fn stops(app: &App, entity: Entity) -> (f32, Vec<Color>) {
 /// skin without one keeps a flat fill.
 #[test]
 fn a_look_can_fill_with_a_gradient() {
-    use theme::FillGradient;
+    use skin::FillGradient;
     let mut app = app();
-    let plate = theme::Skin {
-        idle: theme::Look {
+    let plate = skin::Skin {
+        idle: skin::Look {
             fill: Tint::FORWARD,
             fill_gradient: Some(FillGradient::to_bottom(Tint::FORWARD_SOFT)),
-            ..theme::ROW.idle
+            ..skin::ROW.idle
         },
-        ..theme::ROW
+        ..skin::ROW
     };
     app.world_mut().commands().spawn_scene(bsn! {
-        Node @theme::skinned(plate)
+        Node @skin::skinned(plate)
     });
     app.world_mut().commands().spawn_scene(bsn! {
-        Node @theme::skinned(theme::ROW) OwnTextColor
+        Node @skin::skinned(skin::ROW) OwnTextColor
     });
     app.update();
     let world = app.world_mut();
     let flat = world
-        .query_filtered::<Entity, (With<theme::Skin>, With<OwnTextColor>)>()
+        .query_filtered::<Entity, (With<skin::Skin>, With<OwnTextColor>)>()
         .single(world)
         .unwrap();
     let widget = world
-        .query_filtered::<Entity, (With<theme::Skin>, Without<OwnTextColor>)>()
+        .query_filtered::<Entity, (With<skin::Skin>, Without<OwnTextColor>)>()
         .single(world)
         .unwrap();
     assert!(world.get::<BackgroundGradient>(flat).is_none());
@@ -955,7 +956,7 @@ fn a_look_can_fill_with_a_gradient() {
     // Under the pointer the look is flat: both stops take its fill.
     app.world_mut().entity_mut(widget).insert((
         bevy::picking::hover::Hovered(true),
-        theme::SkinState::default(),
+        skin::SkinState::default(),
     ));
     app.update();
     assert_eq!(
@@ -972,25 +973,25 @@ fn a_look_can_fill_with_a_gradient() {
 /// way: the gradient comes and goes with the skin.
 #[test]
 fn a_widget_can_swap_a_gradient_skin_for_a_flat_one_and_back() {
-    use theme::FillGradient;
+    use skin::FillGradient;
     let mut app = app();
-    let plate = theme::Skin {
-        idle: theme::Look {
+    let plate = skin::Skin {
+        idle: skin::Look {
             fill: Tint::FORWARD,
             fill_gradient: Some(FillGradient::to_bottom(Tint::FORWARD_SOFT)),
-            ..theme::ROW.idle
+            ..skin::ROW.idle
         },
-        ..theme::ROW
+        ..skin::ROW
     };
     app.world_mut().commands().spawn_scene(bsn! {
-        Node @theme::skinned(plate)
+        Node @skin::skinned(plate)
     });
     app.update();
-    let widget = find::<theme::Skin>(&mut app);
+    let widget = find::<skin::Skin>(&mut app);
     // Settle at once rather than ease, by forgetting the look it had.
     app.world_mut()
         .entity_mut(widget)
-        .insert((theme::ROW, theme::SkinState::default()));
+        .insert((skin::ROW, skin::SkinState::default()));
     app.update();
     app.update();
     assert!(
@@ -998,12 +999,12 @@ fn a_widget_can_swap_a_gradient_skin_for_a_flat_one_and_back() {
         "the gradient goes with the skin: {:?}",
         app.world().get::<BackgroundGradient>(widget)
     );
-    let flat = theme::ROW.idle.resolve(&Palette::NEON).fill;
+    let flat = skin::ROW.idle.resolve(&Palette::NEON).fill;
     assert_eq!(app.world().get::<BackgroundColor>(widget).unwrap().0, flat);
 
     app.world_mut()
         .entity_mut(widget)
-        .insert((plate, theme::SkinState::default()));
+        .insert((plate, skin::SkinState::default()));
     app.update();
     app.update();
     assert_eq!(
