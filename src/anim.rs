@@ -118,15 +118,25 @@ impl<T: Clone + PartialEq> Track<T> {
 pub struct FadeSystems;
 
 /// The animations alone, for a test that wants no more of the kit. Part of
-/// [`NeonUiPlugin`](crate::NeonUiPlugin).
+/// [`NeonUiPlugin`](crate::NeonUiPlugin), and safe to add with it, before
+/// or after: added more than once, it sets the fades up once.
 pub struct AnimPlugin;
 
 impl Plugin for AnimPlugin {
     fn build(&self, app: &mut App) {
+        // While a plugin builds it isn't counted as added yet, so this
+        // finds only an earlier one.
+        if app.is_plugin_added::<AnimPlugin>() {
+            return;
+        }
         app.register_type::<FadeOut>()
             .add_observer(start_fade)
             .add_observer(stop_fade)
             .add_systems(Update, (adopt_newcomers, fade).chain().in_set(FadeSystems));
+    }
+
+    fn is_unique(&self) -> bool {
+        false
     }
 }
 

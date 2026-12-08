@@ -756,3 +756,46 @@ fn what_comes_into_a_settled_skin_is_painted() {
     assert_eq!(world.get::<BorderColor>(mark).unwrap().top, neon::VIOLET);
     assert_eq!(world.get::<TextColor>(text).unwrap().0, neon::VIOLET);
 }
+
+/// A game may add the fades on their own as well as with the kit, before
+/// or after it, and they still run once.
+#[test]
+fn the_fades_can_be_added_with_the_kit() {
+    use neon_ui::anim::{AfterFade, AnimPlugin, FadeOut};
+    let mut after = timed_app();
+    after.add_plugins(AnimPlugin);
+    let mut before = App::new();
+    before
+        .add_plugins((
+            MinimalPlugins,
+            AnimPlugin,
+            AssetPlugin::default(),
+            ScenePlugin,
+        ))
+        .add_plugins((
+            InputPlugin,
+            InputFocusPlugin,
+            ModalDialogPlugin,
+            NeonUiPlugin,
+        ))
+        .init_resource::<UiScale>()
+        .init_asset::<Font>()
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(16),
+        ));
+    for mut app in [after, before] {
+        let node = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.world_mut()
+            .entity_mut(node)
+            .insert(FadeOut::new(0.16, AfterFade::Stay));
+        // Halfway through: twice the systems would have it nearly clear.
+        for _ in 0..6 {
+            app.update();
+        }
+        let alpha = app.world().get::<BackgroundColor>(node).unwrap().0.alpha();
+        assert!(alpha > 0.3 && alpha < 0.7, "halfway: {alpha}");
+    }
+}
