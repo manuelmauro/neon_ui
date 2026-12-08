@@ -18,8 +18,9 @@ pub enum AfterFade {
 ///
 /// - It fades the colours they would have without it, so a skin easing to
 ///   another look meanwhile fades too instead of showing through.
-/// - What is spawned under the node while it fades, or after it has faded
-///   and stayed, fades with it.
+/// - What is spawned or moved under the node while it fades, or after it
+///   has faded and stayed, fades with it; what is moved out from under it
+///   is put back, as if the fade were taken away.
 /// - A fade inside a fade multiplies: the inner node is as faint as both
 ///   make it.
 /// - The node and everything under it take no pointer from the moment the
@@ -35,6 +36,9 @@ pub enum AfterFade {
 #[derive(Component, Clone, Copy, Debug, Reflect)]
 #[reflect(Component, Clone)]
 pub struct FadeOut {
+    /// How long the fade takes. None, less or NaN is over at once;
+    /// [`f32::INFINITY`] never gets anywhere, though the node is off the
+    /// pointer all the same.
     pub seconds: f32,
     pub then: AfterFade,
 }
@@ -47,7 +51,8 @@ impl FadeOut {
     /// How far a fade has gone after `elapsed` seconds, from 0 to 1, before
     /// easing.
     fn progress(&self, elapsed: f32) -> f32 {
-        if self.seconds <= 0.0 {
+        // NaN seconds are taken as none, rather than as no colour at all.
+        if self.seconds.is_nan() || self.seconds <= 0.0 {
             1.0
         } else {
             (elapsed / self.seconds).clamp(0.0, 1.0)
@@ -177,9 +182,11 @@ fn stop_fade(remove: On<Remove<FadeOut>>, mut commands: Commands) {
     commands.entity(remove.entity).try_remove::<Fading>();
 }
 
-/// Marks what has just been put under a fading node as fading too.
+/// Marks what has just been put under a fading node as fading too, whether
+/// spawned there or moved there from elsewhere. What is moved out from
+/// under a fade is put back by [`fade`], which finds no fade around it.
 fn adopt_newcomers(
-    newcomers: Query<Entity, (Added<ChildOf>, Without<Faded>)>,
+    newcomers: Query<Entity, (Changed<ChildOf>, Without<Faded>)>,
     parents: Query<&ChildOf>,
     fades: Query<(), With<FadeOut>>,
     children: Query<&Children>,
@@ -606,5 +613,78 @@ mod tests {
             panic!("still linear");
         };
         assert!(linear.stops.iter().all(|stop| stop.color.alpha() == 0.0));
+    }
+
+    /// A node moved under a fading node fades with it and leaves the
+    /// pointer; moved out again, it comes back.
+    #[test]
+    fn a_node_moved_under_a_fade_fades_and_moved_out_comes_back() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let other = app.world_mut().spawn(Node::default()).id();
+        let moved = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ChildOf(other),
+            ))
+            .id();
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.2, AfterFade::Stay));
+        for _ in 0..3 {
+            app.update();
+        }
+        app.world_mut().entity_mut(moved).insert(ChildOf(root));
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(alpha(&app, moved), 0.0);
+        assert_eq!(app.world().get::<Pickable>(moved), Some(&Pickable::IGNORE));
+        app.world_mut().entity_mut(moved).insert(ChildOf(other));
+        app.update();
+        app.update();
+        assert_eq!(alpha(&app, moved), 1.0);
+        assert_eq!(app.world().get::<Pickable>(moved), None);
+    }
+
+    /// A fade of no number of seconds is over at once, like one of none,
+    /// rather than painting the node with no colour at all.
+    #[test]
+    fn a_fade_of_nan_seconds_is_over_at_once() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(f32::NAN, AfterFade::Stay));
+        app.update();
+        assert_eq!(alpha(&app, root), 0.0);
+    }
+
+    /// A fade of endless seconds never gets anywhere: the node stays as it
+    /// was, though off the pointer.
+    #[test]
+    fn a_fade_of_endless_seconds_never_fades() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(f32::INFINITY, AfterFade::Despawn));
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!(alpha(&app, root), 1.0);
+        assert!(app.world().get_entity(root).is_ok());
     }
 }
