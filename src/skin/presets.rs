@@ -204,7 +204,8 @@ mod tests {
     };
 
     /// The neon palette draws the kit's skins in the colours they had as
-    /// constants, before the palette: nback looks as it did.
+    /// constants, before the palette: a game on the default palette looks
+    /// as it did.
     #[test]
     fn the_neon_palette_keeps_the_skins_colours() {
         let look = |fill, edge, stripe, text, glow, nudge: f32| Shade {

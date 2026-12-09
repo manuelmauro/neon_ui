@@ -1,8 +1,8 @@
 # neon_ui
 
-A UI kit for [Bevy] 0.20 games, extracted from [nback]: neon over deep space,
-with square corners, hairline frames with a thick accent stripe, a
-condensed face (Rajdhani by default) and glows instead of drop shadows.
+A UI kit for [Bevy] 0.20 games: neon over deep space, with square corners,
+hairline frames with a thick accent stripe, a condensed face (Rajdhani by
+default) and glows instead of drop shadows.
 Which neons, and which faces, are the game's.
 
 - `theme`: the `Palette` and `Fonts` resources, `Tint`s (a colour by its
@@ -241,4 +241,3 @@ at your option. The Rajdhani font is under the SIL Open Font License; see
 [src/fonts/Rajdhani-OFL.txt](src/fonts/Rajdhani-OFL.txt).
 
 [Bevy]: https://bevy.org
-[nback]: https://github.com/manuelmauro/nback

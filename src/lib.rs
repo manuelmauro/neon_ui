@@ -1,4 +1,4 @@
-//! A neon-over-deep-space UI kit for Bevy games, extracted from nback.
+//! A neon-over-deep-space UI kit for Bevy games.
 //!
 //! - [`theme`]: the palette, typography, spacing and panels.
 //! - [`skin`]: the animated [`Skin`](skin::Skin)s of interactive widgets
