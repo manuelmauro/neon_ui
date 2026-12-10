@@ -1,5 +1,5 @@
 //! Interactive widgets, drawn with [`skin`](crate::skin)s on top of Bevy's
-//! headless widgets.
+//! headless widgets and the kit's own [`headless`](crate::headless) parts.
 //!
 //! Each is a scene component: spawn it with `@NeonButton { @skin: ..., }`,
 //! setting only the props you need (the rest have defaults), and patch in a
@@ -7,7 +7,10 @@
 //! `Activate`; checkboxes trigger `ValueChange<bool>`. Add
 //! `InteractionDisabled` to turn a widget off: it fades to its skin's
 //! disabled look and ignores input. A [`NeonPager`] triggers
-//! [`PageChanged`], and a [`NeonStepper`] `ValueChange<i64>`.
+//! [`PageChanged`](crate::headless::PageChanged), and a [`NeonStepper`]
+//! `ValueChange<i64>`; their state is on the headless
+//! [`Pager`](crate::headless::Pager) and [`Stepper`](crate::headless::Stepper)
+//! they come with.
 
 use bevy::prelude::*;
 
@@ -18,8 +21,8 @@ mod stepper;
 
 pub use button::{NeonButton, NeonButtonProps, NeonTextButton, NeonTextButtonProps};
 pub use checkbox::{CheckFrame, CheckMark, NeonCheckbox, NeonCheckboxProps};
-pub use pager::{NeonPager, NeonPagerProps, PageChanged, PagerLabel, PagerStep};
-pub use stepper::{NeonStepper, NeonStepperProps, StepperKey, StepperValue};
+pub use pager::{NeonPager, NeonPagerProps, PagerLabel};
+pub use stepper::{NeonStepper, NeonStepperProps, StepperValue};
 
 pub(crate) struct ControlsPlugin;
 
@@ -31,11 +34,9 @@ impl Plugin for ControlsPlugin {
             .register_type::<CheckFrame>()
             .register_type::<CheckMark>()
             .register_type::<NeonPager>()
-            .register_type::<PagerStep>()
             .register_type::<PagerLabel>()
             .register_type::<NeonStepper>()
-            .register_type::<StepperKey>()
             .register_type::<StepperValue>()
-            .add_systems(Update, (pager::label_pagers, stepper::update_steppers));
+            .add_systems(Update, (pager::label_pagers, stepper::label_steppers));
     }
 }

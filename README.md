@@ -19,9 +19,15 @@ Which neons, and which faces, are the game's.
   removing one puts the node back. `AnimPlugin` adds the fades alone, for
   a test, and may be added next to the kit's plugins too.
 - `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox`, `NeonPager`
-  (previous and next buttons around "page / pages"; it triggers
-  `PageChanged`) and `NeonStepper` (a whole number between − and + keys,
-  kept within a range; it triggers `ValueChange<i64>`).
+  (previous and next buttons around "page / pages") and `NeonStepper` (a
+  whole number between − and + keys), the last two drawn over the
+  headless parts below.
+- `headless`: behaviour without a look, for widgets `bevy_ui_widgets`
+  lacks. `Stepper` keeps a whole number within a range, stepped by
+  `StepperKey` buttons; it is controlled, triggering `ValueChange<i64>`
+  (`stepper_self_update` applies it), and disables a key at its end of the
+  range. `Pager` turns a page within `0..pages` with `PagerStep` buttons
+  and triggers `PageChanged`. `HeadlessPlugin` adds them alone.
 - `containers`: `screen_root`, `rule` (a divider), `NeonModal`,
   `NeonHeader` (a caption on the left, anything on the right) and
   `NeonCallout` (a row with a coloured stripe on its left, for cases or
@@ -43,7 +49,9 @@ Which neons, and which faces, are the game's.
 
 The kit is laid out like `bevy_feathers` and built on the same headless
 `bevy_ui_widgets`, but made for games: skins ease between looks instead
-of switching colour tokens.
+of switching colour tokens. Behaviour `bevy_ui_widgets` lacks is written
+headless first, in `headless`, which knows nothing of the theme or skins;
+the controls only add the look.
 
 ## Use
 
@@ -74,7 +82,10 @@ commands.spawn_scene(bsn! {
 Controls are scene components: set the props you need and leave the rest
 to their defaults. Buttons activate on press-down and trigger `Activate`.
 Checkboxes are controlled: they trigger `ValueChange<bool>`, and your
-observer inserts or removes `Checked`. Add `InteractionDisabled` to turn a
+observer inserts or removes `Checked`. A stepper's and a pager's state is
+on the headless part they come with, which you patch:
+`@NeonStepper { @suffix: "-BACK" } Stepper { value: 3, min: 1, max: 9 }`,
+`@NeonPager Pager { pages: 4 }`. Add `InteractionDisabled` to turn a
 control off. Text anywhere inside a button takes its skin's colour, except
 under `OwnTextColor`.
 

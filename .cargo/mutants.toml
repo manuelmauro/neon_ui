@@ -1,8 +1,8 @@
 # Mutation testing (`just mutants`, `just mutants-diff`): a mutant a test
 # does not kill is a behaviour no test pins.
 #
-# `cargo test` runs the unit tests and both integration targets
-# (`tests/widgets.rs`, `tests/chart.rs`), so no extra test arguments are
+# `cargo test` runs the unit tests and every integration target in
+# `tests/`, so no extra test arguments are
 # needed. The kit builds headless, with only its own Bevy features, so every
 # mutant builds and runs as the suite does.
 
