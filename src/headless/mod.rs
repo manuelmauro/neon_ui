@@ -1,0 +1,52 @@
+//! Behaviour without a look, for widgets Bevy's headless
+//! [`bevy::ui_widgets`] lacks.
+//!
+//! These parts follow `bevy_ui_widgets`' conventions and know nothing of
+//! the kit's palette, skins or typography (nothing here may use
+//! [`theme`](crate::theme) or [`skin`](crate::skin)): any look can be put
+//! on them, and the [`controls`](crate::controls) put the neon one.
+//!
+//! - [`Stepper`]: a whole number kept within a range, stepped by
+//!   [`StepperKey`] buttons inside it. It is controlled: a key triggers a
+//!   `ValueChange<i64>`, which [`stepper_self_update`] can apply.
+//! - [`Pager`]: a page among `pages`, turned by [`PagerStep`] buttons
+//!   inside it; it moves itself and triggers [`PageChanged`].
+//!
+//! The keys and steps are Bevy [`Button`](bevy::ui_widgets::Button)s, or
+//! anything else that triggers [`Activate`](bevy::ui_widgets::Activate).
+
+use bevy::prelude::*;
+
+mod pager;
+mod stepper;
+
+pub use pager::{PageChanged, Pager, PagerStep};
+pub use stepper::{Stepper, StepperKey, stepper_self_update};
+
+/// The observers and systems of the headless parts. Part of
+/// [`NeonUiPlugin`](crate::NeonUiPlugin); a game that wants only the
+/// behaviour adds this alone.
+pub struct HeadlessPlugin;
+
+impl Plugin for HeadlessPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<Stepper>()
+            .register_type::<StepperKey>()
+            .register_type::<Pager>()
+            .register_type::<PagerStep>()
+            .add_observer(stepper::step_stepper)
+            .add_observer(pager::turn_pager)
+            .add_systems(Update, stepper::disable_stepper_keys);
+    }
+}
+
+/// The nearest ancestor of `entity` that has a `C`.
+fn ancestor_with<'a, C: Component>(
+    entity: Entity,
+    parents: &Query<&ChildOf>,
+    widgets: &'a Query<&C>,
+) -> Option<(Entity, &'a C)> {
+    parents
+        .iter_ancestors(entity)
+        .find_map(|ancestor| widgets.get(ancestor).ok().map(|widget| (ancestor, widget)))
+}

@@ -5,6 +5,8 @@
 //!   (with a fix for quick taps that would leave buttons stuck pressed).
 //! - [`controls`]: buttons, checkboxes, pagers and steppers, as scene
 //!   components with props.
+//! - [`headless`]: the behaviour of steppers and pagers, without a look,
+//!   for widgets Bevy's headless `bevy_ui_widgets` lacks.
 //! - [`containers`]: screen roots and modal panels.
 //! - [`chart`]: 2D charts (lines, steps, markers over scaled axes).
 //! - [`display`]: bars, meters, stat tiles, step dots and tables, which show
@@ -41,6 +43,7 @@ pub mod containers;
 pub mod controls;
 pub mod display;
 pub mod focus;
+pub mod headless;
 pub mod safe_area;
 pub mod scale;
 pub mod skin;
@@ -81,8 +84,8 @@ impl PluginGroup for NeonUiPlugins {
     }
 }
 
-/// The kit alone: palette, fonts, skins, controls, charts, focus rings and
-/// the safe area. Usually added through [`NeonUiPlugins`].
+/// The kit alone: palette, fonts, skins, headless parts, controls, charts,
+/// focus rings and the safe area. Usually added through [`NeonUiPlugins`].
 pub struct NeonUiPlugin;
 
 impl Plugin for NeonUiPlugin {
@@ -93,6 +96,7 @@ impl Plugin for NeonUiPlugin {
             theme::ThemePlugin,
             skin::SkinPlugin,
             anim::AnimPlugin,
+            headless::HeadlessPlugin,
             controls::ControlsPlugin,
             containers::ContainersPlugin,
             chart::ChartPlugin,

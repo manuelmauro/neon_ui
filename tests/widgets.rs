@@ -10,22 +10,18 @@ use bevy::{
     prelude::*,
     scene::ScenePlugin,
     ui::{InteractionDisabled, UiScale},
-    ui_widgets::{
-        Activate, ModalDialog, ModalDialogBarrier, ModalDialogPlugin, RequestClose, ValueChange,
-    },
+    ui_widgets::{Activate, ModalDialog, ModalDialogBarrier, ModalDialogPlugin, RequestClose},
     window::SystemCursorIcon,
 };
 use neon_ui::{
     NeonUiPlugin,
     containers::NeonModal,
-    controls::{
-        NeonButton, NeonPager, NeonStepper, NeonTextButton, PageChanged, PagerLabel, PagerStep,
-        StepperKey, StepperValue,
-    },
+    controls::{NeonButton, NeonPager, NeonStepper, NeonTextButton, PagerLabel, StepperValue},
     display::{
         BarFill, Column, Dot, MeterReadout, NeonBar, NeonDots, NeonMeter, NeonStat, NeonTable,
         StatValue, TableRow,
     },
+    headless::{PageChanged, Pager, PagerStep, Stepper, StepperKey, stepper_self_update},
     skin::{self, OwnTextColor},
     theme::{self, Palette, Tint, neon},
 };
@@ -360,7 +356,8 @@ fn a_pager_turns_within_its_pages() {
     let mut app = app();
     app.init_resource::<Turned>();
     app.world_mut().commands().spawn_scene(bsn! {
-        @NeonPager { pages: 2 }
+        @NeonPager
+        Pager { pages: 2 }
         on(record_turn)
     });
     app.update();
@@ -511,11 +508,6 @@ fn dots_light_the_current_step() {
     assert_eq!(lit(&mut app), vec![2]);
 }
 
-/// Applies a stepper's change, as a game's observer would.
-fn accept_step(change: On<ValueChange<i64>>, mut steppers: Query<&mut NeonStepper>) {
-    steppers.get_mut(change.source).unwrap().value = change.value;
-}
-
 fn step(app: &mut App, key: StepperKey) {
     let button = app
         .world_mut()
@@ -540,8 +532,9 @@ fn disabled_keys(app: &mut App) -> Vec<StepperKey> {
 fn a_stepper_steps_within_its_range() {
     let mut app = app();
     app.world_mut().commands().spawn_scene(bsn! {
-        @NeonStepper { @suffix: "-BACK", value: 1, min: 1, max: 2 }
-        on(accept_step)
+        @NeonStepper { @suffix: "-BACK" }
+        Stepper { value: 1, min: 1, max: 2 }
+        on(stepper_self_update)
     });
     app.update();
     let text = find::<StepperValue>(&mut app);
