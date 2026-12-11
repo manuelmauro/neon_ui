@@ -38,7 +38,7 @@ impl Default for NeonMeterProps {
     fn default() -> Self {
         Self {
             label: String::new(),
-            label_width: px(64),
+            label_width: px(80),
             color: Tint::POINTER,
             glow: Tint::GLOW_POINTER,
         }
