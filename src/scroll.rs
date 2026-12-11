@@ -87,11 +87,67 @@ pub struct ScrollDrag {
 #[reflect(Component, Clone, Default)]
 pub struct TapToActivate;
 
-/// A control a scroll took the gesture from: disabled until the drag ends,
-/// so the release doesn't activate it, but still looking enabled.
+/// A control a scroll or swipe took the gesture from: disabled until the
+/// drag ends, so the release doesn't activate it, but still looking
+/// enabled.
+///
+/// A hold shares `InteractionDisabled` with whoever locks the control, so
+/// it never takes a lock away: it holds only an enabled control, and a
+/// lock or unlock during the hold is kept for when it lets go.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
-pub struct HeldByScroll;
+pub struct HeldByScroll {
+    /// Whether the control was locked during the hold, and stays disabled
+    /// when the hold lets go.
+    pub locked: bool,
+}
+
+/// Holds off `control`, the target of a gesture a scroll or swipe took:
+/// its release must not activate it. A locked control refuses it anyway,
+/// and isn't held.
+pub(crate) fn hold(mut control: EntityWorldMut) {
+    if control.contains::<InteractionDisabled>() {
+        return;
+    }
+    control.remove::<Pressed>();
+    // The marker before the hold, so the hold's own insert doesn't read
+    // as a lock (see `lock_held`).
+    control.insert(InteractionDisabled);
+    control.insert(HeldByScroll::default());
+}
+
+/// Lets go of a held control: enabled again, unless locked meanwhile.
+pub(crate) fn release(mut control: EntityWorldMut) {
+    if let Some(held) = control.take::<HeldByScroll>()
+        && !held.locked
+    {
+        control.remove::<InteractionDisabled>();
+    }
+}
+
+/// A control locked while held stays disabled when the hold lets go.
+fn lock_held(insert: On<Insert<InteractionDisabled>>, mut held: Query<&mut HeldByScroll>) {
+    if let Ok(mut held) = held.get_mut(insert.entity) {
+        held.locked = true;
+    }
+}
+
+/// A control unlocked while held is enabled when the hold lets go; until
+/// then the hold keeps it from activating.
+fn unlock_held(remove: On<Remove<InteractionDisabled>>, mut commands: Commands) {
+    let entity = remove.entity;
+    commands
+        .entity(entity)
+        .queue_silenced(|mut control: EntityWorldMut| {
+            // Gone: the hold let go (which removes `HeldByScroll` first), or the
+            // control was despawned.
+            if control.take::<HeldByScroll>().is_none() {
+                return;
+            }
+            control.insert(InteractionDisabled);
+            control.insert(HeldByScroll { locked: false });
+        });
+}
 
 /// Buttons, checkboxes and radio buttons: the controls a scroll knows of.
 pub(crate) type Controls<'w, 's> =
@@ -163,10 +219,7 @@ fn drag_scroll(
         }
         state.scrolling = true;
         if let Some(control) = control_of(drag.original_event_target(), &parents, &controls) {
-            commands
-                .entity(control)
-                .try_insert((HeldByScroll, InteractionDisabled))
-                .try_remove::<Pressed>();
+            commands.entity(control).queue_silenced(hold);
             state.held = Some(control);
         }
     }
@@ -193,9 +246,7 @@ fn end_drag(
     // Swipes and scrolls around this one followed the drag until it
     // picked its way: they hear its end too.
     if let Some(control) = state.held.take() {
-        commands
-            .entity(control)
-            .try_remove::<(HeldByScroll, InteractionDisabled)>();
+        commands.entity(control).queue_silenced(release);
     }
     *state = ScrollDrag::default();
 }
@@ -279,7 +330,9 @@ impl Plugin for ScrollPlugin {
             .register_type::<ScrollDrag>()
             .register_type::<TapToActivate>()
             .register_type::<HeldByScroll>()
-            .add_systems(PreUpdate, tap_inside_scrolls);
+            .add_systems(PreUpdate, tap_inside_scrolls)
+            .add_observer(lock_held)
+            .add_observer(unlock_held);
     }
 }
 
@@ -366,8 +419,8 @@ mod tests {
         app.world_mut().entity_mut(button).insert((
             Pressed,
             TouchPress(8),
-            HeldByScroll,
             InteractionDisabled,
+            HeldByScroll::default(),
         ));
         end_touch(&mut app, 8);
         assert_eq!(app.world().resource::<Activated>().0, 1, "held");
@@ -607,6 +660,62 @@ mod tests {
         assert_eq!(page(&app, pager), 1, "and it turns nothing");
     }
 
+    /// A drag never unlocks a locked control: it isn't held, and stays
+    /// locked after.
+    #[test]
+    fn a_drag_leaves_a_locked_control_locked() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+
+        drag(&mut app, button, -30.0);
+        assert!(scrolled(&app, scroll) > 0.0, "it still scrolls");
+        assert!(!app.world().entity(button).contains::<HeldByScroll>());
+        end_drag_on(&mut app, button);
+        assert!(app.world().entity(button).contains::<InteractionDisabled>());
+    }
+
+    /// A control locked while held stays locked when the hold lets go; one
+    /// locked and unlocked again is enabled, and held off until then.
+    #[test]
+    fn a_lock_during_a_hold_outlasts_it() {
+        let mut app = app();
+        let (_, button) = scroll(&mut app);
+
+        drag(&mut app, button, -30.0);
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        end_drag_on(&mut app, button);
+        let locked = app.world().entity(button);
+        assert!(locked.contains::<InteractionDisabled>() && !locked.contains::<HeldByScroll>());
+
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        drag(&mut app, button, -30.0);
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert!(
+            app.world().entity(button).contains::<InteractionDisabled>(),
+            "still held off"
+        );
+        end_drag_on(&mut app, button);
+        let released = app.world().entity(button);
+        assert!(
+            !released.contains::<InteractionDisabled>() && !released.contains::<HeldByScroll>()
+        );
+    }
+
     /// A scroll whose content is 200 dp taller than it is.
     fn scroll(app: &mut App) -> (Entity, Entity) {
         let button = button(app);
@@ -712,9 +821,7 @@ mod tests {
     fn a_held_control_looks_enabled() {
         let mut app = app();
         let button = button(&mut app);
-        app.world_mut()
-            .entity_mut(button)
-            .insert((HeldByScroll, InteractionDisabled));
+        hold(app.world_mut().entity_mut(button));
         for _ in 0..30 {
             app.update();
         }

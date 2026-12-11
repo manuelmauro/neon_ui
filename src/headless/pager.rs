@@ -4,13 +4,13 @@
 use bevy::{
     picking::events::{PointerDrag, PointerDragEnd},
     prelude::*,
-    ui::{InteractionDisabled, Pressed, UiScale},
+    ui::UiScale,
     ui_widgets::Activate,
 };
 
 use crate::{
     overscroll::{Edge, Overscroll},
-    scroll::{Controls, DRAG_SLOP, HeldByScroll, control_of},
+    scroll::{Controls, DRAG_SLOP, control_of, hold, release},
 };
 
 /// A page among `pages`, for a list too long for one screen, turned by the
@@ -169,10 +169,7 @@ pub(super) fn swipe_pages(
         if swipe.sideways == Some(true)
             && let Some(control) = control_of(drag.original_event_target(), &parents, &controls)
         {
-            commands
-                .entity(control)
-                .try_insert((HeldByScroll, InteractionDisabled))
-                .try_remove::<Pressed>();
+            commands.entity(control).queue_silenced(hold);
             swipe.held = Some(control);
         }
     }
@@ -203,9 +200,7 @@ pub(super) fn end_swipe(
     overscroll.release();
     let ended = std::mem::take(&mut *swipe);
     if let Some(control) = ended.held {
-        commands
-            .entity(control)
-            .try_remove::<(HeldByScroll, InteractionDisabled)>();
+        commands.entity(control).queue_silenced(release);
     }
     if ended.sideways != Some(true) {
         return;
