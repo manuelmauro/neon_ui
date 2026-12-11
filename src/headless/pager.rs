@@ -100,14 +100,21 @@ pub const SWIPE_DISTANCE: f32 = 48.0;
 /// the area doesn't move; up or down, it is the scroll's. A swipe that
 /// starts on a button doesn't press it. Swiped past the first or last
 /// page, the area lights the edge it is pulled toward.
+///
+/// Areas nest, as a paged table in a paged screen: an inner area with
+/// nothing to turn (no pager, or a single page) leaves its sideways drags
+/// to the area around it. One with pages keeps them, even past its first
+/// or last page, where its edge lights: a swipe too many doesn't turn the
+/// page around it.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 #[require(Overscroll)]
 pub struct PageSwipe {
     /// How far the current drag has gone, in dp.
     travelled: Vec2,
-    /// Whether the drag is sideways (`Some(true)`), up or down
-    /// (`Some(false)`), or not yet decided.
+    /// Whether the drag is this area's swipe (`Some(true)`), not its own
+    /// (`Some(false)`: up or down, or sideways with nothing to turn, left
+    /// to an area around it), or not yet decided.
     sideways: Option<bool>,
     /// The control the swipe started on, held off until it ends.
     held: Option<Entity>,
@@ -151,6 +158,11 @@ fn pulled_past(pager: &Pager, dx: f32) -> Option<(Edge, f32)> {
     }
 }
 
+/// Whether there is a page to turn: a pager, with more than one page.
+fn has_pages(pager: Option<&Pager>) -> bool {
+    pager.is_some_and(|pager| pager.pages > 1)
+}
+
 pub(super) fn swipe_pages(
     mut drag: On<PointerDrag>,
     mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
@@ -160,12 +172,20 @@ pub(super) fn swipe_pages(
     ui_scale: Res<UiScale>,
     mut commands: Commands,
 ) {
-    let Ok((mut swipe, mut overscroll)) = swipes.get_mut(drag.entity) else {
+    let area = drag.entity;
+    let inside_another = parents
+        .iter_ancestors(area)
+        .any(|ancestor| swipes.contains(ancestor));
+    let Ok((mut swipe, mut overscroll)) = swipes.get_mut(area) else {
         return;
     };
     swipe.travelled += drag.delta / ui_scale.0.max(f32::EPSILON);
+    let pager = pager_of(area, &children, &pagers).and_then(|e| pagers.get(e).ok());
     if swipe.sideways.is_none() {
-        swipe.sideways = sideways(swipe.travelled);
+        swipe.sideways = sideways(swipe.travelled).map(|sideways| {
+            // With nothing to turn, it goes to the area around, if any.
+            sideways && (has_pages(pager) || !inside_another)
+        });
         if swipe.sideways == Some(true)
             && let Some(control) = control_of(drag.original_event_target(), &parents, &controls)
         {
@@ -177,7 +197,6 @@ pub(super) fn swipe_pages(
         // The swipe's: a scroll around it stays put.
         drag.propagate(false);
         // Past the first or last page, the edge it pulls toward lights.
-        let pager = pager_of(drag.entity, &children, &pagers).and_then(|e| pagers.get(e).ok());
         let pull = pager.and_then(|pager| pulled_past(pager, swipe.travelled.x));
         overscroll.set(Edge::Left, 0.0);
         overscroll.set(Edge::Right, 0.0);
