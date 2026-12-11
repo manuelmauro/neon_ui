@@ -49,6 +49,8 @@ impl NeonPager {
                 --
                 @theme::text("", theme::FONT_SM, Tint::TEXT_MUTED)
                 PagerLabel
+                // Centred between the arrows, however wide the number.
+                TextLayout { justify: Justify::Center }
                 Node { min_width: px(48), justify_content: JustifyContent::Center }
                 --
                 @NeonTextButton { @label: "›", @skin: skin::KEY_QUIET, @font_size: theme::FONT_XL }
