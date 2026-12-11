@@ -10,10 +10,19 @@
 //! activating; a drag that goes sideways is left to a swipe around the
 //! scroll (a [`PageSwipe`](crate::headless::PageSwipe)). Dragged past its top or bottom, the scroll lights that
 //! edge (see [`overscroll`](crate::overscroll)).
+//!
+//! Let go while moving, the scroll flings on, slowing as native lists do,
+//! and lights the edge it runs into. A touch catches a fling: it stops
+//! the scroll, and doesn't press the control under it.
 
 use bevy::{
     input::touch::{TouchInput, TouchPhase},
-    picking::events::{PointerDrag, PointerDragEnd},
+    picking::{
+        PickingSystems,
+        events::{
+            PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll,
+        },
+    },
     prelude::*,
     ui::{Checked, InteractionDisabled, Pressed, UiScale},
     ui_widgets::{
@@ -29,6 +38,20 @@ use crate::{
 
 /// How far, in dp, a finger moves before a press becomes a scroll.
 pub const DRAG_SLOP: f32 = 8.0;
+
+/// How much of a drag's latest movement sets the speed it flings at, in
+/// seconds.
+const VELOCITY_WINDOW: f64 = 0.1;
+/// A finger still this long, in seconds, before it lifts doesn't fling.
+const STILL: f64 = 0.07;
+/// The slowest fling, and the fastest, in dp a second (Android's).
+const MIN_FLING: f32 = 50.0;
+const MAX_FLING: f32 = 8000.0;
+/// How quickly a fling slows: its speed falls by a factor of e every
+/// `1 / DECELERATION` seconds (iOS's normal rate).
+const DECELERATION: f32 = 2.0;
+/// Slower than this, in dp a second, a fling stops.
+const STOP: f32 = 10.0;
 
 /// A column whose content scrolls vertically when it overflows: by touch
 /// drag, mouse wheel or trackpad. Give it a bounded height (a fixed one,
@@ -62,7 +85,7 @@ impl NeonScroll {
                 overflow: Overflow::scroll_y(),
             }
             on(drag_scroll)
-            on(end_drag)
+            on(wheel_stops_fling)
         }
     }
 }
@@ -78,8 +101,55 @@ pub struct ScrollDrag {
     /// The drag went sideways: it is not the scroll's, but a swipe's
     /// around it.
     sideways: bool,
-    /// The control the drag started on, held off while the scroll runs.
+    /// The control the drag started on, held off while the scroll runs;
+    /// or the one under a touch that caught a fling, until it lifts.
     held: Option<Entity>,
+    /// The drag's latest movement: when, in seconds, and how far it had
+    /// scrolled by then, in dp.
+    #[reflect(ignore)]
+    track: Vec<(f64, f32)>,
+    /// How far the drag has scrolled, in dp.
+    travel: f32,
+    /// A fling's speed, in dp a second (toward the end: positive).
+    fling: f32,
+}
+
+impl ScrollDrag {
+    /// Notes the drag scrolled `by` dp at `now` seconds.
+    fn track(&mut self, now: f64, by: f32) {
+        self.travel += by;
+        self.track.push((now, self.travel));
+        self.track.retain(|&(t, _)| now - t <= VELOCITY_WINDOW);
+    }
+
+    /// The speed to fling at, in dp a second, when the drag lets go at
+    /// `now`: how fast it scrolled lately, unless it stopped first.
+    fn fling_speed(&self, now: f64) -> f32 {
+        let (Some(&(first, from)), Some(&(last, to))) = (self.track.first(), self.track.last())
+        else {
+            return 0.0;
+        };
+        if now - last > STILL || last - first < 1e-3 {
+            return 0.0;
+        }
+        let speed = (to - from) / (last - first) as f32;
+        if speed.abs() < MIN_FLING {
+            return 0.0;
+        }
+        speed.clamp(-MAX_FLING, MAX_FLING)
+    }
+
+    /// Whether a fling is under way.
+    pub fn flinging(&self) -> bool {
+        self.fling != 0.0
+    }
+}
+
+/// How far a scroll of `node` can go, in dp.
+fn scroll_range(node: &ComputedNode) -> f32 {
+    let visible = node.size().y * node.inverse_scale_factor;
+    let content = node.content_size().y * node.inverse_scale_factor;
+    (content - visible).max(0.0)
 }
 
 /// A control inside a [`NeonScroll`]: it activates on a tap, not on press.
@@ -196,6 +266,7 @@ fn drag_scroll(
     parents: Query<&ChildOf>,
     controls: Controls,
     ui_scale: Res<UiScale>,
+    time: Res<Time<Real>>,
     mut commands: Commands,
 ) {
     let Ok((mut state, mut position, mut overscroll, node)) = scrolls.get_mut(drag.entity) else {
@@ -206,6 +277,7 @@ fn drag_scroll(
     }
     let scale = ui_scale.0.max(f32::EPSILON);
     let delta = drag.delta / scale;
+    state.track(time.elapsed_secs_f64(), -delta.y);
     if !state.scrolling {
         // Until the drag picks its way, a swipe around the scroll follows
         // it too, and both pick the same way at the same slop.
@@ -218,37 +290,181 @@ fn drag_scroll(
             return;
         }
         state.scrolling = true;
-        if let Some(control) = control_of(drag.original_event_target(), &parents, &controls) {
+        if state.held.is_none()
+            && let Some(control) = control_of(drag.original_event_target(), &parents, &controls)
+        {
             commands.entity(control).queue_silenced(hold);
             state.held = Some(control);
         }
     }
     // An inner scroll takes the drag; outer ones don't move with it.
     drag.propagate(false);
-    let visible = node.size().y * node.inverse_scale_factor;
-    let content = node.content_size().y * node.inverse_scale_factor;
-    let max = (content - visible).max(0.0);
+    let max = scroll_range(node);
     position.y = overscroll.scroll(position.y, max, -delta.y, Edge::Top, Edge::Bottom);
 }
 
-/// Lets go of the held control when the drag ends. Picking sends the
+/// The target of a pointer event and every ancestor: where the scrolls
+/// and swipes it concerns are.
+///
+/// Bevy's widgets stop the pointer events they handle from bubbling past
+/// them: a button stops its press, release, drag end and cancel. So the
+/// kit reads those from picking's messages, which reach it whatever
+/// handled them, rather than observing them on its areas.
+pub(crate) fn path<'a>(
+    target: Entity,
+    parents: &'a Query<&ChildOf>,
+) -> impl Iterator<Item = Entity> + 'a {
+    std::iter::once(target).chain(parents.iter_ancestors(target))
+}
+
+/// Ends the drags on the scrolls around each drag that ended: lets go of
+/// the held control, and flings on if the drag was still moving. A
+/// cancelled touch ends its drag too, without a fling. Picking sends the
 /// release's click before the drag's end, so the control has already
 /// refused it.
-fn end_drag(
-    end: On<PointerDragEnd>,
+fn end_drags(
+    mut ends: MessageReader<PointerDragEnd>,
+    mut cancels: MessageReader<PointerCancel>,
+    parents: Query<&ChildOf>,
     mut scrolls: Query<(&mut ScrollDrag, &mut Overscroll)>,
+    time: Res<Time<Real>>,
     mut commands: Commands,
 ) {
-    let Ok((mut state, mut overscroll)) = scrolls.get_mut(end.entity) else {
-        return;
-    };
-    overscroll.release();
-    // Swipes and scrolls around this one followed the drag until it
-    // picked its way: they hear its end too.
-    if let Some(control) = state.held.take() {
-        commands.entity(control).queue_silenced(release);
+    let ended: Vec<(Entity, bool)> = ends
+        .read()
+        .map(|end| (end.entity, true))
+        .chain(cancels.read().map(|cancel| (cancel.entity, false)))
+        .collect();
+    let now = time.elapsed_secs_f64();
+    for (target, may_fling) in ended {
+        // Swipes and scrolls around the inner one followed the drag until
+        // it picked its way: they hear its end too.
+        for area in path(target, &parents) {
+            let Ok((mut state, mut overscroll)) = scrolls.get_mut(area) else {
+                continue;
+            };
+            // Pulled past an edge, the scroll lets the pull go rather than
+            // fling.
+            let pulled =
+                overscroll.pulled(Edge::Top) > 0.0 || overscroll.pulled(Edge::Bottom) > 0.0;
+            let fling = if may_fling && state.scrolling && !pulled {
+                state.fling_speed(now)
+            } else {
+                0.0
+            };
+            overscroll.release();
+            if let Some(control) = state.held.take() {
+                commands.entity(control).queue_silenced(release);
+            }
+            *state = ScrollDrag { fling, ..default() };
+        }
     }
-    *state = ScrollDrag::default();
+}
+
+/// A touch on a flinging scroll catches it: the scroll stops, and the
+/// control under the touch is held off, so lifting doesn't activate it.
+fn catch_flings(
+    mut presses: MessageReader<PointerPress>,
+    parents: Query<&ChildOf>,
+    controls: Controls,
+    mut scrolls: Query<&mut ScrollDrag>,
+    mut commands: Commands,
+) {
+    for press in presses.read() {
+        let mut caught = None;
+        for area in path(press.entity, &parents) {
+            if let Ok(mut state) = scrolls.get_mut(area)
+                && state.flinging()
+            {
+                state.fling = 0.0;
+                caught.get_or_insert(area);
+            }
+        }
+        let Some(scroll) = caught else {
+            continue;
+        };
+        if let Some(control) = control_of(press.entity, &parents, &controls)
+            && let Ok(mut state) = scrolls.get_mut(scroll)
+        {
+            commands.entity(control).queue_silenced(hold);
+            state.held = Some(control);
+        }
+    }
+}
+
+/// The touch that caught a fling lifts without dragging: the control it
+/// held off is enabled again (a drag lets go in `end_drags`). Picking
+/// sends the click before the release, so the control has refused it.
+fn let_go_caught(
+    mut releases: MessageReader<PointerRelease>,
+    parents: Query<&ChildOf>,
+    mut scrolls: Query<&mut ScrollDrag>,
+    mut commands: Commands,
+) {
+    for released in releases.read() {
+        for area in path(released.entity, &parents) {
+            let Ok(mut state) = scrolls.get_mut(area) else {
+                continue;
+            };
+            if state.scrolling {
+                continue;
+            }
+            if let Some(control) = state.held.take() {
+                commands.entity(control).queue_silenced(release);
+            }
+        }
+    }
+}
+
+/// The mouse wheel takes over from a fling.
+fn wheel_stops_fling(scroll: On<PointerScroll>, mut scrolls: Query<&mut ScrollDrag>) {
+    if let Ok(mut state) = scrolls.get_mut(scroll.entity) {
+        state.fling = 0.0;
+    }
+}
+
+/// Moves flinging scrolls on, slowing; one that runs into an end stops
+/// there and lights that edge.
+fn fling(
+    time: Res<Time<Real>>,
+    mut scrolls: Query<(
+        &mut ScrollDrag,
+        &mut ScrollPosition,
+        &mut Overscroll,
+        &ComputedNode,
+    )>,
+) {
+    let seconds = time.delta_secs();
+    for (mut state, mut position, mut overscroll, node) in &mut scrolls {
+        if !state.flinging() {
+            continue;
+        }
+        let (moved, speed) = fling_step(state.fling, seconds);
+        let max = scroll_range(node);
+        let wanted = position.y + moved;
+        position.y = wanted.clamp(0.0, max);
+        state.fling = speed;
+        if wanted < 0.0 || wanted > max {
+            if max > 0.0 {
+                let edge = if wanted < 0.0 {
+                    Edge::Top
+                } else {
+                    Edge::Bottom
+                };
+                overscroll.absorb(edge, speed);
+            }
+            state.fling = 0.0;
+        }
+    }
+}
+
+/// How far a fling at `speed` dp a second goes in `seconds`, and its
+/// speed after: it slows exponentially, the same at any frame rate.
+fn fling_step(speed: f32, seconds: f32) -> (f32, f32) {
+    let decay = (-DECELERATION * seconds).exp();
+    let moved = speed * (1.0 - decay) / DECELERATION;
+    let after = speed * decay;
+    (moved, if after.abs() < STOP { 0.0 } else { after })
 }
 
 /// Makes controls inside a scroll activate on a tap rather than on press.
@@ -330,7 +546,18 @@ impl Plugin for ScrollPlugin {
             .register_type::<ScrollDrag>()
             .register_type::<TapToActivate>()
             .register_type::<HeldByScroll>()
+            .add_message::<PointerPress>()
+            .add_message::<PointerRelease>()
+            .add_message::<PointerDragEnd>()
+            .add_message::<PointerCancel>()
             .add_systems(PreUpdate, tap_inside_scrolls)
+            .add_systems(
+                PreUpdate,
+                (catch_flings, let_go_caught, end_drags)
+                    .chain()
+                    .after(PickingSystems::Last),
+            )
+            .add_systems(Update, fling)
             .add_observer(lock_held)
             .add_observer(unlock_held);
     }
@@ -356,6 +583,11 @@ mod tests {
             ScenePlugin,
             InputPlugin,
             InputFocusPlugin,
+            // Bevy's own widgets, as an app has them: a button stops the
+            // pointer events it handles from bubbling past it.
+            bevy::ui_widgets::ButtonPlugin,
+            bevy::ui_widgets::CheckboxPlugin,
+            bevy::ui_widgets::RadioGroupPlugin,
             NeonUiPlugin,
         ))
         .init_resource::<UiScale>()
@@ -519,14 +751,27 @@ mod tests {
         drag_by(app, on, Vec2::new(0.0, dy));
     }
 
-    fn end_drag_on(app: &mut App, on: Entity) {
-        app.world_mut().trigger(PointerDragEnd {
-            entity: on,
-            pointer: touch(),
-            button: bevy::picking::pointer::PointerButton::Primary,
-            distance: Vec2::ZERO,
-        });
+    /// Sends a pointer event as picking does: triggered, to bubble up from
+    /// its target, and written as a message.
+    fn pick<E>(app: &mut App, event: E)
+    where
+        E: Message + Clone + for<'a> bevy::ecs::event::Event<Trigger<'a>: Default>,
+    {
+        app.world_mut().trigger(event.clone());
+        app.world_mut().write_message(event);
         app.update();
+    }
+
+    fn end_drag_on(app: &mut App, on: Entity) {
+        pick(
+            app,
+            PointerDragEnd {
+                entity: on,
+                pointer: touch(),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                distance: Vec2::ZERO,
+            },
+        );
     }
 
     /// A paged list in a scroll: its `PageSwipe` area holds a pager at
@@ -835,5 +1080,175 @@ mod tests {
         }
         let border = app.world().get::<BorderColor>(button).unwrap();
         assert_ne!(border.right, idle, "disabled for real");
+    }
+
+    /// A fling slows the same at any frame rate, and goes as far as its
+    /// speed over the deceleration.
+    #[test]
+    fn a_fling_slows_alike_at_any_frame_rate() {
+        let (once, after_once) = fling_step(1000.0, 0.5);
+        let (first, mid) = fling_step(1000.0, 0.25);
+        let (second, after_twice) = fling_step(mid, 0.25);
+        assert!((once - (first + second)).abs() < 1e-3);
+        assert!((after_once - after_twice).abs() < 1e-3);
+        let (all, stopped) = fling_step(1000.0, 60.0);
+        assert!((all - 1000.0 / DECELERATION).abs() < 1e-2);
+        assert_eq!(stopped, 0.0, "stops once slow");
+    }
+
+    /// The fling speed is the drag's latest, unless the finger stopped.
+    #[test]
+    fn a_drag_flings_at_its_latest_speed_unless_it_stopped() {
+        let mut drag = ScrollDrag::default();
+        drag.track(0.0, 0.0);
+        drag.track(0.05, 50.0);
+        drag.track(0.1, 50.0);
+        assert_eq!(drag.fling_speed(0.1), 1000.0, "100 dp in 0.1 s");
+        assert_eq!(drag.fling_speed(0.1 + STILL + 0.01), 0.0, "held still");
+        drag.track(0.3, 1.0);
+        assert_eq!(drag.fling_speed(0.3), 0.0, "one recent sample, no speed");
+        let mut slow = ScrollDrag::default();
+        slow.track(0.0, 0.0);
+        slow.track(0.1, 2.0);
+        assert_eq!(slow.fling_speed(0.1), 0.0, "too slow to fling");
+    }
+
+    /// Runs the app at 60 frames a second.
+    fn paced(app: &mut App) {
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ));
+        app.update();
+    }
+
+    fn fling_speed(app: &App, scroll: Entity) -> f32 {
+        app.world().get::<ScrollDrag>(scroll).unwrap().fling
+    }
+
+    /// Let go while moving, a scroll flings on, slowing, and lights the
+    /// edge it runs into.
+    #[test]
+    fn a_scroll_let_go_while_moving_flings_on_to_its_end() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        paced(&mut app);
+        for _ in 0..6 {
+            drag(&mut app, button, -20.0);
+        }
+        let dragged = scrolled(&app, scroll);
+        end_drag_on(&mut app, button);
+        let speed = fling_speed(&app, scroll);
+        // 20 dp a frame, 1200 dp a second, less the frame it flung.
+        let expected = 1200.0 * (-DECELERATION / 60.0).exp();
+        assert!((speed - expected).abs() < 1.0, "the drag's speed: {speed}");
+        app.update();
+        assert!(scrolled(&app, scroll) > dragged, "on past the drag");
+        for _ in 0..120 {
+            app.update();
+        }
+        assert_eq!(scrolled(&app, scroll), 200.0, "to the end");
+        assert_eq!(fling_speed(&app, scroll), 0.0, "and stops there");
+        let edges = app.world().get::<Overscroll>(scroll).unwrap();
+        assert_eq!(edges.pulled(Edge::Bottom), 0.0, "a fling pulls nothing");
+    }
+
+    /// A finger that stops before it lifts doesn't fling.
+    #[test]
+    fn a_scroll_let_go_still_stays() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        paced(&mut app);
+        for _ in 0..6 {
+            drag(&mut app, button, -20.0);
+        }
+        for _ in 0..6 {
+            app.update();
+        }
+        end_drag_on(&mut app, button);
+        assert_eq!(fling_speed(&app, scroll), 0.0);
+    }
+
+    fn press(app: &mut App, on: Entity) {
+        pick(
+            app,
+            PointerPress {
+                entity: on,
+                pointer: touch(),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                hit: hit(),
+                count: 1,
+            },
+        );
+    }
+
+    fn hit() -> bevy::picking::backend::HitData {
+        bevy::picking::backend::HitData::new(Entity::PLACEHOLDER, 0.0, None, None)
+    }
+
+    /// A touch catches a fling: the scroll stops, and the control under
+    /// the touch neither looks pressed nor activates when it lifts.
+    #[test]
+    fn a_touch_catches_a_fling_without_pressing() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        paced(&mut app);
+        for _ in 0..3 {
+            drag(&mut app, button, -20.0);
+        }
+        end_drag_on(&mut app, button);
+        assert!(fling_speed(&app, scroll) > 0.0);
+
+        press(&mut app, button);
+        let at = scrolled(&app, scroll);
+        app.update();
+        assert_eq!(scrolled(&app, scroll), at, "stopped");
+        let held = app.world().entity(button);
+        assert!(held.contains::<InteractionDisabled>() && !held.contains::<Pressed>());
+
+        pick(
+            &mut app,
+            PointerRelease {
+                entity: button,
+                pointer: touch(),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                hit: hit(),
+            },
+        );
+        let released = app.world().entity(button);
+        assert!(!released.contains::<InteractionDisabled>(), "enabled again");
+        assert_eq!(app.world().resource::<Activated>().0, 0, "not activated");
+    }
+
+    /// A touch on a scroll at rest presses as usual.
+    #[test]
+    fn a_touch_on_a_still_scroll_presses() {
+        let mut app = app();
+        let (_, button) = scroll(&mut app);
+        press(&mut app, button);
+        let pressed = app.world().entity(button);
+        assert!(pressed.contains::<Pressed>() && !pressed.contains::<InteractionDisabled>());
+    }
+
+    /// A touch the system cancels ends its drag: the control is let go,
+    /// and the scroll doesn't fling.
+    #[test]
+    fn a_cancelled_drag_lets_go_without_a_fling() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        paced(&mut app);
+        for _ in 0..3 {
+            drag(&mut app, button, -20.0);
+        }
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
+        pick(
+            &mut app,
+            PointerCancel {
+                entity: button,
+                pointer: touch(),
+                hit: hit(),
+            },
+        );
+        assert!(!app.world().entity(button).contains::<HeldByScroll>());
+        assert_eq!(fling_speed(&app, scroll), 0.0);
     }
 }

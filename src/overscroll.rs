@@ -21,6 +21,8 @@ pub const GLOW_DEPTH: f32 = 32.0;
 const PULL_SCALE: f32 = 80.0;
 /// How long a glow takes to fade once the drag lets go.
 const FADE_SECONDS: f32 = 0.35;
+/// How far a fling running into an edge pulls it, in seconds of its speed.
+const ABSORB_SECONDS: f32 = 0.04;
 /// Above the UI it lights, below modals.
 const GLOW_Z: i32 = 5;
 
@@ -94,6 +96,13 @@ impl Overscroll {
         wanted.clamp(0.0, max.max(0.0))
     }
 
+    /// A fling ran into `edge` at `speed` dp a second: the edge lights up
+    /// as if pulled for [`ABSORB_SECONDS`] at that speed, and fades.
+    pub fn absorb(&mut self, edge: Edge, speed: f32) {
+        let i = edge.index();
+        self.glow[i] = self.glow[i].max(lit(speed.abs() * ABSORB_SECONDS));
+    }
+
     /// The drag let go: the glow fades.
     pub fn release(&mut self) {
         self.held = false;
@@ -154,6 +163,7 @@ fn glow_edges(
     let seconds = time.delta_secs();
     for (mut overscroll, node, transform) in &mut areas {
         if !overscroll.held && overscroll.glow == [0.0; 4] && overscroll.nodes == [None; 4] {
+            // Nothing lit, and nothing drawn.
             continue;
         }
         overscroll.advance(seconds);

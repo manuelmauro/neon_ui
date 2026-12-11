@@ -39,7 +39,12 @@ impl Plugin for HeadlessPlugin {
             .register_type::<PageSwipe>()
             .add_observer(pager::turn_pager)
             .add_observer(pager::swipe_pages)
-            .add_observer(pager::end_swipe)
+            .add_message::<bevy::picking::events::PointerDragEnd>()
+            .add_message::<bevy::picking::events::PointerCancel>()
+            .add_systems(
+                PreUpdate,
+                pager::end_swipes.after(bevy::picking::PickingSystems::Last),
+            )
             .add_systems(Update, stepper::disable_stepper_keys);
     }
 }
