@@ -973,6 +973,92 @@ mod tests {
         assert_eq!(page(&app, pager), 1, "and no page turns");
     }
 
+    /// A swipe area in another (a paged table on a paged screen) keeps the
+    /// swipes on it while it has pages, past its last page too; with
+    /// nothing to turn, the area around it takes them.
+    #[test]
+    fn an_inner_area_with_nothing_to_turn_leaves_swipes_to_the_outer() {
+        use crate::headless::{PageSwipe, Pager};
+
+        #[derive(Component, Clone, Default)]
+        struct Outer;
+        #[derive(Component, Clone, Default)]
+        struct Single;
+
+        let mut app = app();
+        app.world_mut().commands().spawn_scene(bsn! {
+            Outer
+            PageSwipe
+            Pager { page: 1, pages: 3 }
+            Node
+            Children [
+                PageSwipe
+                Node
+                Children [
+                    Pager { pages: 2 }
+                    --
+                    @NeonTextButton { @label: "PAGED" }
+                ]
+                --
+                Single
+                PageSwipe
+                Node
+                Children [ @NeonTextButton { @label: "SINGLE" } ]
+            ]
+        });
+        app.update();
+        let world = app.world_mut();
+        let outer = world
+            .query_filtered::<Entity, With<Outer>>()
+            .single(world)
+            .unwrap();
+        let inner = world
+            .query_filtered::<Entity, (With<Pager>, Without<Outer>)>()
+            .single(world)
+            .unwrap();
+        let single = world
+            .query_filtered::<Entity, With<Single>>()
+            .single(world)
+            .unwrap();
+        let mut buttons = world.query_filtered::<(Entity, &ChildOf), With<Button>>();
+        let on_single = buttons
+            .iter(world)
+            .find(|(_, parent)| parent.parent() == single)
+            .unwrap()
+            .0;
+        let on_paged = buttons
+            .iter(world)
+            .find(|(_, parent)| parent.parent() != single)
+            .unwrap()
+            .0;
+        let swipe = |app: &mut App, on: Entity, dx: f32| {
+            drag_by(app, on, Vec2::new(dx / 2.0, 0.0));
+            drag_by(app, on, Vec2::new(dx / 2.0, 0.0));
+            end_drag_on(app, on);
+        };
+
+        swipe(&mut app, on_paged, -60.0);
+        assert_eq!(
+            (page(&app, inner), page(&app, outer)),
+            (1, 1),
+            "the inner turns"
+        );
+        swipe(&mut app, on_paged, -60.0);
+        assert_eq!(
+            (page(&app, inner), page(&app, outer)),
+            (1, 1),
+            "past its last page: still the inner's"
+        );
+        swipe(&mut app, on_paged, 60.0);
+        assert_eq!(
+            (page(&app, inner), page(&app, outer)),
+            (0, 1),
+            "back: the inner"
+        );
+        swipe(&mut app, on_single, 60.0);
+        assert_eq!(page(&app, outer), 0, "nothing to turn: the outer");
+    }
+
     fn page(app: &App, pager: Entity) -> usize {
         app.world()
             .get::<crate::headless::Pager>(pager)
