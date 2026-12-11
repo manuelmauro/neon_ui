@@ -2,6 +2,8 @@
 //! and callouts.
 
 use bevy::{
+    input::{ButtonState, keyboard::KeyboardInput},
+    input_focus::FocusedInput,
     input_focus::tab_navigation::TabGroup,
     prelude::*,
     ui::{FixedNode, OverrideClip},
@@ -51,7 +53,9 @@ pub const MODAL_Z: i32 = 10;
 /// the panel and moves into it when it opens (to an `AutoFocus` widget if
 /// there is one, otherwise to the last one).
 ///
-/// Esc, or a press on the backdrop, triggers `RequestClose`. It bubbles up
+/// Esc, or a press on the backdrop, triggers `RequestClose`: Esc as it goes
+/// down, not again as it comes up (the key that opened the modal, let go
+/// once it is open, doesn't close it). It bubbles up
 /// from the backdrop, the modal's own entity, so close the modal from an
 /// observer on it: `on(|_: On<RequestClose>, ...| ...)`.
 #[derive(SceneComponent, Default, Clone, Reflect)]
@@ -274,13 +278,93 @@ impl NeonSetting {
     }
 }
 
+/// Stops Esc coming up at the dialog, before Bevy's backdrop: that closes
+/// the modal on Esc down and up alike, so the key that opened a modal (a
+/// game's pause), let go once it is open, closed it again. A global
+/// observer runs at every step of a key's way up, ahead of the entity's
+/// own observers.
+fn keep_escape_release_from_backdrop(
+    mut key: On<FocusedInput<KeyboardInput>>,
+    dialogs: Query<(), With<ModalDialog>>,
+) {
+    let input = &key.event().input;
+    if input.key_code == KeyCode::Escape
+        && input.state == ButtonState::Released
+        && dialogs.contains(key.event_target())
+    {
+        key.propagate(false);
+    }
+}
+
 pub(crate) struct ContainersPlugin;
 
 impl Plugin for ContainersPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<NeonModal>()
+        app.add_observer(keep_escape_release_from_backdrop)
+            .register_type::<NeonModal>()
             .register_type::<NeonHeader>()
             .register_type::<NeonCallout>()
             .register_type::<NeonSetting>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::{
+        input::{InputPlugin, keyboard::Key},
+        input_focus::{InputDispatchPlugin, InputFocus},
+        ui_widgets::{ModalDialogPlugin, RequestClose},
+        window::PrimaryWindow,
+    };
+
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct Closes(usize);
+
+    /// Esc closes a modal as it goes down, and not again as it comes up.
+    #[test]
+    fn esc_closes_a_modal_going_down_only() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            InputPlugin,
+            InputDispatchPlugin,
+            ModalDialogPlugin,
+            ContainersPlugin,
+        ))
+        .init_resource::<InputFocus>()
+        .init_resource::<Closes>();
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        let barrier = app
+            .world_mut()
+            .spawn(ModalDialogBarrier)
+            .observe(|mut close: On<RequestClose>, mut closes: ResMut<Closes>| {
+                close.propagate(false);
+                closes.0 += 1;
+            })
+            .id();
+        let dialog = app.world_mut().spawn((ModalDialog, ChildOf(barrier))).id();
+        let button = app.world_mut().spawn(ChildOf(dialog)).id();
+        app.update();
+        *app.world_mut().resource_mut::<InputFocus>() = InputFocus::from_entity(button);
+
+        let mut esc = |state| {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::Escape,
+                logical_key: Key::Escape,
+                state,
+                text: None,
+                repeat: false,
+                window,
+            });
+            app.update();
+            std::mem::take(&mut app.world_mut().resource_mut::<Closes>().0)
+        };
+        assert_eq!(esc(ButtonState::Pressed), 1, "down");
+        assert_eq!(esc(ButtonState::Released), 0, "up");
     }
 }
