@@ -1,0 +1,317 @@
+//! The glow at the end of a list: the feedback that a drag reached as far
+//! as there is to go, as Android's edge effect gives it.
+//!
+//! A [`NeonScroll`](crate::scroll::NeonScroll) dragged past its top or
+//! bottom, or a [`PageSwipe`](crate::headless::PageSwipe) swiped past its
+//! first or last page, lights the edge it was pulled toward: the further
+//! the pull, the brighter, though never past full. Letting go fades the
+//! glow out.
+
+use bevy::{
+    picking::Pickable,
+    prelude::*,
+    ui::{UiGlobalTransform, UiSystems},
+};
+
+use crate::theme::Palette;
+
+/// How deep the glow reaches into the area from its edge, in dp.
+pub const GLOW_DEPTH: f32 = 32.0;
+/// The pull, in dp, at which the glow is about two thirds lit.
+const PULL_SCALE: f32 = 80.0;
+/// How long a glow takes to fade once the drag lets go.
+const FADE_SECONDS: f32 = 0.35;
+/// Above the UI it lights, below modals.
+const GLOW_Z: i32 = 5;
+
+/// An edge of an area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+pub enum Edge {
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+
+impl Edge {
+    const ALL: [Edge; 4] = [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom];
+
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// How far a drag pulls an area past its edges, and how lit each edge
+/// is. Scrolls and page swipes keep one; the kit draws it.
+#[derive(Component, Clone, Debug, Default, PartialEq, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct Overscroll {
+    /// The pull past each edge, in dp, while a drag holds it.
+    pulled: [f32; 4],
+    /// How lit each edge is, 0 to 1.
+    glow: [f32; 4],
+    /// Whether a drag is pulling.
+    held: bool,
+    /// The glow drawn at each lit edge.
+    #[reflect(ignore)]
+    nodes: [Option<Entity>; 4],
+}
+
+impl Overscroll {
+    /// Pulls `edge` to `dp` past it (0: not at all), as a drag holds it.
+    pub fn set(&mut self, edge: Edge, dp: f32) {
+        self.held = true;
+        self.pulled[edge.index()] = dp.max(0.0);
+    }
+
+    /// Moves a scroll at `position`, within `0..=max`, `by` dp. Past the
+    /// ends, the drag pulls the `start` or `end` edge rather than moving
+    /// on; moving back first takes the pull away. Returns the new
+    /// position.
+    pub fn scroll(&mut self, position: f32, max: f32, by: f32, start: Edge, end: Edge) -> f32 {
+        self.held = true;
+        let mut by = by;
+        let start_pull = &mut self.pulled[start.index()];
+        if *start_pull > 0.0 && by > 0.0 {
+            let back = by.min(*start_pull);
+            *start_pull -= back;
+            by -= back;
+        }
+        let end_pull = &mut self.pulled[end.index()];
+        if *end_pull > 0.0 && by < 0.0 {
+            let back = (-by).min(*end_pull);
+            *end_pull -= back;
+            by += back;
+        }
+        let wanted = position + by;
+        if max > 0.0 {
+            if wanted < 0.0 {
+                self.pulled[start.index()] -= wanted;
+            } else if wanted > max {
+                self.pulled[end.index()] += wanted - max;
+            }
+        }
+        wanted.clamp(0.0, max.max(0.0))
+    }
+
+    /// The drag let go: the glow fades.
+    pub fn release(&mut self) {
+        self.held = false;
+        self.pulled = [0.0; 4];
+    }
+
+    /// The pull past `edge`, in dp.
+    pub fn pulled(&self, edge: Edge) -> f32 {
+        self.pulled[edge.index()]
+    }
+
+    /// How lit `edge` is, 0 to 1.
+    pub fn glow(&self, edge: Edge) -> f32 {
+        self.glow[edge.index()]
+    }
+
+    /// Lights each edge by its pull while held, and fades it after.
+    fn advance(&mut self, seconds: f32) {
+        for i in 0..4 {
+            self.glow[i] = if self.held {
+                lit(self.pulled[i])
+            } else {
+                (self.glow[i] - seconds / FADE_SECONDS).max(0.0)
+            };
+        }
+    }
+}
+
+/// How lit an edge pulled `dp` past is: quickly at first, then less and
+/// less, never past full.
+fn lit(dp: f32) -> f32 {
+    1.0 - (-dp.max(0.0) / PULL_SCALE).exp()
+}
+
+pub(crate) struct OverscrollPlugin;
+
+impl Plugin for OverscrollPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<Overscroll>()
+            .add_observer(drop_glows)
+            .add_systems(PostUpdate, glow_edges.after(UiSystems::Layout));
+    }
+}
+
+/// A glow drawn over an edge of an [`Overscroll`] area.
+#[derive(Component, Clone, Copy, Debug)]
+struct EdgeGlow;
+
+/// Lights, places and fades every area's edge glows, from the area's
+/// size and place this frame.
+fn glow_edges(
+    time: Res<Time>,
+    palette: Res<Palette>,
+    mut areas: Query<(&mut Overscroll, &ComputedNode, &UiGlobalTransform)>,
+    mut glows: Query<(&mut Node, &mut BackgroundGradient), With<EdgeGlow>>,
+    mut commands: Commands,
+) {
+    let seconds = time.delta_secs();
+    for (mut overscroll, node, transform) in &mut areas {
+        if !overscroll.held && overscroll.glow == [0.0; 4] && overscroll.nodes == [None; 4] {
+            continue;
+        }
+        overscroll.advance(seconds);
+        let scale = node.inverse_scale_factor;
+        let size = node.size() * scale;
+        let corner = transform.translation * scale - size / 2.0;
+        for edge in Edge::ALL {
+            let i = edge.index();
+            let glow = overscroll.glow[i];
+            if glow <= 0.0 {
+                if let Some(entity) = overscroll.nodes[i].take() {
+                    commands.entity(entity).try_despawn();
+                }
+                continue;
+            }
+            let place = glow_node(edge, corner, size);
+            let (Val::Px(width), Val::Px(height)) = (place.width, place.height) else {
+                continue;
+            };
+            let gradient = glow_gradient(edge, palette.chrome, glow, width, height);
+            match overscroll.nodes[i].and_then(|e| glows.get_mut(e).ok()) {
+                Some((mut node, mut fill)) => {
+                    *node = place;
+                    *fill = gradient;
+                }
+                None => {
+                    let entity = commands
+                        .spawn((
+                            EdgeGlow,
+                            place,
+                            gradient,
+                            GlobalZIndex(GLOW_Z),
+                            Pickable::IGNORE,
+                        ))
+                        .id();
+                    overscroll.nodes[i] = Some(entity);
+                }
+            }
+        }
+    }
+}
+
+/// The glow's box along `edge` of the area at `corner`, `size` dp.
+fn glow_node(edge: Edge, corner: Vec2, size: Vec2) -> Node {
+    let depth = GLOW_DEPTH.min(size.x / 2.0).min(size.y / 2.0).max(0.0);
+    let (left, top, width, height) = match edge {
+        Edge::Left => (corner.x, corner.y, depth, size.y),
+        Edge::Right => (corner.x + size.x - depth, corner.y, depth, size.y),
+        Edge::Top => (corner.x, corner.y, size.x, depth),
+        Edge::Bottom => (corner.x, corner.y + size.y - depth, size.x, depth),
+    };
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(left),
+        top: px(top),
+        width: px(width),
+        height: px(height),
+        ..default()
+    }
+}
+
+/// Light at the middle of the edge, fading into the area and toward the
+/// edge's ends: a half ellipse over the glow's `width` × `height` box.
+fn glow_gradient(
+    edge: Edge,
+    color: Color,
+    glow: f32,
+    width: f32,
+    height: f32,
+) -> BackgroundGradient {
+    let stops = vec![
+        ColorStop::new(color.with_alpha(0.9 * glow), percent(0)),
+        ColorStop::new(color.with_alpha(0.35 * glow), percent(40)),
+        ColorStop::new(color.with_alpha(0.0), percent(100)),
+    ];
+    let (position, rx, ry) = match edge {
+        Edge::Left => (UiPosition::LEFT, width, height / 2.0),
+        Edge::Right => (UiPosition::RIGHT, width, height / 2.0),
+        Edge::Top => (UiPosition::TOP, width / 2.0, height),
+        Edge::Bottom => (UiPosition::BOTTOM, width / 2.0, height),
+    };
+    BackgroundGradient::from(RadialGradient {
+        position,
+        shape: RadialGradientShape::Ellipse(px(rx), px(ry)),
+        stops,
+        ..default()
+    })
+}
+
+/// An area going takes its glows with it.
+fn drop_glows(remove: On<Remove<Overscroll>>, areas: Query<&Overscroll>, mut commands: Commands) {
+    if let Ok(overscroll) = areas.get(remove.entity) {
+        for entity in overscroll.nodes.iter().flatten() {
+            commands.entity(*entity).try_despawn();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scroll_pulls_past_its_ends_and_gives_the_pull_back_first() {
+        let mut o = Overscroll::default();
+        let (start, end) = (Edge::Top, Edge::Bottom);
+        assert_eq!(o.scroll(10.0, 100.0, -30.0, start, end), 0.0);
+        assert_eq!(o.pulled(start), 20.0, "past the top");
+        assert_eq!(
+            o.scroll(0.0, 100.0, 15.0, start, end),
+            0.0,
+            "the pull first"
+        );
+        assert_eq!(o.pulled(start), 5.0);
+        assert_eq!(
+            o.scroll(0.0, 100.0, 15.0, start, end),
+            10.0,
+            "then the scroll"
+        );
+        assert_eq!(o.pulled(start), 0.0);
+        assert_eq!(o.scroll(90.0, 100.0, 30.0, start, end), 100.0);
+        assert_eq!(o.pulled(end), 20.0, "past the bottom");
+    }
+
+    #[test]
+    fn nothing_to_scroll_pulls_nothing() {
+        let mut o = Overscroll::default();
+        assert_eq!(o.scroll(0.0, 0.0, -30.0, Edge::Top, Edge::Bottom), 0.0);
+        assert_eq!(o.pulled(Edge::Top), 0.0);
+    }
+
+    #[test]
+    fn the_glow_grows_with_the_pull_and_fades_after() {
+        assert_eq!(lit(0.0), 0.0);
+        assert!(lit(20.0) < lit(80.0) && lit(80.0) < lit(400.0));
+        assert!(lit(10_000.0) <= 1.0);
+
+        let mut o = Overscroll::default();
+        o.set(Edge::Right, 80.0);
+        o.advance(0.016);
+        let lit_now = o.glow(Edge::Right);
+        assert!(lit_now > 0.6 && lit_now < 0.7);
+        o.release();
+        o.advance(FADE_SECONDS / 2.0);
+        assert!(o.glow(Edge::Right) < lit_now);
+        o.advance(FADE_SECONDS);
+        assert_eq!(o.glow(Edge::Right), 0.0);
+    }
+
+    #[test]
+    fn the_glow_lies_along_its_edge() {
+        let corner = Vec2::new(10.0, 20.0);
+        let size = Vec2::new(300.0, 200.0);
+        let right = glow_node(Edge::Right, corner, size);
+        assert_eq!(right.left, px(10.0 + 300.0 - GLOW_DEPTH));
+        assert_eq!((right.width, right.height), (px(GLOW_DEPTH), px(200.0)));
+        let bottom = glow_node(Edge::Bottom, corner, size);
+        assert_eq!(bottom.top, px(20.0 + 200.0 - GLOW_DEPTH));
+        assert_eq!(bottom.width, px(300.0));
+    }
+}
