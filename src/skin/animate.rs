@@ -3,7 +3,7 @@
 //! look of its interaction state, its gradient fill included.
 
 use bevy::{
-    ecs::entity::EntityHashSet,
+    ecs::entity::{EntityHashMap, EntityHashSet},
     input_focus::{InputFocus, InputFocusVisible},
     picking::{
         hover::{HoverMap, Hovered},
@@ -24,6 +24,12 @@ use crate::{
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct SkinState(pub(super) Option<Shade>);
+
+/// The pointer that pressed a widget, or none for a press from the keyboard
+/// (a shortcut, Enter or Space): its press shows while that pointer stays
+/// on the widget, and a keyboard press shows until let go.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PressedBy(Option<PointerId>);
 
 /// The frame every skinned widget is drawn with: hairlines and a thick
 /// stripe on the left ([`STRIPE_BORDER`], which a widget may override).
@@ -138,6 +144,7 @@ type SkinQuery<'w> = (
     &'w mut SkinState,
     Option<&'w Hovered>,
     Has<Pressed>,
+    Option<&'w PressedBy>,
     Has<InteractionDisabled>,
     Option<&'w HeldByScroll>,
     &'w mut BackgroundColor,
@@ -147,21 +154,58 @@ type SkinQuery<'w> = (
     &'w mut UiTransform,
 );
 
-/// What is under a finger on the screen: each entity a touch hovers, and
-/// their ancestors. Bevy's [`Hovered`] follows only the mouse.
-fn under_touches(hover_map: Option<&HoverMap>, parents: &Query<&ChildOf>) -> EntityHashSet {
-    let mut under = EntityHashSet::default();
+/// The fingers on each entity: those a touch hovers, and their ancestors.
+/// Bevy's [`Hovered`] follows only the mouse.
+fn under_touches(
+    hover_map: Option<&HoverMap>,
+    parents: &Query<&ChildOf>,
+) -> EntityHashMap<Vec<PointerId>> {
+    let mut under = EntityHashMap::<Vec<PointerId>>::default();
     for (pointer, hits) in hover_map.into_iter().flat_map(|map| map.iter()) {
         if !matches!(pointer, PointerId::Touch(_)) {
             continue;
         }
+        let mut entities = EntityHashSet::default();
         for &entity in hits.keys() {
-            under.insert(entity);
-            under.extend(parents.iter_ancestors(entity));
+            entities.insert(entity);
+            entities.extend(parents.iter_ancestors(entity));
+        }
+        for entity in entities {
+            under.entry(entity).or_default().push(*pointer);
         }
     }
     under
 }
+
+/// Whether `pointer` is on the widget: the mouse by [`Hovered`], a finger by
+/// `fingers`, those on the widget.
+fn on_widget(pointer: PointerId, mouse_over: bool, fingers: &[PointerId]) -> bool {
+    match pointer {
+        PointerId::Mouse => mouse_over,
+        finger => fingers.contains(&finger),
+    }
+}
+
+/// The pointer pressing a widget just pressed: the mouse with its button
+/// down on it, or a finger on it; none, and the keyboard pressed it.
+fn pressing_pointer(
+    mouse_over: bool,
+    mouse_down: bool,
+    fingers: &[PointerId],
+) -> Option<PointerId> {
+    if mouse_over && mouse_down {
+        Some(PointerId::Mouse)
+    } else {
+        fingers.first().copied()
+    }
+}
+
+/// Where the pointers are, and whether the mouse is down.
+type Pointers<'w, 's> = (
+    Option<Res<'w, HoverMap>>,
+    Query<'w, 's, &'static ChildOf>,
+    Option<Res<'w, ButtonInput<MouseButton>>>,
+);
 
 /// Eases every skinned widget towards the look of its interaction state and
 /// colours the text inside it to match.
@@ -171,11 +215,12 @@ pub(super) fn animate_skins(
     mut texts: SkinTexts,
     (focus, focus_visible): (Res<InputFocus>, Res<InputFocusVisible>),
     (palette, easing): (Res<Palette>, Res<SkinEasing>),
-    (hover_map, parents): (Option<Res<HoverMap>>, Query<&ChildOf>),
+    (hover_map, parents, mouse): Pointers,
     mut commands: Commands,
 ) {
     let focused = focus.get().filter(|_| focus_visible.0);
     let touched = under_touches(hover_map.as_deref(), &parents);
+    let mouse_down = mouse.is_some_and(|mouse| mouse.pressed(MouseButton::Left));
     let t = SkinEasing::step(easing.rate, time.delta_secs());
     let glow_t = SkinEasing::step(easing.glow_rate, time.delta_secs());
     for item in &mut widgets {
@@ -185,6 +230,7 @@ pub(super) fn animate_skins(
             mut state,
             hovered,
             pressed,
+            pressed_by,
             disabled,
             held,
             mut bg,
@@ -194,10 +240,26 @@ pub(super) fn animate_skins(
             mut transform,
         ) = item;
         let mouse_over = hovered.is_some_and(|h| h.get());
-        // A press shows only while the mouse or a finger is on the widget:
-        // slid off, the tap is cancelled (see `TapToActivate`), and it
-        // looks so.
-        let pressed = pressed && (mouse_over || touched.contains(&entity));
+        let fingers = touched.get(&entity).map(Vec::as_slice).unwrap_or_default();
+        let by = match (pressed, pressed_by) {
+            (true, Some(by)) => Some(by.0),
+            (true, None) => {
+                let by = pressing_pointer(mouse_over, mouse_down, fingers);
+                commands.entity(entity).try_insert(PressedBy(by));
+                Some(by)
+            }
+            (false, by) => {
+                if by.is_some() {
+                    commands.entity(entity).try_remove::<PressedBy>();
+                }
+                None
+            }
+        };
+        // A pointer's press shows only while that pointer is on the
+        // widget: slid off, the tap is cancelled (see `TapToActivate`), and
+        // it looks so. A keyboard press shows until the key is let go.
+        let pressed =
+            by.is_some_and(|by| by.is_none_or(|pointer| on_widget(pointer, mouse_over, fingers)));
         // Keyboard focus looks like hover, so the keyboard user sees where they are.
         let hovered = mouse_over || focused == Some(entity);
         // A control a scroll holds off is disabled only to refuse the
@@ -364,5 +426,24 @@ mod tests {
         app.insert_resource(under_finger(None));
         app.update();
         assert_eq!(shown(&app), skin.idle.resolve(&palette), "slid off");
+
+        // A key pressing it (a shortcut), with no pointer on it.
+        app.world_mut().entity_mut(button).remove::<Pressed>();
+        app.update();
+        assert_eq!(shown(&app), skin.idle.resolve(&palette), "let go");
+        app.world_mut().entity_mut(button).insert(Pressed);
+        app.update();
+        app.update();
+        assert_eq!(
+            shown(&app),
+            skin.press.resolve(&palette),
+            "pressed by a key"
+        );
+        // A finger landing on it meanwhile doesn't take the key's press.
+        app.insert_resource(under_finger(Some(button)));
+        app.update();
+        app.insert_resource(under_finger(None));
+        app.update();
+        assert_eq!(shown(&app), skin.press.resolve(&palette), "still the key's");
     }
 }
