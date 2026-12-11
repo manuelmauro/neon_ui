@@ -29,8 +29,8 @@
 //! [`theme::Palette`] and [`theme::Fonts`] of your own to restyle the kit;
 //! by default it is [`theme::Palette::NEON`] in the Rajdhani it embeds.
 //! Load the fonts before the first screen (e.g. in a loading state) so no
-//! frame shows without text. Scenes are written with `bsn!`; widgets activate on press-down
-//! and report `Activate` (buttons) or `ValueChange<bool>` (checkboxes).
+//! frame shows without text. Scenes are written with `bsn!`; controls activate on a tap
+//! (on lift, cancelled by sliding off; see [`scroll::TapToActivate`]) and report `Activate` (buttons) or `ValueChange<bool>` (checkboxes).
 //!
 //! On Android, the activity reports the safe area through JNI; see
 //! [`export_android_safe_area!`].

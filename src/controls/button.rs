@@ -1,12 +1,10 @@
 //! Buttons: [`NeonButton`], with any caption, and [`NeonTextButton`],
 //! labelled in the display face.
 
-use bevy::{
-    prelude::*,
-    ui_widgets::{ActivateOnPress, Button},
-};
+use bevy::{prelude::*, ui_widgets::Button};
 
 use crate::{
+    scroll::TapToActivate,
     skin::{self, Skin},
     theme,
 };
@@ -41,7 +39,7 @@ impl NeonButton {
             @skin::interactive()
             @skin::skinned(props.skin)
             Button
-            ActivateOnPress
+            TapToActivate
             Node {
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,

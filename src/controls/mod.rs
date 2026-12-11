@@ -3,7 +3,9 @@
 //!
 //! Each is a scene component: spawn it with `@NeonButton { @skin: ..., }`,
 //! setting only the props you need (the rest have defaults), and patch in a
-//! `Node` to size it. Buttons activate on press-down and trigger
+//! `Node` to size it. Controls activate on a tap: when the
+//! finger lifts on them, cancelled by sliding off (see
+//! [`TapToActivate`](crate::scroll::TapToActivate)). Buttons trigger
 //! `Activate`; checkboxes trigger `ValueChange<bool>`; a [`NeonChoice`]
 //! chooses itself and triggers [`ChoiceChanged`]. Add
 //! `InteractionDisabled` to turn a widget off: it fades to its skin's

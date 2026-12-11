@@ -172,8 +172,12 @@ pub(super) fn animate_skins(
             mut shadow,
             mut transform,
         ) = item;
+        let pointer_over = hovered.is_some_and(|h| h.get());
+        // A press shows only while the pointer is on the widget: slid off,
+        // the tap is cancelled (see `TapToActivate`), and it looks so.
+        let pressed = pressed && pointer_over;
         // Keyboard focus looks like hover, so the keyboard user sees where they are.
-        let hovered = hovered.is_some_and(|h| h.get()) || focused == Some(entity);
+        let hovered = pointer_over || focused == Some(entity);
         // A control a scroll holds off is disabled only to refuse the
         // release: it keeps looking enabled, unless locked meanwhile.
         let disabled = disabled && held.is_none_or(|held| held.locked);

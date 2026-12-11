@@ -1,14 +1,10 @@
 //! [`NeonCheckbox`]: a labelled check box, restyled as it is checked and
 //! unchecked.
 
-use bevy::{
-    ecs::system::SystemParam,
-    prelude::*,
-    ui::Checked,
-    ui_widgets::{ActivateOnPress, Checkbox},
-};
+use bevy::{ecs::system::SystemParam, prelude::*, ui::Checked, ui_widgets::Checkbox};
 
 use crate::{
+    scroll::TapToActivate,
     skin::{self, Skin},
     theme::{self, Palette, Tint, tinted},
 };
@@ -44,7 +40,7 @@ impl NeonCheckbox {
             @skin::interactive()
             @skin::skinned(skin)
             Checkbox
-            ActivateOnPress
+            TapToActivate
             @{checked}
             on(on_checked_insert)
             on(on_checked_remove)
