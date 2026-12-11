@@ -20,11 +20,13 @@ mod palette;
 mod surface;
 mod typography;
 
-pub use palette::{Palette, Role, Tint, neon, rgb, rgba, themed, tinted};
-pub use surface::{SP_LG, SP_MD, SP_SM, SP_XL, SP_XS, panel};
+pub use palette::{Palette, Role, Tint, composite, contrast, neon, rgb, rgba, themed, tinted};
+pub use surface::{
+    SP_LG, SP_MD, SP_SM, SP_XL, SP_XS, TARGET_COMFORT, TARGET_GAP, TARGET_MIN, panel,
+};
 pub use typography::{
     FONT, FONT_2XL, FONT_3XL, FONT_DISPLAY, FONT_LG, FONT_MD, FONT_SM, FONT_XL, FONT_XS, Face,
-    Fonts, caption, display, font, text,
+    Fonts, REM, TextScale, caption, display, font, text,
 };
 
 /// Registers the palette and the fonts.
@@ -34,7 +36,13 @@ impl Plugin for ThemePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Palette>()
             .init_resource::<Fonts>()
+            .init_resource::<TextScale>()
             .register_type::<Palette>()
-            .register_type::<Fonts>();
+            .register_type::<Fonts>()
+            .register_type::<TextScale>()
+            .add_systems(
+                PreUpdate,
+                typography::apply_text_scale.run_if(resource_changed::<TextScale>),
+            );
     }
 }

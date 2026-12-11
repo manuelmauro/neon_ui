@@ -1,0 +1,489 @@
+//! [`NeonScroll`]: a column that scrolls by touch drag and by mouse wheel,
+//! for content that may not fit: long screens, and any screen at a large
+//! [`TextScale`](crate::theme::TextScale).
+//!
+//! On a touch screen a drag that starts on a control must scroll, not
+//! press it. So controls inside a scroll activate on a tap, as native
+//! lists do, rather than on press: the kit takes their
+//! `ActivateOnPress` away. Once a drag passes [`DRAG_SLOP`] the scroll
+//! takes the gesture, and the control under the finger lets go without
+//! activating.
+
+use bevy::{
+    input::touch::{TouchInput, TouchPhase},
+    picking::events::{PointerDrag, PointerDragEnd},
+    prelude::*,
+    ui::{Checked, InteractionDisabled, Pressed, UiScale},
+    ui_widgets::{Activate, ActivateOnPress, Button, Checkbox, ScrollArea, ValueChange},
+};
+
+use crate::skin::TouchPress;
+
+/// How far, in dp, a finger moves before a press becomes a scroll.
+pub const DRAG_SLOP: f32 = 8.0;
+
+/// A column whose content scrolls vertically when it overflows: by touch
+/// drag, mouse wheel or trackpad. Give it a bounded height (a fixed one,
+/// or `flex_grow` with `min_height: px(0)` in a column) for it to have
+/// anything to scroll.
+///
+/// ```ignore
+/// bsn! {
+///     @NeonScroll
+///     Node { flex_grow: 1., min_height: px(0) }
+///     Children [ /* rows */ ]
+/// }
+/// ```
+#[derive(SceneComponent, Clone, Default, Reflect)]
+#[scene(NeonScrollProps)]
+#[reflect(Component, Clone, Default)]
+pub struct NeonScroll;
+
+/// Props of a [`NeonScroll`]; it has none of its own.
+#[derive(Default)]
+pub struct NeonScrollProps {}
+
+impl NeonScroll {
+    fn scene(_: NeonScrollProps) -> impl Scene {
+        bsn! {
+            ScrollArea
+            ScrollDrag
+            Node {
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::scroll_y(),
+            }
+            on(drag_scroll)
+            on(end_drag)
+        }
+    }
+}
+
+/// How far the current drag on a [`NeonScroll`] has gone, and whether it
+/// has become a scroll.
+#[derive(Component, Clone, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct ScrollDrag {
+    travelled: f32,
+    scrolling: bool,
+    /// The control the drag started on, held off while the scroll runs.
+    held: Option<Entity>,
+}
+
+/// A control inside a [`NeonScroll`]: it activates on a tap, not on press.
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct TapToActivate;
+
+/// A control a scroll took the gesture from: disabled until the drag ends,
+/// so the release doesn't activate it, but still looking enabled.
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct HeldByScroll;
+
+/// Buttons and checkboxes: the controls a scroll knows of.
+pub(crate) type Controls<'w, 's> = Query<'w, 's, (), Or<(With<Button>, With<Checkbox>)>>;
+
+/// Tapped controls that may have missed their click: still pressed, by a
+/// touch, and not held off by a scroll.
+type PressedTaps<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static TouchPress, Has<Checkbox>, Has<Checked>),
+    (
+        With<TapToActivate>,
+        With<Pressed>,
+        Without<InteractionDisabled>,
+    ),
+>;
+
+/// The control (button or checkbox) `entity` is, or is inside.
+fn control_of(entity: Entity, parents: &Query<&ChildOf>, controls: &Controls) -> Option<Entity> {
+    std::iter::once(entity)
+        .chain(parents.iter_ancestors(entity))
+        .find(|&e| controls.contains(e))
+}
+
+/// Scrolls by the drag once it passes [`DRAG_SLOP`], and holds off the
+/// control the drag started on.
+fn drag_scroll(
+    mut drag: On<PointerDrag>,
+    mut scrolls: Query<(&mut ScrollDrag, &mut ScrollPosition, &ComputedNode)>,
+    parents: Query<&ChildOf>,
+    controls: Controls,
+    ui_scale: Res<UiScale>,
+    mut commands: Commands,
+) {
+    let Ok((mut state, mut position, node)) = scrolls.get_mut(drag.entity) else {
+        return;
+    };
+    // An inner scroll takes the drag; outer ones don't move with it.
+    drag.propagate(false);
+    let scale = ui_scale.0.max(f32::EPSILON);
+    let delta = drag.delta / scale;
+    if !state.scrolling {
+        state.travelled += delta.length();
+        if state.travelled < DRAG_SLOP {
+            return;
+        }
+        state.scrolling = true;
+        if let Some(control) = control_of(drag.original_event_target(), &parents, &controls) {
+            commands
+                .entity(control)
+                .try_insert((HeldByScroll, InteractionDisabled))
+                .try_remove::<Pressed>();
+            state.held = Some(control);
+        }
+    }
+    let visible = node.size().y * node.inverse_scale_factor;
+    let content = node.content_size().y * node.inverse_scale_factor;
+    let max = (content - visible).max(0.0);
+    position.y = (position.y - delta.y).clamp(0.0, max);
+}
+
+/// Lets go of the held control when the drag ends. Picking sends the
+/// release's click before the drag's end, so the control has already
+/// refused it.
+fn end_drag(
+    mut end: On<PointerDragEnd>,
+    mut scrolls: Query<&mut ScrollDrag>,
+    mut commands: Commands,
+) {
+    let Ok(mut state) = scrolls.get_mut(end.entity) else {
+        return;
+    };
+    end.propagate(false);
+    if let Some(control) = state.held.take() {
+        commands
+            .entity(control)
+            .try_remove::<(HeldByScroll, InteractionDisabled)>();
+    }
+    *state = ScrollDrag::default();
+}
+
+/// Makes controls inside a scroll activate on a tap rather than on press.
+pub(crate) fn tap_inside_scrolls(
+    added: Query<Entity, Added<ActivateOnPress>>,
+    parents: Query<&ChildOf>,
+    scrolls: Query<(), With<NeonScroll>>,
+    mut commands: Commands,
+) {
+    for entity in &added {
+        if parents.iter_ancestors(entity).any(|e| scrolls.contains(e)) {
+            commands
+                .entity(entity)
+                .remove::<ActivateOnPress>()
+                .insert(TapToActivate);
+        }
+    }
+}
+
+/// Activates tapped controls whose tap picking missed.
+///
+/// Picking sends `Release` (and so `Click`) to what the pointer hovered
+/// the frame before. A tap that starts and ends within one frame has no
+/// frame before, so the control never hears its click. A control that
+/// should activate on a tap and is still pressed when its touch ends, and
+/// not held by a scroll, missed it: activate it here. This runs before the
+/// kit's release of quick taps clears the press (see `SkinPlugin`).
+pub(crate) fn activate_missed_taps(
+    mut touches: MessageReader<TouchInput>,
+    pressed: PressedTaps,
+    mut commands: Commands,
+) {
+    for touch in touches.read() {
+        if !matches!(touch.phase, TouchPhase::Ended) {
+            continue;
+        }
+        for (entity, press, checkbox, checked) in &pressed {
+            if press.0 != touch.id {
+                continue;
+            }
+            if checkbox {
+                commands.trigger(ValueChange {
+                    source: entity,
+                    value: !checked,
+                    is_final: true,
+                });
+            } else {
+                commands.trigger(Activate { entity });
+            }
+        }
+    }
+}
+
+pub(crate) struct ScrollPlugin;
+
+impl Plugin for ScrollPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<NeonScroll>()
+            .register_type::<ScrollDrag>()
+            .register_type::<TapToActivate>()
+            .register_type::<HeldByScroll>()
+            .add_systems(PreUpdate, tap_inside_scrolls);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::{
+        input::InputPlugin, input_focus::InputFocusPlugin, scene::ScenePlugin, ui::UiScale,
+    };
+
+    use super::*;
+    use crate::{NeonUiPlugin, controls::NeonTextButton};
+
+    #[derive(Resource, Default)]
+    struct Activated(usize);
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            ScenePlugin,
+            InputPlugin,
+            InputFocusPlugin,
+            NeonUiPlugin,
+        ))
+        .init_resource::<UiScale>()
+        .init_resource::<Activated>()
+        .init_asset::<Font>()
+        .add_message::<TouchInput>()
+        .add_observer(|_: On<Activate>, mut activated: ResMut<Activated>| activated.0 += 1);
+        app
+    }
+
+    fn button(app: &mut App) -> Entity {
+        app.world_mut().commands().spawn_scene(bsn! {
+            @NeonScroll
+            Children [ @NeonTextButton { @label: "OK" } ]
+        });
+        app.update();
+        app.update();
+        app.world_mut()
+            .query_filtered::<Entity, With<Button>>()
+            .single(app.world())
+            .unwrap()
+    }
+
+    fn end_touch(app: &mut App, id: u64) {
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Ended,
+            position: Vec2::ZERO,
+            window: Entity::PLACEHOLDER,
+            force: None,
+            id,
+        });
+        app.update();
+    }
+
+    #[test]
+    fn controls_in_a_scroll_activate_on_a_tap() {
+        let mut app = app();
+        let button = button(&mut app);
+        let world = app.world();
+        assert!(!world.entity(button).contains::<ActivateOnPress>());
+        assert!(world.entity(button).contains::<TapToActivate>());
+    }
+
+    /// A tap too quick for picking to click still activates its control,
+    /// once; one a scroll held off doesn't.
+    #[test]
+    fn a_missed_tap_activates_and_a_held_one_does_not() {
+        let mut app = app();
+        let button = button(&mut app);
+        app.world_mut()
+            .entity_mut(button)
+            .insert((Pressed, TouchPress(7)));
+        end_touch(&mut app, 3);
+        assert_eq!(app.world().resource::<Activated>().0, 0, "another touch");
+        end_touch(&mut app, 7);
+        assert_eq!(app.world().resource::<Activated>().0, 1);
+        assert!(!app.world().entity(button).contains::<Pressed>());
+        end_touch(&mut app, 7);
+        assert_eq!(app.world().resource::<Activated>().0, 1, "released");
+
+        app.world_mut().entity_mut(button).insert((
+            Pressed,
+            TouchPress(8),
+            HeldByScroll,
+            InteractionDisabled,
+        ));
+        end_touch(&mut app, 8);
+        assert_eq!(app.world().resource::<Activated>().0, 1, "held");
+    }
+
+    /// A missed tap on a checkbox in a scroll toggles it.
+    #[test]
+    fn a_missed_tap_toggles_a_checkbox() {
+        use crate::controls::NeonCheckbox;
+
+        #[derive(Resource, Default)]
+        struct Changed(Vec<bool>);
+
+        let mut app = app();
+        app.init_resource::<Changed>().add_observer(
+            |change: On<ValueChange<bool>>, mut changed: ResMut<Changed>| {
+                changed.0.push(change.value);
+            },
+        );
+        app.world_mut().commands().spawn_scene(bsn! {
+            @NeonScroll
+            Children [ @NeonCheckbox { @label: "SOUND" } ]
+        });
+        app.update();
+        app.update();
+        let checkbox = app
+            .world_mut()
+            .query_filtered::<Entity, With<Checkbox>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut()
+            .entity_mut(checkbox)
+            .insert((Pressed, TouchPress(4)));
+        end_touch(&mut app, 4);
+        app.world_mut()
+            .entity_mut(checkbox)
+            .insert((Pressed, TouchPress(4), Checked));
+        end_touch(&mut app, 4);
+        assert_eq!(app.world().resource::<Changed>().0, [true, false]);
+    }
+
+    fn drag(app: &mut App, on: Entity, dy: f32) {
+        use bevy::{
+            camera::NormalizedRenderTarget,
+            picking::pointer::{Location, PointerButton, PointerId},
+        };
+        let location = Location {
+            target: NormalizedRenderTarget::None {
+                width: 400,
+                height: 800,
+            },
+            position: Vec2::ZERO,
+        };
+        app.world_mut().trigger(PointerDrag {
+            entity: on,
+            pointer: bevy::picking::events::Pointer::new(PointerId::Touch(1), location),
+            button: PointerButton::Primary,
+            distance: Vec2::ZERO,
+            delta: Vec2::new(0.0, dy),
+        });
+        app.update();
+    }
+
+    /// A scroll whose content is 200 dp taller than it is.
+    fn scroll(app: &mut App) -> (Entity, Entity) {
+        let button = button(app);
+        let scroll = app
+            .world_mut()
+            .query_filtered::<Entity, With<NeonScroll>>()
+            .single(app.world())
+            .unwrap();
+        let mut node = app.world_mut().get_mut::<ComputedNode>(scroll).unwrap();
+        // In physical pixels, at a scale factor of 2.
+        node.size = Vec2::new(200.0, 200.0);
+        node.content_size = Vec2::new(200.0, 600.0);
+        node.inverse_scale_factor = 0.5;
+        (scroll, button)
+    }
+
+    fn scrolled(app: &App, scroll: Entity) -> f32 {
+        app.world().get::<ScrollPosition>(scroll).unwrap().y
+    }
+
+    /// A drag scrolls once it passes the slop, within the content, and
+    /// holds off the control it started on until it ends.
+    #[test]
+    fn a_drag_past_the_slop_scrolls_and_holds_the_control_off() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        app.world_mut().entity_mut(button).insert(Pressed);
+
+        drag(&mut app, button, -3.0);
+        drag(&mut app, button, -4.0);
+        assert_eq!(scrolled(&app, scroll), 0.0, "within the slop");
+        assert!(app.world().entity(button).contains::<Pressed>());
+
+        drag(&mut app, button, -5.0);
+        assert_eq!(scrolled(&app, scroll), 5.0, "up the drag, past the slop");
+        let held = app.world().entity(button);
+        assert!(held.contains::<HeldByScroll>() && held.contains::<InteractionDisabled>());
+        assert!(!held.contains::<Pressed>());
+
+        drag(&mut app, button, 2.0);
+        assert_eq!(scrolled(&app, scroll), 3.0, "and back down");
+        drag(&mut app, button, -1000.0);
+        assert_eq!(scrolled(&app, scroll), 200.0, "no further than the content");
+        drag(&mut app, button, 1000.0);
+        assert_eq!(scrolled(&app, scroll), 0.0, "no further than the top");
+        drag(&mut app, button, -100.0);
+
+        app.world_mut().trigger(PointerDragEnd {
+            entity: button,
+            pointer: bevy::picking::events::Pointer::new(
+                bevy::picking::pointer::PointerId::Touch(1),
+                bevy::picking::pointer::Location {
+                    target: bevy::camera::NormalizedRenderTarget::None {
+                        width: 400,
+                        height: 800,
+                    },
+                    position: Vec2::ZERO,
+                },
+            ),
+            button: bevy::picking::pointer::PointerButton::Primary,
+            distance: Vec2::ZERO,
+        });
+        app.update();
+        let released = app.world().entity(button);
+        assert!(!released.contains::<HeldByScroll>());
+        assert!(!released.contains::<InteractionDisabled>());
+
+        // A new drag starts within the slop again.
+        drag(&mut app, button, -7.0);
+        assert_eq!(scrolled(&app, scroll), 100.0);
+    }
+
+    /// A drag of exactly the slop is a scroll.
+    #[test]
+    fn a_drag_of_the_slop_scrolls() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        drag(&mut app, button, -DRAG_SLOP);
+        assert_eq!(scrolled(&app, scroll), DRAG_SLOP);
+    }
+
+    /// Drags are in window pixels; the scroll moves in the UI's dp.
+    #[test]
+    fn a_drag_scrolls_in_the_uis_units() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        app.insert_resource(UiScale(0.5));
+        drag(&mut app, button, -10.0);
+        drag(&mut app, button, -10.0);
+        // The first drag (20 dp) passes the slop and scrolls too.
+        assert_eq!(scrolled(&app, scroll), 40.0);
+    }
+
+    /// The control a scroll holds off keeps its enabled look.
+    #[test]
+    fn a_held_control_looks_enabled() {
+        let mut app = app();
+        let button = button(&mut app);
+        app.world_mut()
+            .entity_mut(button)
+            .insert((HeldByScroll, InteractionDisabled));
+        for _ in 0..30 {
+            app.update();
+        }
+        // The disabled look's frame is fainter than the idle one's.
+        let idle = crate::theme::Palette::NEON.edge;
+        let border = app.world().get::<BorderColor>(button).unwrap();
+        assert_eq!(border.right, idle);
+        app.world_mut().entity_mut(button).remove::<HeldByScroll>();
+        for _ in 0..30 {
+            app.update();
+        }
+        let border = app.world().get::<BorderColor>(button).unwrap();
+        assert_ne!(border.right, idle, "disabled for real");
+    }
+}

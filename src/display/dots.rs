@@ -35,13 +35,13 @@ impl NeonDots {
                 let color = tinted(Tint::EDGE, BackgroundColor);
                 bsn! {
                     Dot { index: {index} }
-                    Node { width: px(8), height: px(8) }
+                    Node { width: px(6), height: px(6) }
                     @{color}
                 }
             })
             .collect();
         bsn! {
-            Node { justify_content: JustifyContent::Center, column_gap: px(6) }
+            Node { justify_content: JustifyContent::Center, column_gap: px(5) }
             Children [ {dots} ]
         }
     }
@@ -65,7 +65,7 @@ pub(super) fn update_dots(
         for part in children.iter_descendants(entity) {
             if let Ok((dot, mut node, mut color)) = dots.get_mut(part) {
                 let current = dot.index == row.current;
-                node.width = px(if current { 22.0 } else { 8.0 });
+                node.width = px(if current { 14.0 } else { 6.0 });
                 color.0 = if current {
                     palette.pointer
                 } else {

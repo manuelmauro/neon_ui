@@ -53,7 +53,7 @@ impl NeonStat {
             Node {
                 flex_direction: direction,
                 align_items: AlignItems::Center,
-                row_gap: px(4),
+                row_gap: px(2),
             }
             Children [
                 @theme::display("", props.size, props.color)

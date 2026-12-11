@@ -45,7 +45,7 @@ impl Default for NeonStepperProps {
     fn default() -> Self {
         Self {
             suffix: String::new(),
-            value_width: px(150),
+            value_width: px(96),
             font_size: theme::FONT_2XL,
         }
     }
@@ -55,7 +55,7 @@ impl NeonStepper {
     fn scene(props: NeonStepperProps) -> impl Scene {
         bsn! {
             Stepper
-            Node { align_items: AlignItems::Center, column_gap: theme::SP_MD }
+            Node { align_items: AlignItems::Center, column_gap: theme::SP_SM }
             Children [
                 @stepper_key("-", StepperKey::Down)
                 --
@@ -80,7 +80,7 @@ fn stepper_key(label: &'static str, key: StepperKey) -> impl Scene {
     bsn! {
         @NeonTextButton { @label: label, @skin: skin::KEY, @font_size: theme::FONT_LG }
         key
-        Node { width: px(48), height: px(48) }
+        Node { width: px(theme::TARGET_MIN), height: px(theme::TARGET_MIN) }
     }
 }
 

@@ -10,7 +10,10 @@ use bevy::{
 };
 
 use super::{STRIPE_BORDER, Shade, Skin, paint::SkinTexts};
-use crate::theme::{Palette, themed, tinted};
+use crate::{
+    scroll::HeldByScroll,
+    theme::{Palette, themed, tinted},
+};
 
 /// The colours currently on screen, between two [`Skin`] looks while
 /// easing.
@@ -132,6 +135,7 @@ type SkinQuery<'w> = (
     Option<&'w Hovered>,
     Has<Pressed>,
     Has<InteractionDisabled>,
+    Has<HeldByScroll>,
     &'w mut BackgroundColor,
     Option<&'w mut BackgroundGradient>,
     &'w mut BorderColor,
@@ -161,6 +165,7 @@ pub(super) fn animate_skins(
             hovered,
             pressed,
             disabled,
+            held,
             mut bg,
             gradient,
             mut border,
@@ -169,6 +174,9 @@ pub(super) fn animate_skins(
         ) = item;
         // Keyboard focus looks like hover, so the keyboard user sees where they are.
         let hovered = hovered.is_some_and(|h| h.get()) || focused == Some(entity);
+        // A control a scroll holds off is disabled only to refuse the
+        // release: it keeps looking enabled.
+        let disabled = disabled && !held;
         let target = skin.pick(disabled, pressed, hovered).resolve(&palette);
         // A skin swapped for one with a gradient, or without, takes or
         // drops the widget's gradient, even when the looks match.

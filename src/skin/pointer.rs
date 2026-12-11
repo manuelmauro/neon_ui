@@ -8,7 +8,6 @@ use bevy::{
     picking::{cursor::EntityCursor, events::PointerPress, hover::Hovered, pointer::PointerId},
     prelude::*,
     ui::{InteractionDisabled, Pressed},
-    ui_widgets::Button,
     window::SystemCursorIcon,
 };
 
@@ -56,19 +55,19 @@ pub(super) fn show_enabled_cursor(
     }
 }
 
-/// The touch that pressed a [`Button`], so the press can be undone when that
+/// The touch that pressed a button or checkbox, so the press can be undone when that
 /// touch ends.
 #[derive(Component)]
-pub(super) struct TouchPress(u64);
+pub(crate) struct TouchPress(pub(crate) u64);
 
 /// Remembers which touch pressed each button.
 pub(super) fn track_touch_presses(
     press: On<PointerPress>,
-    buttons: Query<(), With<Button>>,
+    controls: crate::scroll::Controls,
     mut commands: Commands,
 ) {
     if let PointerId::Touch(id) = press.pointer.id
-        && buttons.contains(press.entity)
+        && controls.contains(press.entity)
     {
         commands.entity(press.entity).try_insert(TouchPress(id));
     }

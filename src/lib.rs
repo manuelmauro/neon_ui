@@ -8,16 +8,24 @@
 //! - [`headless`]: the behaviour of steppers and pagers, without a look,
 //!   for widgets Bevy's headless `bevy_ui_widgets` lacks.
 //! - [`containers`]: screen roots and modal panels.
+//! - [`scroll`]: [`NeonScroll`](scroll::NeonScroll), a column that scrolls
+//!   by touch drag and wheel, its controls activating on a tap.
 //! - [`chart`]: 2D charts (lines, steps, markers over scaled axes).
 //! - [`display`]: bars, meters, stat tiles, step dots and tables, which show
 //!   values.
 //! - [`focus`]: focus rings for keyboard navigation.
 //! - [`safe_area`]: keeps screen roots clear of notches and rounded corners
 //!   on phones.
-//! - UI scaling: `Val::Px` values are authored for a reference size and
-//!   scaled uniformly to the window.
+//! - [`layout`]: the [`WindowClass`](layout::WindowClass) screens adapt
+//!   to, and a bounded fallback scale for very narrow windows.
 //!
-//! Add [`NeonUiPlugins`] with the size the UI is authored for. Insert a
+//! The kit is mobile first: every size is in real dp (Bevy's logical
+//! pixels) at `UiScale(1.0)`, interactive controls are at least
+//! [`theme::TARGET_MIN`] in both directions, and the type tokens follow
+//! the player's [`theme::TextScale`]. See
+//! `docs/adr/mobile-first-dp-layout.md`.
+//!
+//! Add [`NeonUiPlugins`]. Insert a
 //! [`theme::Palette`] and [`theme::Fonts`] of your own to restyle the kit;
 //! by default it is [`theme::Palette::NEON`] in the Rajdhani it embeds.
 //! Load the fonts before the first screen (e.g. in a loading state) so no
@@ -34,7 +42,7 @@ use bevy::{
     picking::cursor::CursorIconPlugin,
     prelude::*,
 };
-pub use scale::ScaleToFitPlugin;
+pub use layout::ResponsivePlugin;
 
 pub mod anim;
 pub mod chart;
@@ -44,33 +52,30 @@ pub mod controls;
 pub mod display;
 pub mod focus;
 pub mod headless;
+pub mod layout;
 pub mod safe_area;
-pub mod scale;
+pub mod scroll;
 pub mod skin;
 pub mod theme;
 
 /// The kit, the Bevy plugins it needs that `DefaultPlugins` leaves out (tab
-/// navigation and cursor icons), and [`ScaleToFitPlugin`].
+/// navigation and cursor icons), and [`ResponsivePlugin`].
 ///
-/// A game that sets `UiScale` itself disables the scaling:
-/// `NeonUiPlugins { .. }.build().disable::<ScaleToFitPlugin>()`.
+/// A game that sets `UiScale` itself disables the fallback scale:
+/// `NeonUiPlugins.build().disable::<ResponsivePlugin>()`.
 ///
 /// A game that also adds `bevy_feathers`' `FeathersPlugins`, which adds
 /// both of them too, disables them here (Bevy refuses a plugin added twice):
 ///
 /// ```ignore
 /// app.add_plugins(
-///     NeonUiPlugins { reference_size }
+///     NeonUiPlugins
 ///         .build()
 ///         .disable::<TabNavigationPlugin>()
 ///         .disable::<CursorIconPlugin>(),
 /// );
 /// ```
-pub struct NeonUiPlugins {
-    /// The window size, in logical pixels, that the UI's `Val::Px` values
-    /// are authored for. The UI is scaled uniformly to fit the window.
-    pub reference_size: Vec2,
-}
+pub struct NeonUiPlugins;
 
 impl PluginGroup for NeonUiPlugins {
     fn build(self) -> PluginGroupBuilder {
@@ -78,9 +83,7 @@ impl PluginGroup for NeonUiPlugins {
             .add(TabNavigationPlugin)
             .add(CursorIconPlugin)
             .add(NeonUiPlugin)
-            .add(ScaleToFitPlugin {
-                reference_size: self.reference_size,
-            })
+            .add(ResponsivePlugin)
     }
 }
 
@@ -103,6 +106,7 @@ impl Plugin for NeonUiPlugin {
             display::DisplayPlugin,
             focus::FocusPlugin,
             safe_area::SafeAreaPlugin,
+            scroll::ScrollPlugin,
         ));
     }
 }

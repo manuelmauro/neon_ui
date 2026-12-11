@@ -37,20 +37,20 @@ impl NeonPager {
             Node {
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                column_gap: theme::SP_SM,
+                column_gap: theme::SP_XS,
             }
             Children [
-                @NeonTextButton { @label: "‹", @skin: skin::KEY }
+                @NeonTextButton { @label: "‹", @skin: skin::KEY, @font_size: theme::FONT_XL }
                 PagerStep::Previous
-                Node { width: px(36), height: px(32) }
+                Node { width: px(theme::TARGET_MIN), height: px(theme::TARGET_MIN) }
                 --
                 @theme::text("", theme::FONT_SM, Tint::TEXT_MUTED)
                 PagerLabel
-                Node { min_width: px(56), justify_content: JustifyContent::Center }
+                Node { min_width: px(48), justify_content: JustifyContent::Center }
                 --
-                @NeonTextButton { @label: "›", @skin: skin::KEY }
+                @NeonTextButton { @label: "›", @skin: skin::KEY, @font_size: theme::FONT_XL }
                 PagerStep::Next
-                Node { width: px(36), height: px(32) }
+                Node { width: px(theme::TARGET_MIN), height: px(theme::TARGET_MIN) }
             ]
         }
     }

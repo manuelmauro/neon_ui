@@ -79,13 +79,74 @@ pub fn font(face: Face, size: FontSize) -> impl Scene {
     })
 }
 
-pub const FONT_XS: FontSize = FontSize::Px(16.0);
-pub const FONT_SM: FontSize = FontSize::Px(20.0);
-pub const FONT_MD: FontSize = FontSize::Px(24.0);
-pub const FONT_LG: FontSize = FontSize::Px(28.0);
-pub const FONT_XL: FontSize = FontSize::Px(34.0);
-pub const FONT_2XL: FontSize = FontSize::Px(44.0);
-pub const FONT_3XL: FontSize = FontSize::Px(64.0);
+/// The root font size, in sp at a [`TextScale`] of 1: body text. The type
+/// tokens are multiples of it ([`FontSize::Rem`]), so they all follow the
+/// player's text size through Bevy's `RemSize`.
+pub const REM: f32 = 16.0;
+
+/// Captions, table cells, key caps: the smallest text, 12 sp.
+pub const FONT_XS: FontSize = FontSize::Rem(0.75);
+/// Labels and secondary text, 14 sp.
+pub const FONT_SM: FontSize = FontSize::Rem(0.875);
+/// Body text and button labels, 16 sp.
+pub const FONT_MD: FontSize = FontSize::Rem(1.0);
+/// 18 sp.
+pub const FONT_LG: FontSize = FontSize::Rem(1.125);
+/// Primary buttons and values, 22 sp.
+pub const FONT_XL: FontSize = FontSize::Rem(1.375);
+/// Large values, 28 sp.
+pub const FONT_2XL: FontSize = FontSize::Rem(1.75);
+/// Titles, 36 sp.
+pub const FONT_3XL: FontSize = FontSize::Rem(2.25);
+
+/// The player's text size, as a factor of the type tokens: 1.0 by
+/// default, up to [`TextScale::MAX`]. Fill it from the OS setting
+/// (Android's font scale, iOS's Dynamic Type) or from an in-app one; the
+/// kit keeps Bevy's `RemSize` in step, so every text set in the tokens
+/// resizes. Only text grows: layouts must wrap or stack around it.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Resource, Clone, Default, PartialEq)]
+pub struct TextScale(f32);
+
+impl TextScale {
+    pub const MIN: f32 = 1.0;
+    pub const MAX: f32 = 2.0;
+
+    /// `scale`, kept within `MIN..=MAX` (anything not a number is 1).
+    pub fn new(scale: f32) -> Self {
+        if scale.is_finite() {
+            Self(scale.clamp(Self::MIN, Self::MAX))
+        } else {
+            Self(Self::MIN)
+        }
+    }
+
+    pub fn get(self) -> f32 {
+        self.0
+    }
+
+    /// The root font size at this scale, in sp.
+    pub fn rem(self) -> f32 {
+        REM * self.0
+    }
+}
+
+impl Default for TextScale {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
+/// Keeps Bevy's `RemSize` at the player's text size (an app without
+/// Bevy's text has none).
+pub(crate) fn apply_text_scale(scale: Res<TextScale>, rem: Option<ResMut<bevy::text::RemSize>>) {
+    let size = scale.rem();
+    if let Some(mut rem) = rem
+        && rem.0 != size
+    {
+        rem.0 = size;
+    }
+}
 
 /// A text node in the body face.
 pub fn text(content: impl Into<String>, size: FontSize, color: impl Into<Tint>) -> impl Scene {
@@ -93,7 +154,7 @@ pub fn text(content: impl Into<String>, size: FontSize, color: impl Into<Tint>) 
         content.into(),
         Face::Body,
         size,
-        LetterSpacing::Px(0.5),
+        tracking(size, 0.02),
         color.into(),
     )
 }
@@ -115,7 +176,7 @@ pub fn caption(content: impl Into<String>) -> impl Scene {
         content.into(),
         Face::Display,
         FONT_XS,
-        LetterSpacing::Px(3.0),
+        tracking(FONT_XS, 0.18),
         Tint::TEXT_MUTED,
     )
 }
@@ -164,5 +225,45 @@ mod tests {
             LetterSpacing::Rem(2.0 * 0.08)
         );
         assert_eq!(tracking(FontSize::Vh(5.0), 0.08), LetterSpacing::Px(0.0));
+    }
+
+    /// No type token is under 12 sp, the smallest legible size on Android
+    /// and iOS.
+    #[test]
+    fn no_text_is_under_12_sp() {
+        for token in [
+            FONT_XS, FONT_SM, FONT_MD, FONT_LG, FONT_XL, FONT_2XL, FONT_3XL,
+        ] {
+            let FontSize::Rem(rem) = token else {
+                panic!("type tokens are in rem, so they follow the text size");
+            };
+            assert!(rem * REM >= 12.0, "{token:?} is under 12 sp");
+        }
+    }
+
+    /// The kit keeps Bevy's root font size, which the type tokens are in,
+    /// at the text scale.
+    #[test]
+    fn the_text_scale_sets_the_root_font_size() {
+        use bevy::text::RemSize;
+
+        let mut app = App::new();
+        app.init_resource::<RemSize>()
+            .insert_resource(TextScale::new(1.5))
+            .add_systems(Update, apply_text_scale);
+        app.update();
+        assert_eq!(app.world().resource::<RemSize>().0, 24.0);
+        app.insert_resource(TextScale::new(1.0));
+        app.update();
+        assert_eq!(app.world().resource::<RemSize>().0, REM);
+    }
+
+    #[test]
+    fn the_text_scale_stays_within_its_range() {
+        assert_eq!(TextScale::new(0.5).get(), 1.0);
+        assert_eq!(TextScale::new(1.3).get(), 1.3);
+        assert_eq!(TextScale::new(5.0).get(), 2.0);
+        assert_eq!(TextScale::new(f32::NAN).get(), 1.0);
+        assert_eq!(TextScale::new(2.0).rem(), 32.0);
     }
 }

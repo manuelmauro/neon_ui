@@ -63,7 +63,7 @@ pub struct NeonModal;
 pub struct NeonModalProps {
     /// What the panel holds.
     pub contents: Box<dyn SceneList>,
-    /// The panel's width.
+    /// The panel's width; it never grows past the screen.
     pub width: Val,
 }
 
@@ -88,6 +88,8 @@ impl NeonModal {
                 bottom: px(0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
+                // Clear of the screen's edges on the narrowest phone.
+                padding: UiRect::all(theme::SP_LG),
             }
             ModalDialogBarrier
             FixedNode
@@ -97,7 +99,7 @@ impl NeonModal {
             Children [
                 @theme::panel()
                 ModalDialog
-                Node { width: {props.width} }
+                Node { width: {props.width}, max_width: percent(100) }
                 Children [ {props.contents} ]
             ]
         }
@@ -180,7 +182,7 @@ impl NeonCallout {
         bsn! {
             Node {
                 padding: UiRect::axes(px(12), px(8)),
-                border: UiRect::left(px(3)),
+                border: UiRect::left(px(2)),
                 align_items: AlignItems::Center,
             }
             @{stripe}
