@@ -135,7 +135,7 @@ type SkinQuery<'w> = (
     Option<&'w Hovered>,
     Has<Pressed>,
     Has<InteractionDisabled>,
-    Has<HeldByScroll>,
+    Option<&'w HeldByScroll>,
     &'w mut BackgroundColor,
     Option<&'w mut BackgroundGradient>,
     &'w mut BorderColor,
@@ -175,8 +175,8 @@ pub(super) fn animate_skins(
         // Keyboard focus looks like hover, so the keyboard user sees where they are.
         let hovered = hovered.is_some_and(|h| h.get()) || focused == Some(entity);
         // A control a scroll holds off is disabled only to refuse the
-        // release: it keeps looking enabled.
-        let disabled = disabled && !held;
+        // release: it keeps looking enabled, unless locked meanwhile.
+        let disabled = disabled && held.is_none_or(|held| held.locked);
         let target = skin.pick(disabled, pressed, hovered).resolve(&palette);
         // A skin swapped for one with a gradient, or without, takes or
         // drops the widget's gradient, even when the looks match.
