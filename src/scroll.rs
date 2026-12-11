@@ -17,8 +17,11 @@
 
 use bevy::{
     input::touch::{TouchInput, TouchPhase},
-    picking::events::{
-        PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll,
+    picking::{
+        PickingSystems,
+        events::{
+            PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll,
+        },
     },
     prelude::*,
     ui::{Checked, InteractionDisabled, Pressed, UiScale},
@@ -82,10 +85,6 @@ impl NeonScroll {
                 overflow: Overflow::scroll_y(),
             }
             on(drag_scroll)
-            on(end_drag)
-            on(catch_fling)
-            on(let_go_caught)
-            on(cancel_caught)
             on(wheel_stops_fling)
         }
     }
@@ -304,81 +303,116 @@ fn drag_scroll(
     position.y = overscroll.scroll(position.y, max, -delta.y, Edge::Top, Edge::Bottom);
 }
 
-/// Lets go of the held control when the drag ends, and flings on if the
-/// drag was still moving. Picking sends the release's click before the
-/// drag's end, so the control has already refused it.
-fn end_drag(
-    end: On<PointerDragEnd>,
+/// The target of a pointer event and every ancestor: where the scrolls
+/// and swipes it concerns are.
+///
+/// Bevy's widgets stop the pointer events they handle from bubbling past
+/// them: a button stops its press, release, drag end and cancel. So the
+/// kit reads those from picking's messages, which reach it whatever
+/// handled them, rather than observing them on its areas.
+pub(crate) fn path<'a>(
+    target: Entity,
+    parents: &'a Query<&ChildOf>,
+) -> impl Iterator<Item = Entity> + 'a {
+    std::iter::once(target).chain(parents.iter_ancestors(target))
+}
+
+/// Ends the drags on the scrolls around each drag that ended: lets go of
+/// the held control, and flings on if the drag was still moving. A
+/// cancelled touch ends its drag too, without a fling. Picking sends the
+/// release's click before the drag's end, so the control has already
+/// refused it.
+fn end_drags(
+    mut ends: MessageReader<PointerDragEnd>,
+    mut cancels: MessageReader<PointerCancel>,
+    parents: Query<&ChildOf>,
     mut scrolls: Query<(&mut ScrollDrag, &mut Overscroll)>,
     time: Res<Time<Real>>,
     mut commands: Commands,
 ) {
-    let Ok((mut state, mut overscroll)) = scrolls.get_mut(end.entity) else {
-        return;
-    };
-    // Pulled past an edge, the scroll lets the pull go rather than fling.
-    let pulled = overscroll.pulled(Edge::Top) > 0.0 || overscroll.pulled(Edge::Bottom) > 0.0;
-    let fling = if state.scrolling && !pulled {
-        state.fling_speed(time.elapsed_secs_f64())
-    } else {
-        0.0
-    };
-    overscroll.release();
-    // Swipes and scrolls around this one followed the drag until it
-    // picked its way: they hear its end too.
-    if let Some(control) = state.held.take() {
-        commands.entity(control).queue_silenced(release);
+    let ended: Vec<(Entity, bool)> = ends
+        .read()
+        .map(|end| (end.entity, true))
+        .chain(cancels.read().map(|cancel| (cancel.entity, false)))
+        .collect();
+    let now = time.elapsed_secs_f64();
+    for (target, may_fling) in ended {
+        // Swipes and scrolls around the inner one followed the drag until
+        // it picked its way: they hear its end too.
+        for area in path(target, &parents) {
+            let Ok((mut state, mut overscroll)) = scrolls.get_mut(area) else {
+                continue;
+            };
+            // Pulled past an edge, the scroll lets the pull go rather than
+            // fling.
+            let pulled =
+                overscroll.pulled(Edge::Top) > 0.0 || overscroll.pulled(Edge::Bottom) > 0.0;
+            let fling = if may_fling && state.scrolling && !pulled {
+                state.fling_speed(now)
+            } else {
+                0.0
+            };
+            overscroll.release();
+            if let Some(control) = state.held.take() {
+                commands.entity(control).queue_silenced(release);
+            }
+            *state = ScrollDrag { fling, ..default() };
+        }
     }
-    *state = ScrollDrag { fling, ..default() };
 }
 
 /// A touch on a flinging scroll catches it: the scroll stops, and the
 /// control under the touch is held off, so lifting doesn't activate it.
-fn catch_fling(
-    press: On<PointerPress>,
-    mut scrolls: Query<&mut ScrollDrag>,
+fn catch_flings(
+    mut presses: MessageReader<PointerPress>,
     parents: Query<&ChildOf>,
     controls: Controls,
+    mut scrolls: Query<&mut ScrollDrag>,
     mut commands: Commands,
 ) {
-    let Ok(mut state) = scrolls.get_mut(press.entity) else {
-        return;
-    };
-    if !state.flinging() {
-        return;
-    }
-    state.fling = 0.0;
-    if let Some(control) = control_of(press.original_event_target(), &parents, &controls) {
-        commands.entity(control).queue_silenced(hold);
-        state.held = Some(control);
+    for press in presses.read() {
+        let mut caught = None;
+        for area in path(press.entity, &parents) {
+            if let Ok(mut state) = scrolls.get_mut(area)
+                && state.flinging()
+            {
+                state.fling = 0.0;
+                caught.get_or_insert(area);
+            }
+        }
+        let Some(scroll) = caught else {
+            continue;
+        };
+        if let Some(control) = control_of(press.entity, &parents, &controls)
+            && let Ok(mut state) = scrolls.get_mut(scroll)
+        {
+            commands.entity(control).queue_silenced(hold);
+            state.held = Some(control);
+        }
     }
 }
 
 /// The touch that caught a fling lifts without dragging: the control it
-/// held off is enabled again (a drag lets go in `end_drag`). Picking sends
-/// the click before the release, so the control has refused it.
+/// held off is enabled again (a drag lets go in `end_drags`). Picking
+/// sends the click before the release, so the control has refused it.
 fn let_go_caught(
-    release_event: On<PointerRelease>,
-    scrolls: Query<&mut ScrollDrag>,
-    commands: Commands,
+    mut releases: MessageReader<PointerRelease>,
+    parents: Query<&ChildOf>,
+    mut scrolls: Query<&mut ScrollDrag>,
+    mut commands: Commands,
 ) {
-    let_go(release_event.entity, scrolls, commands);
-}
-
-/// As [`let_go_caught`], for a touch the system cancelled.
-fn cancel_caught(cancel: On<PointerCancel>, scrolls: Query<&mut ScrollDrag>, commands: Commands) {
-    let_go(cancel.entity, scrolls, commands);
-}
-
-fn let_go(scroll: Entity, mut scrolls: Query<&mut ScrollDrag>, mut commands: Commands) {
-    let Ok(mut state) = scrolls.get_mut(scroll) else {
-        return;
-    };
-    if state.scrolling {
-        return;
-    }
-    if let Some(control) = state.held.take() {
-        commands.entity(control).queue_silenced(release);
+    for released in releases.read() {
+        for area in path(released.entity, &parents) {
+            let Ok(mut state) = scrolls.get_mut(area) else {
+                continue;
+            };
+            if state.scrolling {
+                continue;
+            }
+            if let Some(control) = state.held.take() {
+                commands.entity(control).queue_silenced(release);
+            }
+        }
     }
 }
 
@@ -512,7 +546,17 @@ impl Plugin for ScrollPlugin {
             .register_type::<ScrollDrag>()
             .register_type::<TapToActivate>()
             .register_type::<HeldByScroll>()
+            .add_message::<PointerPress>()
+            .add_message::<PointerRelease>()
+            .add_message::<PointerDragEnd>()
+            .add_message::<PointerCancel>()
             .add_systems(PreUpdate, tap_inside_scrolls)
+            .add_systems(
+                PreUpdate,
+                (catch_flings, let_go_caught, end_drags)
+                    .chain()
+                    .after(PickingSystems::Last),
+            )
             .add_systems(Update, fling)
             .add_observer(lock_held)
             .add_observer(unlock_held);
@@ -539,6 +583,11 @@ mod tests {
             ScenePlugin,
             InputPlugin,
             InputFocusPlugin,
+            // Bevy's own widgets, as an app has them: a button stops the
+            // pointer events it handles from bubbling past it.
+            bevy::ui_widgets::ButtonPlugin,
+            bevy::ui_widgets::CheckboxPlugin,
+            bevy::ui_widgets::RadioGroupPlugin,
             NeonUiPlugin,
         ))
         .init_resource::<UiScale>()
@@ -702,14 +751,27 @@ mod tests {
         drag_by(app, on, Vec2::new(0.0, dy));
     }
 
-    fn end_drag_on(app: &mut App, on: Entity) {
-        app.world_mut().trigger(PointerDragEnd {
-            entity: on,
-            pointer: touch(),
-            button: bevy::picking::pointer::PointerButton::Primary,
-            distance: Vec2::ZERO,
-        });
+    /// Sends a pointer event as picking does: triggered, to bubble up from
+    /// its target, and written as a message.
+    fn pick<E>(app: &mut App, event: E)
+    where
+        E: Message + Clone + for<'a> bevy::ecs::event::Event<Trigger<'a>: Default>,
+    {
+        app.world_mut().trigger(event.clone());
+        app.world_mut().write_message(event);
         app.update();
+    }
+
+    fn end_drag_on(app: &mut App, on: Entity) {
+        pick(
+            app,
+            PointerDragEnd {
+                entity: on,
+                pointer: touch(),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                distance: Vec2::ZERO,
+            },
+        );
     }
 
     /// A paged list in a scroll: its `PageSwipe` area holds a pager at
@@ -1106,6 +1168,19 @@ mod tests {
         assert_eq!(fling_speed(&app, scroll), 0.0);
     }
 
+    fn press(app: &mut App, on: Entity) {
+        pick(
+            app,
+            PointerPress {
+                entity: on,
+                pointer: touch(),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                hit: hit(),
+                count: 1,
+            },
+        );
+    }
+
     fn hit() -> bevy::picking::backend::HitData {
         bevy::picking::backend::HitData::new(Entity::PLACEHOLDER, 0.0, None, None)
     }
@@ -1123,28 +1198,22 @@ mod tests {
         end_drag_on(&mut app, button);
         assert!(fling_speed(&app, scroll) > 0.0);
 
-        app.world_mut().entity_mut(button).insert(Pressed);
-        app.world_mut().trigger(PointerPress {
-            entity: button,
-            pointer: touch(),
-            button: bevy::picking::pointer::PointerButton::Primary,
-            hit: hit(),
-            count: 1,
-        });
-        app.update();
+        press(&mut app, button);
         let at = scrolled(&app, scroll);
         app.update();
         assert_eq!(scrolled(&app, scroll), at, "stopped");
         let held = app.world().entity(button);
         assert!(held.contains::<InteractionDisabled>() && !held.contains::<Pressed>());
 
-        app.world_mut().trigger(PointerRelease {
-            entity: button,
-            pointer: touch(),
-            button: bevy::picking::pointer::PointerButton::Primary,
-            hit: hit(),
-        });
-        app.update();
+        pick(
+            &mut app,
+            PointerRelease {
+                entity: button,
+                pointer: touch(),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                hit: hit(),
+            },
+        );
         let released = app.world().entity(button);
         assert!(!released.contains::<InteractionDisabled>(), "enabled again");
         assert_eq!(app.world().resource::<Activated>().0, 0, "not activated");
@@ -1155,15 +1224,31 @@ mod tests {
     fn a_touch_on_a_still_scroll_presses() {
         let mut app = app();
         let (_, button) = scroll(&mut app);
-        app.world_mut().entity_mut(button).insert(Pressed);
-        app.world_mut().trigger(PointerPress {
-            entity: button,
-            pointer: touch(),
-            button: bevy::picking::pointer::PointerButton::Primary,
-            hit: hit(),
-            count: 1,
-        });
-        app.update();
-        assert!(!app.world().entity(button).contains::<InteractionDisabled>());
+        press(&mut app, button);
+        let pressed = app.world().entity(button);
+        assert!(pressed.contains::<Pressed>() && !pressed.contains::<InteractionDisabled>());
+    }
+
+    /// A touch the system cancels ends its drag: the control is let go,
+    /// and the scroll doesn't fling.
+    #[test]
+    fn a_cancelled_drag_lets_go_without_a_fling() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        paced(&mut app);
+        for _ in 0..3 {
+            drag(&mut app, button, -20.0);
+        }
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
+        pick(
+            &mut app,
+            PointerCancel {
+                entity: button,
+                pointer: touch(),
+                hit: hit(),
+            },
+        );
+        assert!(!app.world().entity(button).contains::<HeldByScroll>());
+        assert_eq!(fling_speed(&app, scroll), 0.0);
     }
 }

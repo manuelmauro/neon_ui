@@ -2,7 +2,7 @@
 //! swipe on a [`PageSwipe`] area.
 
 use bevy::{
-    picking::events::{PointerDrag, PointerDragEnd},
+    picking::events::{PointerCancel, PointerDrag, PointerDragEnd},
     prelude::*,
     ui::UiScale,
     ui_widgets::Activate,
@@ -10,7 +10,7 @@ use bevy::{
 
 use crate::{
     overscroll::{Edge, Overscroll},
-    scroll::{Controls, DRAG_SLOP, control_of, hold, release},
+    scroll::{Controls, DRAG_SLOP, control_of, hold, path, release},
 };
 
 /// A page among `pages`, for a list too long for one screen, turned by the
@@ -187,32 +187,44 @@ pub(super) fn swipe_pages(
     }
 }
 
-pub(super) fn end_swipe(
-    end: On<PointerDragEnd>,
+/// Ends the swipes around each drag that ended (see
+/// [`path`](crate::scroll::path) for why from messages): lets go of the
+/// held control, and turns the page if the swipe went far enough. A
+/// cancelled touch turns nothing.
+pub(super) fn end_swipes(
+    mut ends: MessageReader<PointerDragEnd>,
+    mut cancels: MessageReader<PointerCancel>,
+    parents: Query<&ChildOf>,
     mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
     children: Query<&Children>,
     mut pagers: Query<&mut Pager>,
     mut commands: Commands,
 ) {
-    let Ok((mut swipe, mut overscroll)) = swipes.get_mut(end.entity) else {
-        return;
-    };
-    overscroll.release();
-    let ended = std::mem::take(&mut *swipe);
-    if let Some(control) = ended.held {
-        commands.entity(control).queue_silenced(release);
-    }
-    if ended.sideways != Some(true) {
-        return;
-    }
-    let Some(step) = swipe_step(ended.travelled.x) else {
-        return;
-    };
-    let pager = std::iter::once(end.entity)
-        .chain(children.iter_descendants(end.entity))
-        .find(|&e| pagers.contains(e));
-    if let Some(pager) = pager {
-        turn(pager, step, &mut pagers, &mut commands);
+    let ended: Vec<(Entity, bool)> = ends
+        .read()
+        .map(|end| (end.entity, true))
+        .chain(cancels.read().map(|cancel| (cancel.entity, false)))
+        .collect();
+    for (target, may_turn) in ended {
+        for area in path(target, &parents) {
+            let Ok((mut swipe, mut overscroll)) = swipes.get_mut(area) else {
+                continue;
+            };
+            overscroll.release();
+            let ended = std::mem::take(&mut *swipe);
+            if let Some(control) = ended.held {
+                commands.entity(control).queue_silenced(release);
+            }
+            if !may_turn || ended.sideways != Some(true) {
+                continue;
+            }
+            let Some(step) = swipe_step(ended.travelled.x) else {
+                continue;
+            };
+            if let Some(pager) = pager_of(area, &children, &pagers.as_readonly()) {
+                turn(pager, step, &mut pagers, &mut commands);
+            }
+        }
     }
 }
 
