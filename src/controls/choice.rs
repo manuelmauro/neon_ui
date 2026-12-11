@@ -16,9 +16,11 @@ use crate::{
     theme,
 };
 
-/// One of a few options, side by side, the chosen one lit: text size
-/// "100% | 130% | 160% | 200%", or a palette. Each option is a touch target
-/// at least [`theme::TARGET_MIN`] tall, and the options share the width.
+/// One of a few options, the chosen one lit: side by side, sharing the
+/// width (text size "100% | 130% | 160% | 200%"), or stacked, each a
+/// full-width row (a palette, its colours shown beside its name; see
+/// [`NeonChoiceProps::details`]). Each option is a touch target at least
+/// [`theme::TARGET_MIN`] tall.
 ///
 /// Tapping an option chooses it and triggers a [`ChoiceChanged`] on the
 /// choice; arrow keys move the choice while it has focus. Setting
@@ -43,8 +45,15 @@ pub struct NeonChoice {
 /// Props of a [`NeonChoice`].
 #[derive(Default)]
 pub struct NeonChoiceProps {
-    /// The options' labels, left to right.
+    /// The options' labels, in order.
     pub options: Vec<String>,
+    /// What each option shows beside its label, in order, if anything: a
+    /// swatch of the colours it picks, say. Options past the end show only
+    /// their label.
+    pub details: Vec<Box<dyn SceneList>>,
+    /// Whether the options stack, each a full-width row with its details on
+    /// the right, rather than sit side by side.
+    pub stacked: bool,
 }
 
 /// An option of a [`NeonChoice`], by its index.
@@ -63,12 +72,32 @@ pub struct ChoiceChanged {
 
 impl NeonChoice {
     fn scene(props: NeonChoiceProps) -> impl Scene {
+        let stacked = props.stacked;
+        let mut details = props.details.into_iter();
         let options: Vec<_> = props
             .options
             .into_iter()
             .enumerate()
             .map(|(index, label)| {
                 let text = skin::TOGGLE_OFF.idle.text;
+                let detail = details.next().unwrap_or_else(|| Box::new(bsn_list! {}));
+                // Side by side, options share the width, their label above
+                // their details; stacked, each is a row, label on the left.
+                let (grow, direction, justify, padding) = if stacked {
+                    (
+                        0.0_f32,
+                        FlexDirection::Row,
+                        JustifyContent::SpaceBetween,
+                        UiRect::axes(px(12), px(8)),
+                    )
+                } else {
+                    (
+                        1.0_f32,
+                        FlexDirection::Column,
+                        JustifyContent::Center,
+                        UiRect::axes(px(8), px(6)),
+                    )
+                };
                 bsn! {
                     @skin::skinned(skin::TOGGLE_OFF)
                     RadioButton
@@ -77,15 +106,22 @@ impl NeonChoice {
                     EntityCursor::System(SystemCursorIcon::Pointer)
                     Hovered
                     Node {
-                        flex_grow: 1.,
-                        flex_basis: px(0),
+                        flex_grow: grow,
+                        flex_basis: { if stacked { Val::Auto } else { px(0) } },
+                        flex_direction: direction,
                         min_width: px(theme::TARGET_MIN),
                         min_height: px(theme::TARGET_MIN),
-                        padding: UiRect::axes(px(8), px(6)),
-                        justify_content: JustifyContent::Center,
+                        padding: padding,
+                        justify_content: justify,
                         align_items: AlignItems::Center,
+                        column_gap: theme::SP_MD,
+                        row_gap: theme::SP_XS,
                     }
-                    Children [ @theme::display(label, theme::FONT_SM, text) ]
+                    Children [
+                        @theme::display(label, theme::FONT_SM, text)
+                        --
+                        {detail}
+                    ]
                 }
             })
             .collect();
@@ -97,7 +133,9 @@ impl NeonChoice {
             FocusIndicator
             on(choose)
             Node {
+                flex_direction: { if stacked { FlexDirection::Column } else { FlexDirection::Row } },
                 column_gap: px(4),
+                row_gap: px(4),
                 align_items: AlignItems::Stretch,
             }
             Children [ {options} ]

@@ -1166,3 +1166,43 @@ fn a_setting_reads_as_a_sentence() {
         );
     }
 }
+
+/// Stacked, a choice's options are full-width rows, each with its details
+/// beside its label.
+#[test]
+fn a_stacked_choice_shows_each_options_details() {
+    use neon_ui::controls::{ChoiceOption, NeonChoice};
+
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonChoice {
+            @options: vec!["NEON".into(), "MONO".into()],
+            @details: vec![
+                Box::new(bsn_list! { Text("five colours") }) as Box<dyn SceneList>,
+                Box::new(bsn_list! { Text("five greys") }),
+            ],
+            @stacked: true,
+        }
+    });
+    app.update();
+    app.update();
+    let world = app.world_mut();
+    let group = world
+        .query_filtered::<&Node, With<NeonChoice>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(group.flex_direction, FlexDirection::Column);
+    let mut options = world.query::<(&ChoiceOption, &Node)>();
+    for (_, node) in options.iter(world) {
+        assert_eq!(node.flex_direction, FlexDirection::Row);
+        assert_eq!(node.justify_content, JustifyContent::SpaceBetween);
+    }
+    let mut texts = world.query::<&Text>();
+    let texts: Vec<_> = texts.iter(world).map(|t| t.0.clone()).collect();
+    for text in ["NEON", "five colours", "MONO", "five greys"] {
+        assert!(
+            texts.iter().any(|t| t == text),
+            "{text} missing from {texts:?}"
+        );
+    }
+}
