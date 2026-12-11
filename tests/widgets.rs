@@ -1206,3 +1206,57 @@ fn a_stacked_choice_shows_each_options_details() {
         );
     }
 }
+
+/// A locked choice takes no picks, and still shows what is chosen.
+#[test]
+fn a_disabled_choice_keeps_its_choice() {
+    use bevy::{
+        ui::{Checked, InteractionDisabled},
+        ui_widgets::{RadioGroup, ValueChange},
+    };
+    use neon_ui::controls::{ChoiceOption, NeonChoice};
+
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonChoice { @options: vec!["A".into(), "B".into()] }
+        NeonChoice { selected: 1, disabled: true }
+    });
+    app.update();
+    app.update();
+    let group = find::<RadioGroup>(&mut app);
+    let world = app.world_mut();
+    let mut options = world.query::<(
+        Entity,
+        &ChoiceOption,
+        Has<Checked>,
+        Has<InteractionDisabled>,
+    )>();
+    let all: Vec<_> = options
+        .iter(world)
+        .map(|(e, o, c, d)| (e, o.0, c, d))
+        .collect();
+    assert!(all.iter().all(|&(_, _, _, disabled)| disabled));
+    assert!(
+        all.iter()
+            .any(|&(_, index, checked, _)| index == 1 && checked)
+    );
+    let first = all.iter().find(|&&(_, index, _, _)| index == 0).unwrap().0;
+
+    app.world_mut().trigger(ValueChange {
+        source: group,
+        value: first,
+        is_final: true,
+    });
+    app.update();
+    assert_eq!(app.world().get::<NeonChoice>(group).unwrap().selected, 1);
+
+    app.world_mut()
+        .get_mut::<NeonChoice>(group)
+        .unwrap()
+        .disabled = false;
+    app.update();
+    let world = app.world_mut();
+    let mut disabled =
+        world.query_filtered::<(), (With<ChoiceOption>, With<InteractionDisabled>)>();
+    assert_eq!(disabled.iter(world).count(), 0, "unlocked");
+}

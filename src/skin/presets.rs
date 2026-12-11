@@ -198,7 +198,18 @@ pub const TOGGLE_ON: Skin = Skin {
     },
     hover: KEY.hover,
     press: KEY.press,
-    disabled: DISABLED,
+    // Locked, a checked control still shows that it is checked, dimmed.
+    disabled: Look {
+        fill: Tint::POINTER_SOFT.with_alpha(0.12),
+        fill_gradient: None,
+        edge: Tint::POINTER.with_alpha(0.15),
+        stripe: Tint::POINTER.with_alpha(0.45),
+        text: Tint::TEXT_MUTED,
+        glow: Tint::NO_GLOW,
+        glow_radius: GLOW_RADIUS,
+        glow_spread: 0.0,
+        nudge: Vec2::new(0.0, 0.0),
+    },
 };
 
 /// An unchecked checkbox.

@@ -5,7 +5,7 @@ use bevy::{
     input_focus::tab_navigation::TabIndex,
     picking::{cursor::EntityCursor, hover::Hovered},
     prelude::*,
-    ui::Checked,
+    ui::{Checked, InteractionDisabled},
     ui_widgets::{ActivateOnPress, RadioButton, RadioGroup, ValueChange},
     window::SystemCursorIcon,
 };
@@ -40,6 +40,9 @@ use crate::{
 pub struct NeonChoice {
     /// The index of the chosen option.
     pub selected: usize,
+    /// Whether the choice is locked: its options take no taps or keys,
+    /// and show dimmed, the chosen one still lit.
+    pub disabled: bool,
 }
 
 /// Props of a [`NeonChoice`].
@@ -154,7 +157,7 @@ fn choose(
     else {
         return;
     };
-    if choice.selected != option.0 {
+    if !choice.disabled && choice.selected != option.0 {
         choice.selected = option.0;
         commands.trigger(ChoiceChanged {
             entity: change.source,
@@ -166,12 +169,12 @@ fn choose(
 /// Lights the chosen option of every new or changed choice.
 pub(super) fn light_choices(
     choices: Query<(&NeonChoice, &Children), Changed<NeonChoice>>,
-    options: Query<(&ChoiceOption, Has<Checked>)>,
+    options: Query<(&ChoiceOption, Has<Checked>, Has<InteractionDisabled>)>,
     mut commands: Commands,
 ) {
     for (choice, children) in &choices {
         for &child in children {
-            let Ok((option, checked)) = options.get(child) else {
+            let Ok((option, checked, disabled)) = options.get(child) else {
                 continue;
             };
             let chosen = option.0 == choice.selected;
@@ -179,6 +182,11 @@ pub(super) fn light_choices(
                 commands.entity(child).insert(Checked);
             } else if !chosen && checked {
                 commands.entity(child).remove::<Checked>();
+            }
+            if choice.disabled && !disabled {
+                commands.entity(child).insert(InteractionDisabled);
+            } else if !choice.disabled && disabled {
+                commands.entity(child).remove::<InteractionDisabled>();
             }
         }
     }
