@@ -89,12 +89,12 @@ impl NeonLegend {
             .map(|LegendEntry { label, color }| {
                 let swatch = tinted(color, BackgroundColor);
                 let glow = tinted(color.with_alpha(0.6), |glow| {
-                    BoxShadow::new(glow, px(0), px(0), px(0), px(8))
+                    BoxShadow::new(glow, px(0), px(0), px(0), px(5))
                 });
                 bsn! {
-                    Node { align_items: AlignItems::Center, column_gap: px(8) }
+                    Node { align_items: AlignItems::Center, column_gap: px(6) }
                     Children [
-                        Node { width: px(14), height: px(4) }
+                        Node { width: px(12), height: px(3) }
                         @{swatch}
                         @{glow}
                         --
@@ -104,7 +104,7 @@ impl NeonLegend {
             })
             .collect();
         bsn! {
-            Node { justify_content: JustifyContent::Center, column_gap: px(28) }
+            Node { justify_content: JustifyContent::Center, column_gap: px(16) }
             Children [ {entries} ]
         }
     }
@@ -193,10 +193,10 @@ fn marker(m: Marker) -> impl Scene {
 }
 
 /// How far labels sit outside the chart: the room a short label needs.
-const LABEL_LEFT: f32 = 28.0;
-const LABEL_RIGHT: f32 = 30.0;
+const LABEL_LEFT: f32 = 24.0;
+const LABEL_RIGHT: f32 = 26.0;
 /// Half a label's height, to centre it on its value.
-const LABEL_HALF_HEIGHT: f32 = 10.0;
+const LABEL_HALF_HEIGHT: f32 = 8.0;
 
 /// A value on an axis, beside the chart.
 fn label(l: Label) -> impl Scene {

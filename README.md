@@ -1,13 +1,31 @@
 # neon_ui
 
-A UI kit for [Bevy] 0.20 games: neon over deep space, with square corners,
+A mobile-first UI kit for [Bevy] 0.20 games: neon over deep space, with square corners,
 hairline frames with a thick accent stripe, a condensed face (Rajdhani by
 default) and glows instead of drop shadows.
 Which neons, and which faces, are the game's.
 
+The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
+
+- **Real units.** Every size is in dp, Bevy's logical pixels: Android's
+  dp, and iOS's and the web's pt. The UI is not scaled to fit the window,
+  so a 48 px button is 48 dp on every screen.
+- **Platform minimums.** Controls are touch targets of at least
+  `theme::TARGET_MIN` (48 dp) both ways; text is never under 12 sp; the
+  palette's text meets 4.5:1 contrast and its frames 3:1. Tests hold the
+  kit to all three.
+- **Responsive layout.** `layout::WindowClass` (compact, medium,
+  expanded, as in Material 3) tells screens when to switch arrangement.
+  Under 360 dp wide the UI scales down a little, never below ×0.85; past
+  that, content scrolls in a `NeonScroll`.
+- **Text size.** The type tokens are in rem, and `theme::TextScale`
+  (1.0–2.0) sets the root size: fill it from the OS text size or an
+  in-app setting, and all the kit's text follows.
+
 - `theme`: the `Palette` and `Fonts` resources, `Tint`s (a colour by its
-  role in the palette, or a fixed one), typography and spacing tokens;
-  text and panels.
+  role in the palette, or a fixed one), `contrast` and `composite`,
+  typography (in rem, scaled by `TextScale`), spacing and touch-target
+  tokens; text and panels.
 - `skin`: `Skin`s, which ease widgets between their idle, hover, pressed
   and disabled looks, nudging them any way and lighting their `SkinIcon`s
   and `SkinStripe` marks along; the kit's skins (`skin::ROW`, ...);
@@ -44,8 +62,13 @@ Which neons, and which faces, are the game's.
 - `focus`: focus rings for keyboard navigation.
 - `safe_area`: lays out `SafeAreaRoot`s inside the safe area on Android
   and iOS.
-- `scale`: `ScaleToFitPlugin`, which scales the UI uniformly so that the
-  reference size its `Val::Px` values are authored for fits the window.
+- `layout`: `WindowClass`, the window's width class, and
+  `ResponsivePlugin`, which keeps it current and scales the UI down a
+  little in windows under `MIN_LAYOUT_WIDTH`.
+- `scroll`: `NeonScroll`, a column that scrolls by touch drag, mouse
+  wheel and trackpad. Controls inside it activate on a tap rather than on
+  press, and a drag past `DRAG_SLOP` scrolls without pressing the control
+  it started on.
 
 The kit is laid out like `bevy_feathers` and built on the same headless
 `bevy_ui_widgets`, but made for games: skins ease between looks instead
@@ -59,9 +82,7 @@ the controls only add the look.
 use bevy::prelude::*;
 use neon_ui::{NeonUiPlugins, containers, controls::NeonTextButton, skin, theme::{self, Tint}};
 
-app.add_plugins(NeonUiPlugins {
-    reference_size: Vec2::new(720.0, 1280.0),
-});
+app.add_plugins(NeonUiPlugins);
 
 commands.spawn_scene(bsn! {
     @containers::screen_root()
@@ -186,15 +207,15 @@ colours keep the palette they spawned with.
 
 - **With `bevy_feathers`:** `FeathersPlugins` adds `TabNavigationPlugin`
   and `CursorIconPlugin` too, so disable them in the kit's group:
-  `NeonUiPlugins { .. }.build().disable::<TabNavigationPlugin>().disable::<CursorIconPlugin>()`.
+  `NeonUiPlugins.build().disable::<TabNavigationPlugin>().disable::<CursorIconPlugin>()`.
 
 - **Fonts:** text is written in the `Fonts` resource's body and display
   faces, asset paths that default to the Rajdhani the plugin embeds
   (`theme::FONT` and `theme::FONT_DISPLAY`). Insert your own to change
   them, and load them before the first screen, for example in a loading
   state, so that no frame shows without text.
-- **Scaling:** a game that sets `UiScale` itself disables the kit's:
-  `NeonUiPlugins { .. }.build().disable::<ScaleToFitPlugin>()`.
+- **Scaling:** a game that sets `UiScale` itself disables the kit's
+  fallback: `NeonUiPlugins.build().disable::<ResponsivePlugin>()`.
 - **Android:** the activity measures the insets and calls a native
   `setSafeArea(int, int, int, int)`. Export it from the game's crate, named
   after the activity's package and class:

@@ -213,11 +213,11 @@ fn text_is_written_in_the_games_fonts() {
     assert_eq!(path_of(&mut app, "display"), "ui/fonts/Display.ttf");
 }
 
-/// A game that sets `UiScale` itself turns the kit's scaling off.
+/// A game that sets `UiScale` itself turns the kit's fallback scale off.
 #[test]
 fn the_scaling_can_be_turned_off() {
     use bevy::window::{PrimaryWindow, WindowResolution};
-    use neon_ui::ScaleToFitPlugin;
+    use neon_ui::ResponsivePlugin;
 
     let mut app = App::new();
     app.add_plugins((
@@ -227,16 +227,10 @@ fn the_scaling_can_be_turned_off() {
         InputFocusPlugin,
     ))
     .insert_resource(UiScale(1.25))
-    .add_plugins(
-        neon_ui::NeonUiPlugins {
-            reference_size: Vec2::new(720.0, 1280.0),
-        }
-        .build()
-        .disable::<ScaleToFitPlugin>(),
-    );
+    .add_plugins(neon_ui::NeonUiPlugins.build().disable::<ResponsivePlugin>());
     app.world_mut().spawn((
         Window {
-            resolution: WindowResolution::new(360, 640),
+            resolution: WindowResolution::new(300, 640),
             ..default()
         },
         PrimaryWindow,
@@ -262,12 +256,10 @@ fn the_plugin_group_makes_room_for_another_kit() {
     ))
     .init_resource::<UiScale>()
     .add_plugins(
-        neon_ui::NeonUiPlugins {
-            reference_size: Vec2::new(720.0, 1280.0),
-        }
-        .build()
-        .disable::<TabNavigationPlugin>()
-        .disable::<CursorIconPlugin>(),
+        neon_ui::NeonUiPlugins
+            .build()
+            .disable::<TabNavigationPlugin>()
+            .disable::<CursorIconPlugin>(),
     )
     .add_plugins((TabNavigationPlugin, CursorIconPlugin));
     app.update();
@@ -848,7 +840,7 @@ fn a_look_sets_how_wide_it_glows() {
         let glow = &shadow.0[0];
         if plain {
             assert_eq!(glow.blur_radius, px(skin::GLOW_RADIUS));
-            assert_eq!(skin::GLOW_RADIUS, 22.0);
+            assert_eq!(skin::GLOW_RADIUS, 12.0);
         } else {
             assert_eq!((glow.blur_radius, glow.spread_radius), (px(14), px(0)));
             wide_widget = Some(entity);
@@ -1011,4 +1003,60 @@ fn a_widget_can_swap_a_gradient_skin_for_a_flat_one_and_back() {
             vec![neon::MAGENTA, neon::MAGENTA_SOFT]
         )
     );
+}
+
+/// The least size a node can take in one direction: its fixed size, or
+/// its minimum, whichever is larger (in dp; 0 for anything else).
+fn least(size: Val, min: Val) -> f32 {
+    let px = |v: Val| if let Val::Px(px) = v { px } else { 0.0 };
+    px(size).max(px(min))
+}
+
+/// Every interactive control the kit spawns is a touch target of at least
+/// `TARGET_MIN` dp in both directions (Android's 48 dp; iOS asks 44 pt).
+#[test]
+fn every_control_is_a_full_size_touch_target() {
+    use bevy::ui_widgets::{Button, Checkbox};
+    use neon_ui::controls::NeonCheckbox;
+
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node
+        Children [
+            @NeonTextButton { @label: "OK" }
+            --
+            @NeonButton
+            --
+            @NeonCheckbox { @label: "SOUND" }
+            --
+            @NeonStepper
+            Stepper { value: 2, min: 1, max: 9 }
+            --
+            @NeonPager
+            Pager { pages: 3 }
+        ]
+    });
+    app.update();
+
+    let world = app.world_mut();
+    let mut controls =
+        world.query_filtered::<(Entity, &Node), Or<(With<Button>, With<Checkbox>)>>();
+    let sizes: Vec<_> = controls
+        .iter(world)
+        .map(|(entity, node)| {
+            (
+                entity,
+                least(node.width, node.min_width),
+                least(node.height, node.min_height),
+            )
+        })
+        .collect();
+    // Two buttons, a checkbox, two stepper keys and two pager keys.
+    assert_eq!(sizes.len(), 7);
+    for (entity, width, height) in sizes {
+        assert!(
+            width >= theme::TARGET_MIN && height >= theme::TARGET_MIN,
+            "{entity} is {width}×{height} dp"
+        );
+    }
 }

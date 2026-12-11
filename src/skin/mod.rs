@@ -26,6 +26,7 @@ mod presets;
 pub use animate::{SkinEasing, SkinState, skinned};
 pub use look::{FillGradient, GLOW_RADIUS, Look, STRIPE_BORDER, Shade};
 pub use paint::{OwnTextColor, SkinIcon, SkinStripe};
+pub(crate) use pointer::TouchPress;
 pub use pointer::{Interactive, interactive};
 pub use presets::{DISABLED, KEY, ROW, ROW_ACCENT, ROW_INERT, ROW_SELECTED, TOGGLE_OFF, TOGGLE_ON};
 
@@ -99,6 +100,7 @@ impl Plugin for SkinPlugin {
             .add_systems(
                 Update,
                 (
+                    crate::scroll::activate_missed_taps,
                     pointer::release_touch_presses,
                     animate::animate_skins,
                     paint::paint_newcomers,

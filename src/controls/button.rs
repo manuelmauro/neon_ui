@@ -11,7 +11,8 @@ use crate::{
     theme,
 };
 
-/// A skinned button with its caption centred.
+/// A skinned button with its caption centred, at least
+/// [`theme::TARGET_MIN`] in both directions.
 #[derive(SceneComponent, Default, Clone, Reflect)]
 #[scene(NeonButtonProps)]
 #[reflect(Component, Clone, Default)]
@@ -44,6 +45,8 @@ impl NeonButton {
             Node {
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
+                min_width: px(theme::TARGET_MIN),
+                min_height: px(theme::TARGET_MIN),
             }
             Children [ {props.caption} ]
         }

@@ -28,7 +28,7 @@ const ROW_HOVER: Look = Look {
     glow: Tint::GLOW_POINTER,
     glow_radius: GLOW_RADIUS,
     glow_spread: 0.0,
-    nudge: Vec2::new(10.0, 0.0),
+    nudge: Vec2::new(5.0, 0.0),
 };
 
 /// A menu entry: a chrome outline, lit in the pointer's colour and nudged
@@ -75,7 +75,7 @@ pub const ROW_ACCENT: Skin = Skin {
         glow: Tint::GLOW_POINTER,
         glow_radius: GLOW_RADIUS,
         glow_spread: 0.0,
-        nudge: Vec2::new(10.0, 0.0),
+        nudge: Vec2::new(5.0, 0.0),
     },
     press: Look {
         fill: Tint::POINTER_PRESS,
@@ -86,7 +86,7 @@ pub const ROW_ACCENT: Skin = Skin {
         glow: Tint::GLOW_POINTER,
         glow_radius: GLOW_RADIUS,
         glow_spread: 0.0,
-        nudge: Vec2::new(10.0, 0.0),
+        nudge: Vec2::new(5.0, 0.0),
     },
     disabled: DISABLED,
 };
@@ -114,7 +114,7 @@ pub const ROW_SELECTED: Skin = Skin {
         glow: Tint::GLOW_POINTER,
         glow_radius: GLOW_RADIUS,
         glow_spread: 0.0,
-        nudge: Vec2::new(10.0, 0.0),
+        nudge: Vec2::new(5.0, 0.0),
     },
     press: Look {
         fill: Tint::FILL_PRESS,
@@ -125,7 +125,7 @@ pub const ROW_SELECTED: Skin = Skin {
         glow: Tint::GLOW_POINTER,
         glow_radius: GLOW_RADIUS,
         glow_spread: 0.0,
-        nudge: Vec2::new(10.0, 0.0),
+        nudge: Vec2::new(5.0, 0.0),
     },
     disabled: DISABLED,
 };
@@ -216,12 +216,12 @@ mod tests {
             stripe,
             text,
             glow,
-            glow_radius: 22.0,
+            glow_radius: 12.0,
             glow_spread: 0.0,
             nudge: Vec2::new(nudge, 0.0),
         };
         let no_glow = rgba(157, 123, 255, 0.0);
-        let row_hover = look(FILL_HOVER, MINT, MINT, MINT, GLOW_MINT, 10.0);
+        let row_hover = look(FILL_HOVER, MINT, MINT, MINT, GLOW_MINT, 5.0);
         let disabled = look(FILL_IDLE, EDGE_FAINT, VIOLET_DIM, TEXT_FAINT, no_glow, 0.0);
         let cases = [
             (
@@ -244,11 +244,11 @@ mod tests {
             ),
             (
                 ROW_ACCENT.hover,
-                look(MINT, MINT, MINT, INK, GLOW_MINT, 10.0),
+                look(MINT, MINT, MINT, INK, GLOW_MINT, 5.0),
             ),
             (
                 ROW_ACCENT.press,
-                look(rgb(60, 200, 150), MINT, MINT, INK, GLOW_MINT, 10.0),
+                look(rgb(60, 200, 150), MINT, MINT, INK, GLOW_MINT, 5.0),
             ),
             (
                 KEY.hover,

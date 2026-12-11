@@ -10,7 +10,7 @@ use bevy::{
     window::{PrimaryWindow, WindowResolution},
 };
 use neon_ui::{
-    NeonUiPlugin, ScaleToFitPlugin,
+    NeonUiPlugin, ResponsivePlugin,
     containers::{NeonCallout, NeonHeader, NeonModal},
     controls::{CheckFrame, CheckMark, NeonCheckbox},
     focus::{FocusIndicator, FocusWithinIndicator},
@@ -172,26 +172,46 @@ fn a_checkbox_restyles_as_it_is_checked_and_unchecked() {
     assert_eq!(checkbox_look(&mut app), off);
 }
 
-/// The UI scale is set so the reference size fits the window.
+/// The UI stays at real dp on phones and up, scales down a little in a
+/// window narrower than the kit is laid out for, and reports the window's
+/// width class.
 #[test]
-fn the_ui_scales_to_fit_the_window() {
+fn the_ui_follows_the_window_width() {
+    use neon_ui::layout::WindowClass;
+
     let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        ScaleToFitPlugin {
-            reference_size: Vec2::new(720.0, 1280.0),
-        },
-    ))
-    .init_resource::<UiScale>();
-    app.world_mut().spawn((
-        Window {
-            resolution: WindowResolution::new(360, 1280),
-            ..default()
-        },
-        PrimaryWindow,
-    ));
+    app.add_plugins((MinimalPlugins, ResponsivePlugin))
+        .init_resource::<UiScale>();
+    let window = app
+        .world_mut()
+        .spawn((
+            Window {
+                resolution: WindowResolution::new(412, 915),
+                ..default()
+            },
+            PrimaryWindow,
+        ))
+        .id();
     app.update();
-    assert_eq!(app.world().resource::<UiScale>().0, 0.5);
+    assert_eq!(app.world().resource::<UiScale>().0, 1.0);
+    assert_eq!(*app.world().resource::<WindowClass>(), WindowClass::Compact);
+
+    let resize = |app: &mut App, width: u32| {
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .resolution
+            .set(width as f32, 900.0);
+        app.update();
+    };
+    resize(&mut app, 324);
+    assert_eq!(app.world().resource::<UiScale>().0, 0.9);
+    resize(&mut app, 1024);
+    assert_eq!(app.world().resource::<UiScale>().0, 1.0);
+    assert_eq!(
+        *app.world().resource::<WindowClass>(),
+        WindowClass::Expanded
+    );
 }
 
 /// The kit's marker and container components are registered for

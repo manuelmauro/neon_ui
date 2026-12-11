@@ -42,9 +42,7 @@ pub struct NeonBarProps {
 
 impl Default for NeonBarProps {
     fn default() -> Self {
-        Self {
-            glow_radius: px(10),
-        }
+        Self { glow_radius: px(6) }
     }
 }
 
@@ -53,7 +51,7 @@ impl NeonBar {
         let track = tinted(Tint::TRACK, BackgroundColor);
         // The bar's colours come with its first update.
         bsn! {
-            Node { width: percent(100), height: px(8) }
+            Node { width: percent(100), height: px(6) }
             @{track}
             Children [
                 Node { width: percent(0), height: percent(100) }

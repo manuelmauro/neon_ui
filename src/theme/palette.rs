@@ -37,8 +37,8 @@ pub mod neon {
     /// Dims the game behind a modal panel.
     pub const BACKDROP: Color = rgba(2, 1, 8, 0.70);
 
-    /// Frames.
-    pub const EDGE: Color = rgba(157, 123, 255, 0.35);
+    /// Frames: 3:1 against the surfaces, as the edge of a control must be.
+    pub const EDGE: Color = rgba(157, 123, 255, 0.65);
     pub const EDGE_FAINT: Color = rgba(157, 123, 255, 0.14);
 
     /// Widget fills at rest, under the pointer and pressed: the neons
@@ -54,7 +54,8 @@ pub mod neon {
 
     pub const TEXT: Color = rgb(234, 231, 255);
     pub const TEXT_MUTED: Color = rgb(150, 142, 200);
-    pub const TEXT_FAINT: Color = rgba(150, 142, 200, 0.5);
+    /// The least important text, still 4.5:1 against the surfaces.
+    pub const TEXT_FAINT: Color = rgb(128, 121, 175);
     /// Text on a neon fill.
     pub const INK: Color = rgb(8, 5, 20);
 }
@@ -336,9 +337,76 @@ pub fn tinted<C: Component>(
     themed(move |palette| component(tint.resolve(palette)))
 }
 
+/// The WCAG contrast ratio of `color` over `background`, from 1 (none) to
+/// 21 (black on white). A translucent colour is composited over the
+/// background first; composite a translucent background over what is
+/// behind it with [`composite`].
+pub fn contrast(color: Color, background: Color) -> f32 {
+    let over = composite(color, background).to_linear();
+    let background = background.to_linear();
+    let luminance = |c: LinearRgba| 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue;
+    let (a, b) = (luminance(over), luminance(background));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// `color` composited over `background`, opaque.
+pub fn composite(color: Color, background: Color) -> Color {
+    let alpha = color.alpha();
+    let (color, background) = (color.to_linear(), background.to_linear());
+    Color::LinearRgba(LinearRgba::rgb(
+        color.red * alpha + background.red * (1.0 - alpha),
+        color.green * alpha + background.green * (1.0 - alpha),
+        color.blue * alpha + background.blue * (1.0 - alpha),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Text reads at 4.5:1 and the chrome and frames that identify
+    /// controls at 3:1 (WCAG 1.4.3 and 1.4.11), over space, panels and
+    /// widgets' fills.
+    #[test]
+    fn the_neon_palette_meets_wcag_contrast() {
+        let p = Palette::NEON;
+        let backgrounds = [
+            ("void", p.void),
+            ("surface", composite(p.surface, p.void)),
+            ("surface deep", composite(p.surface_deep, p.void)),
+            ("fill", p.fill_idle),
+        ];
+        for (name, background) in backgrounds {
+            for (role, color, least) in [
+                ("text", p.text, 4.5),
+                ("text muted", p.text_muted, 4.5),
+                ("text faint", p.text_faint, 4.5),
+                ("chrome", p.chrome, 3.0),
+                ("edge", p.edge, 3.0),
+                ("forward", p.forward, 3.0),
+                ("pointer", p.pointer, 3.0),
+            ] {
+                let ratio = contrast(color, background);
+                assert!(
+                    ratio >= least,
+                    "{role} over {name} is {ratio:.2}:1, under {least}:1"
+                );
+            }
+        }
+        // Text on a lit (neon) fill.
+        for fill in [p.pointer, p.forward, p.chrome] {
+            assert!(contrast(p.ink, fill) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn contrast_runs_from_1_to_21() {
+        assert!((contrast(Color::WHITE, Color::BLACK) - 21.0).abs() < 0.01);
+        assert!((contrast(Color::BLACK, Color::WHITE) - 21.0).abs() < 0.01);
+        assert_eq!(contrast(Color::WHITE, Color::WHITE), 1.0);
+        // Fully transparent text has no contrast at all.
+        assert_eq!(contrast(Color::NONE, Color::BLACK), 1.0);
+    }
 
     #[test]
     fn a_tint_is_a_role_of_the_palette_or_a_fixed_colour() {

@@ -144,12 +144,12 @@ impl Shade {
 }
 
 /// How far the kit's looks glow, in logical pixels: [`Look::glow_radius`].
-pub const GLOW_RADIUS: f32 = 22.0;
+pub const GLOW_RADIUS: f32 = 12.0;
 
 /// Border widths of a skinned frame: hairlines, and the thick stripe on
 /// the left.
 pub const STRIPE_BORDER: UiRect =
-    UiRect::new(Val::Px(3.0), Val::Px(1.0), Val::Px(1.0), Val::Px(1.0));
+    UiRect::new(Val::Px(2.0), Val::Px(1.0), Val::Px(1.0), Val::Px(1.0));
 
 #[cfg(test)]
 mod tests {
@@ -162,8 +162,8 @@ mod tests {
     fn a_nudge_eases_back_as_well_as_out() {
         let palette = Palette::NEON;
         let (out, home) = (ROW.hover.resolve(&palette), ROW.idle.resolve(&palette));
-        assert_eq!(out.nudge, Vec2::new(10.0, 0.0));
-        assert_eq!(out.mix(&home, 0.5, 0.5).nudge, Vec2::new(5.0, 0.0));
+        assert_eq!(out.nudge, Vec2::new(5.0, 0.0));
+        assert_eq!(out.mix(&home, 0.5, 0.5).nudge, Vec2::new(2.5, 0.0));
         assert_eq!(out.mix(&home, 1.0, 1.0).nudge, home.nudge);
     }
 

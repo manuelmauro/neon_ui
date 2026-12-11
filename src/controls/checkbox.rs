@@ -49,15 +49,17 @@ impl NeonCheckbox {
             on(on_checked_insert)
             on(on_checked_remove)
             Node {
-                height: px(52),
-                padding: UiRect::horizontal(px(16)),
-                column_gap: px(14),
+                min_width: px(theme::TARGET_MIN),
+                min_height: px(theme::TARGET_MIN),
+                padding: UiRect::axes(px(12), px(6)),
+                column_gap: px(10),
                 align_items: AlignItems::Center,
             }
             Children [
                 Node {
-                    width: px(20),
-                    height: px(20),
+                    width: px(18),
+                    height: px(18),
+                    flex_shrink: 0.,
                     border: UiRect::all(px(1)),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
@@ -65,7 +67,7 @@ impl NeonCheckbox {
                 @{frame}
                 CheckFrame
                 Children [
-                    Node { width: px(10), height: px(10) }
+                    Node { width: px(8), height: px(8) }
                     @{mark}
                     CheckMark
                 ]

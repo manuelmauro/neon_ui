@@ -38,7 +38,7 @@ impl Default for NeonMeterProps {
     fn default() -> Self {
         Self {
             label: String::new(),
-            label_width: px(90),
+            label_width: px(64),
             color: Tint::POINTER,
             glow: Tint::GLOW_POINTER,
         }
@@ -48,19 +48,19 @@ impl Default for NeonMeterProps {
 impl NeonMeter {
     fn scene(props: NeonMeterProps) -> impl Scene {
         bsn! {
-            Node { align_items: AlignItems::Center, column_gap: px(12) }
+            Node { align_items: AlignItems::Center, column_gap: px(8) }
             Children [
                 @theme::display(props.label, theme::FONT_XS, Tint::TEXT)
                 MeterText
                 Node { width: {props.label_width} }
                 --
                 @NeonBar { color: {props.color}, glow: {props.glow} }
-                Node { flex_grow: 1., height: px(8) }
+                Node { flex_grow: 1., height: px(6) }
                 --
                 @theme::text("", theme::FONT_SM, Tint::TEXT)
                 MeterText
                 MeterReadout
-                Node { width: px(48), justify_content: JustifyContent::End }
+                Node { min_width: px(40), justify_content: JustifyContent::End }
             ]
         }
     }

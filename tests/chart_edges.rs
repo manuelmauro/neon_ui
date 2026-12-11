@@ -154,8 +154,8 @@ fn labels_sit_outside_their_side_of_the_chart() {
     assert_eq!(parts.len(), 2);
     let node = |part| app.world().get::<Node>(part).unwrap().clone();
     let (left, right) = (node(parts[0]), node(parts[1]));
-    assert_eq!((left.left, left.right), (px(-28.0), Val::Auto));
-    assert_eq!(left.top, px(-10.0));
-    assert_eq!((right.left, right.right), (Val::Auto, px(-30.0)));
-    assert_eq!(right.top, px(190.0));
+    assert_eq!((left.left, left.right), (px(-24.0), Val::Auto));
+    assert_eq!(left.top, px(-8.0));
+    assert_eq!((right.left, right.right), (Val::Auto, px(-26.0)));
+    assert_eq!(right.top, px(192.0));
 }
