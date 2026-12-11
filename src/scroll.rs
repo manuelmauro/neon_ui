@@ -7,7 +7,8 @@
 //! lists do, rather than on press: the kit takes their
 //! `ActivateOnPress` away. Once a drag passes [`DRAG_SLOP`] the scroll
 //! takes the gesture, and the control under the finger lets go without
-//! activating. Dragged past its top or bottom, the scroll lights that
+//! activating; a drag that goes sideways is left to a swipe around the
+//! scroll (a [`PageSwipe`](crate::headless::PageSwipe)). Dragged past its top or bottom, the scroll lights that
 //! edge (see [`overscroll`](crate::overscroll)).
 
 use bevy::{
@@ -71,8 +72,12 @@ impl NeonScroll {
 #[derive(Component, Clone, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct ScrollDrag {
-    travelled: f32,
+    /// How far the drag went, in dp, until it picks its way.
+    travelled: Vec2,
     scrolling: bool,
+    /// The drag went sideways: it is not the scroll's, but a swipe's
+    /// around it.
+    sideways: bool,
     /// The control the drag started on, held off while the scroll runs.
     held: Option<Entity>,
 }
@@ -140,13 +145,20 @@ fn drag_scroll(
     let Ok((mut state, mut position, mut overscroll, node)) = scrolls.get_mut(drag.entity) else {
         return;
     };
-    // An inner scroll takes the drag; outer ones don't move with it.
-    drag.propagate(false);
+    if state.sideways {
+        return;
+    }
     let scale = ui_scale.0.max(f32::EPSILON);
     let delta = drag.delta / scale;
     if !state.scrolling {
-        state.travelled += delta.length();
-        if state.travelled < DRAG_SLOP {
+        // Until the drag picks its way, a swipe around the scroll follows
+        // it too, and both pick the same way at the same slop.
+        state.travelled += delta;
+        if state.travelled.length() < DRAG_SLOP {
+            return;
+        }
+        if state.travelled.x.abs() > state.travelled.y.abs() {
+            state.sideways = true;
             return;
         }
         state.scrolling = true;
@@ -158,6 +170,8 @@ fn drag_scroll(
             state.held = Some(control);
         }
     }
+    // An inner scroll takes the drag; outer ones don't move with it.
+    drag.propagate(false);
     let visible = node.size().y * node.inverse_scale_factor;
     let content = node.content_size().y * node.inverse_scale_factor;
     let max = (content - visible).max(0.0);
@@ -168,7 +182,7 @@ fn drag_scroll(
 /// release's click before the drag's end, so the control has already
 /// refused it.
 fn end_drag(
-    mut end: On<PointerDragEnd>,
+    end: On<PointerDragEnd>,
     mut scrolls: Query<(&mut ScrollDrag, &mut Overscroll)>,
     mut commands: Commands,
 ) {
@@ -176,7 +190,8 @@ fn end_drag(
         return;
     };
     overscroll.release();
-    end.propagate(false);
+    // Swipes and scrolls around this one followed the drag until it
+    // picked its way: they hear its end too.
     if let Some(control) = state.held.take() {
         commands
             .entity(control)
@@ -496,6 +511,55 @@ mod tests {
         node.content_size = Vec2::new(200.0, 400.0);
         node.inverse_scale_factor = 1.0;
         (scroll, pager, button)
+    }
+
+    /// A sideways drag on a scroll is left to a swipe around it: the page
+    /// turns and the scroll stays put. Up or down, the scroll takes it.
+    #[test]
+    fn a_scroll_leaves_sideways_drags_to_a_swipe_around_it() {
+        use crate::headless::{PageSwipe, Pager};
+
+        let mut app = app();
+        app.world_mut().commands().spawn_scene(bsn! {
+            PageSwipe
+            Pager { pages: 2 }
+            Node
+            Children [
+                @NeonScroll
+                Children [ @NeonTextButton { @label: "ROW" } ]
+            ]
+        });
+        app.update();
+        let world = app.world_mut();
+        let scroll = world
+            .query_filtered::<Entity, With<NeonScroll>>()
+            .single(world)
+            .unwrap();
+        let pager = world
+            .query_filtered::<Entity, With<Pager>>()
+            .single(world)
+            .unwrap();
+        let button = world
+            .query_filtered::<Entity, With<Button>>()
+            .single(world)
+            .unwrap();
+        let mut node = world.get_mut::<ComputedNode>(scroll).unwrap();
+        node.size = Vec2::new(200.0, 200.0);
+        node.content_size = Vec2::new(200.0, 400.0);
+        node.inverse_scale_factor = 1.0;
+
+        drag_by(&mut app, button, Vec2::new(-5.0, -2.0));
+        drag_by(&mut app, button, Vec2::new(-30.0, -4.0));
+        drag_by(&mut app, button, Vec2::new(-30.0, -4.0));
+        assert_eq!(scrolled(&app, scroll), 0.0, "the scroll stays put");
+        end_drag_on(&mut app, button);
+        assert_eq!(page(&app, pager), 1, "the swipe turns the page");
+
+        drag_by(&mut app, button, Vec2::new(2.0, -9.0));
+        drag_by(&mut app, button, Vec2::new(60.0, -20.0));
+        assert!(scrolled(&app, scroll) > 0.0, "up: the scroll's");
+        end_drag_on(&mut app, button);
+        assert_eq!(page(&app, pager), 1, "and no page turns");
     }
 
     fn page(app: &App, pager: Entity) -> usize {
