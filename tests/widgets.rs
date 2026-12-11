@@ -1034,13 +1034,18 @@ fn every_control_is_a_full_size_touch_target() {
             --
             @NeonPager
             Pager { pages: 3 }
+            --
+            @neon_ui::controls::NeonChoice { @options: vec!["A".into(), "B".into()] }
         ]
     });
     app.update();
 
     let world = app.world_mut();
-    let mut controls =
-        world.query_filtered::<(Entity, &Node), Or<(With<Button>, With<Checkbox>)>>();
+    let mut controls = world.query_filtered::<(Entity, &Node), Or<(
+        With<Button>,
+        With<Checkbox>,
+        With<bevy::ui_widgets::RadioButton>,
+    )>>();
     let sizes: Vec<_> = controls
         .iter(world)
         .map(|(entity, node)| {
@@ -1051,12 +1056,113 @@ fn every_control_is_a_full_size_touch_target() {
             )
         })
         .collect();
-    // Two buttons, a checkbox, two stepper keys and two pager keys.
-    assert_eq!(sizes.len(), 7);
+    // Two buttons, a checkbox, two stepper keys, two pager keys and two
+    // options.
+    assert_eq!(sizes.len(), 9);
     for (entity, width, height) in sizes {
         assert!(
             width >= theme::TARGET_MIN && height >= theme::TARGET_MIN,
             "{entity} is {width}×{height} dp"
+        );
+    }
+}
+
+#[derive(Resource, Default)]
+struct Chosen(Vec<usize>);
+
+fn chosen_options(app: &mut App) -> Vec<usize> {
+    use bevy::ui::Checked;
+    use neon_ui::controls::ChoiceOption;
+    let world = app.world_mut();
+    let mut options = world.query_filtered::<&ChoiceOption, With<Checked>>();
+    options.iter(world).map(|option| option.0).collect()
+}
+
+/// A choice lights the option it holds, chooses the one its group reports
+/// (telling the game once), and follows a choice set from code.
+#[test]
+fn a_choice_lights_and_reports_the_chosen_option() {
+    use bevy::ui_widgets::{RadioGroup, ValueChange};
+    use neon_ui::controls::{ChoiceChanged, ChoiceOption, NeonChoice};
+
+    let mut app = app();
+    app.init_resource::<Chosen>();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonChoice { @options: vec!["100%".into(), "130%".into(), "160%".into()] }
+        NeonChoice { selected: 1 }
+        on(|changed: On<ChoiceChanged>, mut chosen: ResMut<Chosen>| chosen.0.push(changed.index))
+    });
+    app.update();
+    app.update();
+    assert_eq!(chosen_options(&mut app), [1]);
+
+    let group = find::<RadioGroup>(&mut app);
+    let world = app.world_mut();
+    let mut options = world.query::<(Entity, &ChoiceOption, &skin::Skin)>();
+    let lit: Vec<_> = options
+        .iter(world)
+        .filter(|(_, _, skin)| **skin == skin::TOGGLE_ON)
+        .map(|(_, option, _)| option.0)
+        .collect();
+    assert_eq!(lit, [1]);
+    let third = options
+        .iter(world)
+        .find(|(_, option, _)| option.0 == 2)
+        .unwrap()
+        .0;
+
+    let pick = |app: &mut App, option: Entity| {
+        app.world_mut().trigger(ValueChange {
+            source: group,
+            value: option,
+            is_final: true,
+        });
+        app.update();
+    };
+    pick(&mut app, third);
+    assert_eq!(chosen_options(&mut app), [2]);
+    assert_eq!(app.world().get::<NeonChoice>(group).unwrap().selected, 2);
+    pick(&mut app, third);
+    assert_eq!(app.world().resource::<Chosen>().0, [2], "told once");
+
+    app.world_mut()
+        .get_mut::<NeonChoice>(group)
+        .unwrap()
+        .selected = 0;
+    app.update();
+    assert_eq!(chosen_options(&mut app), [0]);
+    assert_eq!(
+        app.world().resource::<Chosen>().0,
+        [2],
+        "code tells nothing"
+    );
+}
+
+/// A setting shows its name and what it does.
+#[test]
+fn a_setting_reads_as_a_sentence() {
+    use neon_ui::containers::NeonSetting;
+
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonSetting {
+            @title: "Show letters",
+            @description: "Writes each spoken letter on screen too.",
+            @control: {bsn_list! { @NeonTextButton { @label: "ON" } }},
+        }
+    });
+    app.update();
+    let world = app.world_mut();
+    let mut texts = world.query::<&Text>();
+    let texts: Vec<_> = texts.iter(world).map(|t| t.0.clone()).collect();
+    for text in [
+        "Show letters",
+        "Writes each spoken letter on screen too.",
+        "ON",
+    ] {
+        assert!(
+            texts.iter().any(|t| t == text),
+            "{text} missing from {texts:?}"
         );
     }
 }

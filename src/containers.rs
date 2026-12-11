@@ -192,12 +192,95 @@ impl NeonCallout {
     }
 }
 
+/// A setting, as a row a player can read: its name, a line saying what it
+/// does, and its control. A small control (a checkbox, a stepper) sits on
+/// the right; a wide one (a [`NeonChoice`](crate::controls::NeonChoice))
+/// goes under the words, full width.
+///
+/// ```ignore
+/// bsn! {
+///     @NeonSetting {
+///         @title: "Show letters",
+///         @description: "Writes each spoken letter on screen too.",
+///         @control: {bsn_list! { @NeonCheckbox { @label: "ON" } }},
+///     }
+/// }
+/// ```
+#[derive(SceneComponent, Default, Clone, Reflect)]
+#[scene(NeonSettingProps)]
+#[reflect(Component, Clone, Default)]
+pub struct NeonSetting;
+
+/// Props of a [`NeonSetting`].
+pub struct NeonSettingProps {
+    pub title: String,
+    /// What the setting does, in a short plain sentence.
+    pub description: String,
+    pub control: Box<dyn SceneList>,
+    /// Whether the control goes under the words, full width, rather than
+    /// beside them.
+    pub wide: bool,
+}
+
+impl Default for NeonSettingProps {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            description: String::new(),
+            control: Box::new(bsn_list! {}),
+            wide: false,
+        }
+    }
+}
+
+impl NeonSetting {
+    fn scene(props: NeonSettingProps) -> impl Scene {
+        let (direction, align) = if props.wide {
+            (FlexDirection::Column, AlignItems::Stretch)
+        } else {
+            (FlexDirection::Row, AlignItems::Center)
+        };
+        let description = (!props.description.is_empty()).then(|| {
+            bsn_list! { @theme::text(props.description, theme::FONT_SM, Tint::TEXT_MUTED) }
+        });
+        bsn! {
+            Node {
+                flex_direction: direction,
+                align_items: align,
+                column_gap: theme::SP_MD,
+                row_gap: theme::SP_SM,
+                padding: UiRect::vertical(theme::SP_SM),
+            }
+            Children [
+                // The words take the room left, and wrap.
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    flex_grow: 1.,
+                    flex_shrink: 1.,
+                    flex_basis: px(0),
+                    min_width: px(0),
+                    row_gap: px(2),
+                }
+                Children [
+                    @theme::text(props.title, theme::FONT_MD, Tint::TEXT)
+                    --
+                    {description}
+                ]
+                --
+                Node { flex_shrink: 0., flex_direction: FlexDirection::Column }
+                Children [ {props.control} ]
+            ]
+        }
+    }
+}
+
 pub(crate) struct ContainersPlugin;
 
 impl Plugin for ContainersPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<NeonModal>()
             .register_type::<NeonHeader>()
-            .register_type::<NeonCallout>();
+            .register_type::<NeonCallout>()
+            .register_type::<NeonSetting>();
     }
 }
