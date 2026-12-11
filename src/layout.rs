@@ -90,8 +90,9 @@ fn follow_window(
     if ui_scale.0 != scale {
         ui_scale.0 = scale;
     }
-    // The width the layout gets, in the UI's own dp.
-    class.set_if_neq(WindowClass::of_width(width / scale));
+    // Scaled down only under MIN_LAYOUT_WIDTH, where the class is compact
+    // either way.
+    class.set_if_neq(WindowClass::of_width(width));
 }
 
 #[cfg(test)]

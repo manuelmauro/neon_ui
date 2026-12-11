@@ -241,6 +241,23 @@ mod tests {
         }
     }
 
+    /// The kit keeps Bevy's root font size, which the type tokens are in,
+    /// at the text scale.
+    #[test]
+    fn the_text_scale_sets_the_root_font_size() {
+        use bevy::text::RemSize;
+
+        let mut app = App::new();
+        app.init_resource::<RemSize>()
+            .insert_resource(TextScale::new(1.5))
+            .add_systems(Update, apply_text_scale);
+        app.update();
+        assert_eq!(app.world().resource::<RemSize>().0, 24.0);
+        app.insert_resource(TextScale::new(1.0));
+        app.update();
+        assert_eq!(app.world().resource::<RemSize>().0, REM);
+    }
+
     #[test]
     fn the_text_scale_stays_within_its_range() {
         assert_eq!(TextScale::new(0.5).get(), 1.0);

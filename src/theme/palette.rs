@@ -400,6 +400,25 @@ mod tests {
     }
 
     #[test]
+    fn a_translucent_colour_composites_in_linear_light() {
+        let half_white = Color::WHITE.with_alpha(0.5);
+        let over = composite(half_white, Color::BLACK).to_linear();
+        assert_eq!(
+            (over.red, over.green, over.blue, over.alpha),
+            (0.5, 0.5, 0.5, 1.0)
+        );
+        let quarter = composite(Color::srgba(1.0, 0.0, 0.0, 0.25), Color::WHITE).to_linear();
+        assert_eq!(
+            (quarter.red, quarter.green, quarter.blue),
+            (1.0, 0.75, 0.75)
+        );
+        assert_eq!(
+            composite(Color::BLACK, Color::WHITE).to_linear(),
+            LinearRgba::BLACK
+        );
+    }
+
+    #[test]
     fn contrast_runs_from_1_to_21() {
         assert!((contrast(Color::WHITE, Color::BLACK) - 21.0).abs() < 0.01);
         assert!((contrast(Color::BLACK, Color::WHITE) - 21.0).abs() < 0.01);
