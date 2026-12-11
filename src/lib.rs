@@ -53,6 +53,7 @@ pub mod display;
 pub mod focus;
 pub mod headless;
 pub mod layout;
+pub mod overscroll;
 pub mod safe_area;
 pub mod scroll;
 pub mod skin;
@@ -107,6 +108,7 @@ impl Plugin for NeonUiPlugin {
             focus::FocusPlugin,
             safe_area::SafeAreaPlugin,
             scroll::ScrollPlugin,
+            overscroll::OverscrollPlugin,
         ));
     }
 }

@@ -8,7 +8,10 @@ use bevy::{
     ui_widgets::Activate,
 };
 
-use crate::scroll::{Controls, DRAG_SLOP, HeldByScroll, control_of};
+use crate::{
+    overscroll::{Edge, Overscroll},
+    scroll::{Controls, DRAG_SLOP, HeldByScroll, control_of},
+};
 
 /// A page among `pages`, for a list too long for one screen, turned by the
 /// [`PagerStep`] buttons among its descendants, or by a swipe on a
@@ -95,9 +98,11 @@ pub const SWIPE_DISTANCE: f32 = 48.0;
 /// A drag decides its way once it passes [`DRAG_SLOP`]: sideways, it is
 /// the swipe's, and a [`NeonScroll`](crate::scroll::NeonScroll) around
 /// the area doesn't move; up or down, it is the scroll's. A swipe that
-/// starts on a button doesn't press it.
+/// starts on a button doesn't press it. Swiped past the first or last
+/// page, the area lights the edge it is pulled toward.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
+#[require(Overscroll)]
 pub struct PageSwipe {
     /// How far the current drag has gone, in dp.
     travelled: Vec2,
@@ -125,15 +130,37 @@ fn swipe_step(dx: f32) -> Option<PagerStep> {
     }
 }
 
+/// The pager a swipe on `area` turns: the area's own, or its first among
+/// its descendants.
+fn pager_of(area: Entity, children: &Query<&Children>, pagers: &Query<&Pager>) -> Option<Entity> {
+    std::iter::once(area)
+        .chain(children.iter_descendants(area))
+        .find(|&e| pagers.contains(e))
+}
+
+/// The edge a swipe by `dx` dp pulls past, and how far, on a pager at its
+/// first or last page.
+fn pulled_past(pager: &Pager, dx: f32) -> Option<(Edge, f32)> {
+    let last = pager.pages.saturating_sub(1);
+    if dx < 0.0 && pager.page >= last {
+        Some((Edge::Right, -dx))
+    } else if dx > 0.0 && pager.page == 0 {
+        Some((Edge::Left, dx))
+    } else {
+        None
+    }
+}
+
 pub(super) fn swipe_pages(
     mut drag: On<PointerDrag>,
-    mut swipes: Query<&mut PageSwipe>,
+    mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
+    (children, pagers): (Query<&Children>, Query<&Pager>),
     parents: Query<&ChildOf>,
     controls: Controls,
     ui_scale: Res<UiScale>,
     mut commands: Commands,
 ) {
-    let Ok(mut swipe) = swipes.get_mut(drag.entity) else {
+    let Ok((mut swipe, mut overscroll)) = swipes.get_mut(drag.entity) else {
         return;
     };
     swipe.travelled += drag.delta / ui_scale.0.max(f32::EPSILON);
@@ -152,19 +179,28 @@ pub(super) fn swipe_pages(
     if swipe.sideways == Some(true) {
         // The swipe's: a scroll around it stays put.
         drag.propagate(false);
+        // Past the first or last page, the edge it pulls toward lights.
+        let pager = pager_of(drag.entity, &children, &pagers).and_then(|e| pagers.get(e).ok());
+        let pull = pager.and_then(|pager| pulled_past(pager, swipe.travelled.x));
+        overscroll.set(Edge::Left, 0.0);
+        overscroll.set(Edge::Right, 0.0);
+        if let Some((edge, dp)) = pull {
+            overscroll.set(edge, dp);
+        }
     }
 }
 
 pub(super) fn end_swipe(
     end: On<PointerDragEnd>,
-    mut swipes: Query<(&mut PageSwipe, Has<Pager>)>,
+    mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
     children: Query<&Children>,
     mut pagers: Query<&mut Pager>,
     mut commands: Commands,
 ) {
-    let Ok((mut swipe, own)) = swipes.get_mut(end.entity) else {
+    let Ok((mut swipe, mut overscroll)) = swipes.get_mut(end.entity) else {
         return;
     };
+    overscroll.release();
     let ended = std::mem::take(&mut *swipe);
     if let Some(control) = ended.held {
         commands
@@ -177,13 +213,9 @@ pub(super) fn end_swipe(
     let Some(step) = swipe_step(ended.travelled.x) else {
         return;
     };
-    let pager = if own {
-        Some(end.entity)
-    } else {
-        children
-            .iter_descendants(end.entity)
-            .find(|&e| pagers.contains(e))
-    };
+    let pager = std::iter::once(end.entity)
+        .chain(children.iter_descendants(end.entity))
+        .find(|&e| pagers.contains(e));
     if let Some(pager) = pager {
         turn(pager, step, &mut pagers, &mut commands);
     }
@@ -198,6 +230,18 @@ mod tests {
         assert_eq!(sideways(Vec2::new(5.0, 5.0)), None, "within the slop");
         assert_eq!(sideways(Vec2::new(-9.0, 3.0)), Some(true));
         assert_eq!(sideways(Vec2::new(3.0, 9.0)), Some(false));
+    }
+
+    #[test]
+    fn a_swipe_pulls_past_the_first_and_last_pages() {
+        let first = Pager { page: 0, pages: 3 };
+        let last = Pager { page: 2, pages: 3 };
+        assert_eq!(pulled_past(&first, 30.0), Some((Edge::Left, 30.0)));
+        assert_eq!(pulled_past(&first, -30.0), None, "a next page");
+        assert_eq!(pulled_past(&last, -30.0), Some((Edge::Right, 30.0)));
+        assert_eq!(pulled_past(&last, 30.0), None, "a page before");
+        let only = Pager { page: 0, pages: 1 };
+        assert!(pulled_past(&only, 30.0).is_some() && pulled_past(&only, -30.0).is_some());
     }
 
     #[test]

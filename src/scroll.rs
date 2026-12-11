@@ -7,7 +7,8 @@
 //! lists do, rather than on press: the kit takes their
 //! `ActivateOnPress` away. Once a drag passes [`DRAG_SLOP`] the scroll
 //! takes the gesture, and the control under the finger lets go without
-//! activating.
+//! activating. Dragged past its top or bottom, the scroll lights that
+//! edge (see [`overscroll`](crate::overscroll)).
 
 use bevy::{
     input::touch::{TouchInput, TouchPhase},
@@ -20,7 +21,10 @@ use bevy::{
     },
 };
 
-use crate::skin::TouchPress;
+use crate::{
+    overscroll::{Edge, Overscroll},
+    skin::TouchPress,
+};
 
 /// How far, in dp, a finger moves before a press becomes a scroll.
 pub const DRAG_SLOP: f32 = 8.0;
@@ -51,6 +55,7 @@ impl NeonScroll {
         bsn! {
             ScrollArea
             ScrollDrag
+            Overscroll
             Node {
                 flex_direction: FlexDirection::Column,
                 overflow: Overflow::scroll_y(),
@@ -121,13 +126,18 @@ pub(crate) fn control_of(
 /// control the drag started on.
 fn drag_scroll(
     mut drag: On<PointerDrag>,
-    mut scrolls: Query<(&mut ScrollDrag, &mut ScrollPosition, &ComputedNode)>,
+    mut scrolls: Query<(
+        &mut ScrollDrag,
+        &mut ScrollPosition,
+        &mut Overscroll,
+        &ComputedNode,
+    )>,
     parents: Query<&ChildOf>,
     controls: Controls,
     ui_scale: Res<UiScale>,
     mut commands: Commands,
 ) {
-    let Ok((mut state, mut position, node)) = scrolls.get_mut(drag.entity) else {
+    let Ok((mut state, mut position, mut overscroll, node)) = scrolls.get_mut(drag.entity) else {
         return;
     };
     // An inner scroll takes the drag; outer ones don't move with it.
@@ -151,7 +161,7 @@ fn drag_scroll(
     let visible = node.size().y * node.inverse_scale_factor;
     let content = node.content_size().y * node.inverse_scale_factor;
     let max = (content - visible).max(0.0);
-    position.y = (position.y - delta.y).clamp(0.0, max);
+    position.y = overscroll.scroll(position.y, max, -delta.y, Edge::Top, Edge::Bottom);
 }
 
 /// Lets go of the held control when the drag ends. Picking sends the
@@ -159,12 +169,13 @@ fn drag_scroll(
 /// refused it.
 fn end_drag(
     mut end: On<PointerDragEnd>,
-    mut scrolls: Query<&mut ScrollDrag>,
+    mut scrolls: Query<(&mut ScrollDrag, &mut Overscroll)>,
     mut commands: Commands,
 ) {
-    let Ok(mut state) = scrolls.get_mut(end.entity) else {
+    let Ok((mut state, mut overscroll)) = scrolls.get_mut(end.entity) else {
         return;
     };
+    overscroll.release();
     end.propagate(false);
     if let Some(control) = state.held.take() {
         commands
@@ -575,18 +586,40 @@ mod tests {
         assert_eq!(scrolled(&app, scroll), 3.0, "and back down");
         drag(&mut app, button, -1000.0);
         assert_eq!(scrolled(&app, scroll), 200.0, "no further than the content");
+        let pulled = |app: &App| {
+            app.world()
+                .get::<Overscroll>(scroll)
+                .unwrap()
+                .pulled(Edge::Bottom)
+        };
+        assert_eq!(pulled(&app), 803.0, "the rest pulls past the bottom");
+        drag(&mut app, button, 800.0);
+        assert_eq!(
+            scrolled(&app, scroll),
+            200.0,
+            "dragging back gives the pull back first"
+        );
         drag(&mut app, button, 1000.0);
         assert_eq!(scrolled(&app, scroll), 0.0, "no further than the top");
         drag(&mut app, button, -100.0);
+        assert_eq!(scrolled(&app, scroll), 0.0, "still giving the pull back");
 
         end_drag_on(&mut app, button);
         let released = app.world().entity(button);
         assert!(!released.contains::<HeldByScroll>());
         assert!(!released.contains::<InteractionDisabled>());
+        let overscroll = app.world().get::<Overscroll>(scroll).unwrap();
+        assert_eq!(
+            overscroll.pulled(Edge::Top),
+            0.0,
+            "letting go lets the pull go"
+        );
 
         // A new drag starts within the slop again.
         drag(&mut app, button, -7.0);
-        assert_eq!(scrolled(&app, scroll), 100.0);
+        assert_eq!(scrolled(&app, scroll), 0.0);
+        drag(&mut app, button, -3.0);
+        assert_eq!(scrolled(&app, scroll), 3.0, "past the slop: it scrolls");
     }
 
     /// A drag of exactly the slop is a scroll.
