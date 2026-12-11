@@ -380,9 +380,10 @@ mod tests {
             .single(app.world())
             .unwrap();
         let mut node = app.world_mut().get_mut::<ComputedNode>(scroll).unwrap();
-        node.size = Vec2::new(100.0, 100.0);
-        node.content_size = Vec2::new(100.0, 300.0);
-        node.inverse_scale_factor = 1.0;
+        // In physical pixels, at a scale factor of 2.
+        node.size = Vec2::new(200.0, 200.0);
+        node.content_size = Vec2::new(200.0, 600.0);
+        node.inverse_scale_factor = 0.5;
         (scroll, button)
     }
 
@@ -440,6 +441,15 @@ mod tests {
         // A new drag starts within the slop again.
         drag(&mut app, button, -7.0);
         assert_eq!(scrolled(&app, scroll), 100.0);
+    }
+
+    /// A drag of exactly the slop is a scroll.
+    #[test]
+    fn a_drag_of_the_slop_scrolls() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        drag(&mut app, button, -DRAG_SLOP);
+        assert_eq!(scrolled(&app, scroll), DRAG_SLOP);
     }
 
     /// Drags are in window pixels; the scroll moves in the UI's dp.
