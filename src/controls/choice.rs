@@ -6,12 +6,13 @@ use bevy::{
     picking::{cursor::EntityCursor, hover::Hovered},
     prelude::*,
     ui::{Checked, InteractionDisabled},
-    ui_widgets::{ActivateOnPress, RadioButton, RadioGroup, ValueChange},
+    ui_widgets::{RadioButton, RadioGroup, ValueChange},
     window::SystemCursorIcon,
 };
 
 use crate::{
     focus::FocusIndicator,
+    scroll::TapToActivate,
     skin::{self, Skin},
     theme,
 };
@@ -104,7 +105,7 @@ impl NeonChoice {
                 bsn! {
                     @skin::skinned(skin::TOGGLE_OFF)
                     RadioButton
-                    ActivateOnPress
+                    TapToActivate
                     ChoiceOption({index})
                     EntityCursor::System(SystemCursorIcon::Pointer)
                     Hovered

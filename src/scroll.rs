@@ -3,9 +3,9 @@
 //! [`TextScale`](crate::theme::TextScale).
 //!
 //! On a touch screen a drag that starts on a control must scroll, not
-//! press it. So controls inside a scroll activate on a tap, as native
-//! lists do, rather than on press: the kit takes their
-//! `ActivateOnPress` away. Once a drag passes [`DRAG_SLOP`] the scroll
+//! press it. The kit's controls activate on a tap anyway (see
+//! [`TapToActivate`]); one given `ActivateOnPress` loses it inside a
+//! scroll, as a drag couldn't start on it. Once a drag passes [`DRAG_SLOP`] the scroll
 //! takes the gesture, and the control under the finger lets go without
 //! activating; a drag that goes sideways is left to a swipe around the
 //! scroll (a [`PageSwipe`](crate::headless::PageSwipe)). Dragged past its top or bottom, the scroll lights that
@@ -152,7 +152,12 @@ fn scroll_range(node: &ComputedNode) -> f32 {
     (content - visible).max(0.0)
 }
 
-/// A control inside a [`NeonScroll`]: it activates on a tap, not on press.
+/// A control that activates on a tap: when the finger or button lifts on
+/// it, not when it lands. Sliding off before lifting cancels the tap, and
+/// the control shows as pressed only while the pointer is on it. As both
+/// Android and iOS do it, and every kit control does, unless it is given
+/// `ActivateOnPress`: for controls whose moment matters, such as a game's
+/// answer, outside a [`NeonScroll`].
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct TapToActivate;
@@ -239,6 +244,8 @@ type PressedTaps<'w, 's> = Query<
         With<TapToActivate>,
         With<Pressed>,
         Without<InteractionDisabled>,
+        // Activated already, on its press.
+        Without<ActivateOnPress>,
     ),
 >;
 
@@ -467,7 +474,8 @@ fn fling_step(speed: f32, seconds: f32) -> (f32, f32) {
     (moved, if after.abs() < STOP { 0.0 } else { after })
 }
 
-/// Makes controls inside a scroll activate on a tap rather than on press.
+/// Makes controls given `ActivateOnPress` inside a scroll activate on a
+/// tap instead: a drag must be able to start on them.
 pub(crate) fn tap_inside_scrolls(
     added: Query<Entity, Added<ActivateOnPress>>,
     parents: Query<&ChildOf>,
@@ -569,6 +577,8 @@ mod tests {
         input::InputPlugin, input_focus::InputFocusPlugin, scene::ScenePlugin, ui::UiScale,
     };
 
+    use bevy::picking::events::PointerClick;
+
     use super::*;
     use crate::{NeonUiPlugin, controls::NeonTextButton};
 
@@ -622,13 +632,116 @@ mod tests {
         app.update();
     }
 
+    /// A button outside any scroll.
+    fn free_button(app: &mut App, on_press: bool) -> Entity {
+        if on_press {
+            app.world_mut().commands().spawn_scene(bsn! {
+                @NeonTextButton { @label: "GO" }
+                ActivateOnPress
+            });
+        } else {
+            app.world_mut()
+                .commands()
+                .spawn_scene(bsn! { @NeonTextButton { @label: "GO" } });
+        }
+        app.update();
+        app.update();
+        app.world_mut()
+            .query_filtered::<Entity, With<Button>>()
+            .single(app.world())
+            .unwrap()
+    }
+
+    fn click(app: &mut App, on: Entity) {
+        pick(
+            app,
+            PointerClick {
+                entity: on,
+                pointer: touch(),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                hit: hit(),
+                duration: std::time::Duration::from_millis(80),
+                count: 1,
+            },
+        );
+    }
+
+    fn release(app: &mut App, on: Entity) {
+        pick(
+            app,
+            PointerRelease {
+                entity: on,
+                pointer: touch(),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                hit: hit(),
+            },
+        );
+    }
+
+    fn activated(app: &App) -> usize {
+        app.world().resource::<Activated>().0
+    }
+
+    /// A button activates when the finger lifts on it, not when it lands.
+    #[test]
+    fn a_button_activates_when_the_finger_lifts_on_it() {
+        let mut app = app();
+        let button = free_button(&mut app, false);
+        press(&mut app, button);
+        assert!(app.world().entity(button).contains::<Pressed>());
+        assert_eq!(activated(&app), 0, "not as the finger lands");
+        click(&mut app, button);
+        release(&mut app, button);
+        end_touch(&mut app, 1);
+        assert_eq!(activated(&app), 1, "once, as it lifts");
+    }
+
+    /// Sliding off a button before lifting cancels the tap.
+    #[test]
+    fn sliding_off_a_button_cancels_its_tap() {
+        let mut app = app();
+        let button = free_button(&mut app, false);
+        let elsewhere = app.world_mut().spawn(Node::default()).id();
+        press(&mut app, button);
+        // Lifted elsewhere: picking clicks nothing, and ends the drag that
+        // started on the button.
+        release(&mut app, elsewhere);
+        pick(
+            &mut app,
+            PointerDragEnd {
+                entity: button,
+                pointer: touch(),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                distance: Vec2::new(0.0, 120.0),
+            },
+        );
+        end_touch(&mut app, 1);
+        assert_eq!(activated(&app), 0);
+        assert!(!app.world().entity(button).contains::<Pressed>());
+    }
+
+    /// A control given `ActivateOnPress` activates as the finger lands,
+    /// and only then.
+    #[test]
+    fn a_control_on_press_activates_as_the_finger_lands_once() {
+        let mut app = app();
+        let button = free_button(&mut app, true);
+        press(&mut app, button);
+        assert_eq!(activated(&app), 1, "as the finger lands");
+        release(&mut app, button);
+        end_touch(&mut app, 1);
+        assert_eq!(activated(&app), 1, "not again as it lifts");
+    }
+
     #[test]
     fn controls_in_a_scroll_activate_on_a_tap() {
         let mut app = app();
         let button = button(&mut app);
-        let world = app.world();
-        assert!(!world.entity(button).contains::<ActivateOnPress>());
-        assert!(world.entity(button).contains::<TapToActivate>());
+        assert!(app.world().entity(button).contains::<TapToActivate>());
+        // Even one given `ActivateOnPress`: a drag must start on it.
+        app.world_mut().entity_mut(button).insert(ActivateOnPress);
+        app.update();
+        assert!(!app.world().entity(button).contains::<ActivateOnPress>());
     }
 
     /// A tap too quick for picking to click still activates its control,

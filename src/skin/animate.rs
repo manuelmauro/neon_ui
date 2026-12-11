@@ -3,8 +3,12 @@
 //! look of its interaction state, its gradient fill included.
 
 use bevy::{
+    ecs::entity::EntityHashSet,
     input_focus::{InputFocus, InputFocusVisible},
-    picking::hover::Hovered,
+    picking::{
+        hover::{HoverMap, Hovered},
+        pointer::PointerId,
+    },
     prelude::*,
     ui::{InteractionDisabled, Pressed},
 };
@@ -143,18 +147,35 @@ type SkinQuery<'w> = (
     &'w mut UiTransform,
 );
 
+/// What is under a finger on the screen: each entity a touch hovers, and
+/// their ancestors. Bevy's [`Hovered`] follows only the mouse.
+fn under_touches(hover_map: Option<&HoverMap>, parents: &Query<&ChildOf>) -> EntityHashSet {
+    let mut under = EntityHashSet::default();
+    for (pointer, hits) in hover_map.into_iter().flat_map(|map| map.iter()) {
+        if !matches!(pointer, PointerId::Touch(_)) {
+            continue;
+        }
+        for &entity in hits.keys() {
+            under.insert(entity);
+            under.extend(parents.iter_ancestors(entity));
+        }
+    }
+    under
+}
+
 /// Eases every skinned widget towards the look of its interaction state and
 /// colours the text inside it to match.
 pub(super) fn animate_skins(
     time: Res<Time>,
     mut widgets: Query<SkinQuery>,
     mut texts: SkinTexts,
-    focus: Res<InputFocus>,
-    focus_visible: Res<InputFocusVisible>,
+    (focus, focus_visible): (Res<InputFocus>, Res<InputFocusVisible>),
     (palette, easing): (Res<Palette>, Res<SkinEasing>),
+    (hover_map, parents): (Option<Res<HoverMap>>, Query<&ChildOf>),
     mut commands: Commands,
 ) {
     let focused = focus.get().filter(|_| focus_visible.0);
+    let touched = under_touches(hover_map.as_deref(), &parents);
     let t = SkinEasing::step(easing.rate, time.delta_secs());
     let glow_t = SkinEasing::step(easing.glow_rate, time.delta_secs());
     for item in &mut widgets {
@@ -172,8 +193,13 @@ pub(super) fn animate_skins(
             mut shadow,
             mut transform,
         ) = item;
+        let mouse_over = hovered.is_some_and(|h| h.get());
+        // A press shows only while the mouse or a finger is on the widget:
+        // slid off, the tap is cancelled (see `TapToActivate`), and it
+        // looks so.
+        let pressed = pressed && (mouse_over || touched.contains(&entity));
         // Keyboard focus looks like hover, so the keyboard user sees where they are.
-        let hovered = hovered.is_some_and(|h| h.get()) || focused == Some(entity);
+        let hovered = mouse_over || focused == Some(entity);
         // A control a scroll holds off is disabled only to refuse the
         // release: it keeps looking enabled, unless locked meanwhile.
         let disabled = disabled && held.is_none_or(|held| held.locked);
@@ -276,5 +302,67 @@ mod tests {
         let glow_behind = from.mix(&to, 1.0, 0.0);
         assert_eq!(glow_behind.fill, to.fill);
         assert_eq!(glow_behind.glow, from.glow);
+    }
+
+    /// A pressed widget looks pressed while the finger that pressed it is
+    /// on it, and not once it slides off.
+    #[test]
+    fn a_press_shows_while_the_finger_is_on_the_widget() {
+        use bevy::{
+            input::{InputPlugin, touch::TouchInput},
+            input_focus::InputFocusPlugin,
+            picking::backend::HitData,
+            scene::ScenePlugin,
+            ui::UiScale,
+        };
+
+        use crate::{NeonUiPlugin, controls::NeonTextButton};
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            ScenePlugin,
+            InputPlugin,
+            InputFocusPlugin,
+            bevy::ui_widgets::ButtonPlugin,
+            NeonUiPlugin,
+        ))
+        .init_resource::<UiScale>()
+        .init_asset::<Font>()
+        .add_message::<TouchInput>()
+        .insert_resource(SkinEasing::from_seconds(0.0, 0.0));
+        app.world_mut()
+            .commands()
+            .spawn_scene(bsn! { @NeonTextButton { @label: "GO" } });
+        app.update();
+        app.update();
+        let (button, skin) = app
+            .world_mut()
+            .query_filtered::<(Entity, &Skin), With<bevy::ui_widgets::Button>>()
+            .single(app.world())
+            .map(|(entity, skin)| (entity, *skin))
+            .unwrap();
+        let palette = Palette::NEON;
+        let shown = |app: &App| app.world().get::<SkinState>(button).unwrap().0.unwrap();
+        let under_finger = |on: Option<Entity>| {
+            let mut map = HoverMap::default();
+            map.insert(
+                PointerId::Touch(1),
+                on.map(|entity| (entity, HitData::new(Entity::PLACEHOLDER, 0.0, None, None)))
+                    .into_iter()
+                    .collect(),
+            );
+            map
+        };
+
+        app.world_mut().entity_mut(button).insert(Pressed);
+        app.insert_resource(under_finger(Some(button)));
+        app.update();
+        assert_eq!(shown(&app), skin.press.resolve(&palette), "pressed");
+
+        app.insert_resource(under_finger(None));
+        app.update();
+        assert_eq!(shown(&app), skin.idle.resolve(&palette), "slid off");
     }
 }

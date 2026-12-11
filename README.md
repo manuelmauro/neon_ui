@@ -66,9 +66,8 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   `ResponsivePlugin`, which keeps it current and scales the UI down a
   little in windows under `MIN_LAYOUT_WIDTH`.
 - `scroll`: `NeonScroll`, a column that scrolls by touch drag, mouse
-  wheel and trackpad. Controls inside it activate on a tap rather than on
-  press, and a drag past `DRAG_SLOP` scrolls without pressing the control
-  it started on.
+  wheel and trackpad. A drag past `DRAG_SLOP` scrolls without pressing the
+  control it started on, even one given `ActivateOnPress`.
 
 The kit is laid out like `bevy_feathers` and built on the same headless
 `bevy_ui_widgets`, but made for games: skins ease between looks instead
@@ -101,7 +100,10 @@ commands.spawn_scene(bsn! {
 ```
 
 Controls are scene components: set the props you need and leave the rest
-to their defaults. Buttons activate on press-down and trigger `Activate`.
+to their defaults. Controls activate on a tap, as on Android and iOS: when the finger lifts
+on them, and sliding off cancels. Add `ActivateOnPress` to a control whose
+moment matters (a game's answer) to have it activate as the finger lands.
+Buttons trigger `Activate`.
 Checkboxes are controlled: they trigger `ValueChange<bool>`, and your
 observer inserts or removes `Checked`. A stepper's and a pager's state is
 on the headless part they come with, which you patch:
