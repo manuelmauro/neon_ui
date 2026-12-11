@@ -10,7 +10,8 @@
 //!   [`StepperKey`] buttons inside it. It is controlled: a key triggers a
 //!   `ValueChange<i64>`, which [`stepper_self_update`] can apply.
 //! - [`Pager`]: a page among `pages`, turned by [`PagerStep`] buttons
-//!   inside it; it moves itself and triggers [`PageChanged`].
+//!   inside it or a swipe on a [`PageSwipe`] area around it; it moves
+//!   itself and triggers [`PageChanged`].
 //!
 //! The keys and steps are Bevy [`Button`](bevy::ui_widgets::Button)s, or
 //! anything else that triggers [`Activate`](bevy::ui_widgets::Activate).
@@ -20,7 +21,7 @@ use bevy::prelude::*;
 mod pager;
 mod stepper;
 
-pub use pager::{PageChanged, Pager, PagerStep};
+pub use pager::{PageChanged, PageSwipe, Pager, PagerStep, SWIPE_DISTANCE};
 pub use stepper::{Stepper, StepperKey, stepper_self_update};
 
 /// The observers and systems of the headless parts. Part of
@@ -35,7 +36,10 @@ impl Plugin for HeadlessPlugin {
             .register_type::<Pager>()
             .register_type::<PagerStep>()
             .add_observer(stepper::step_stepper)
+            .register_type::<PageSwipe>()
             .add_observer(pager::turn_pager)
+            .add_observer(pager::swipe_pages)
+            .add_observer(pager::end_swipe)
             .add_systems(Update, stepper::disable_stepper_keys);
     }
 }

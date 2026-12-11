@@ -9,8 +9,11 @@ use crate::{
     theme::{self, Tint},
 };
 
-/// Previous and next buttons around a "page / pages" label, for a list too
-/// long for one screen. Pages count from 0; the label from 1.
+/// Previous and next arrows around a "page / pages" label, for a list too
+/// long for one screen. Pages count from 0; the label from 1. The arrows
+/// are light, frameless until touched, but each a full touch target; put
+/// a [`PageSwipe`](crate::headless::PageSwipe) around the list and the
+/// pager for a swipe to turn the page too.
 ///
 /// The page and the number of pages are on the headless [`Pager`] it comes
 /// with: patch it to set them. The buttons move the page within `0..pages`
@@ -37,18 +40,20 @@ impl NeonPager {
             Node {
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                column_gap: theme::SP_XS,
+                column_gap: px(0),
             }
             Children [
-                @NeonTextButton { @label: "‹", @skin: skin::KEY, @font_size: theme::FONT_XL }
+                @NeonTextButton { @label: "‹", @skin: skin::KEY_QUIET, @font_size: theme::FONT_XL }
                 PagerStep::Previous
                 Node { width: px(theme::TARGET_MIN), height: px(theme::TARGET_MIN) }
                 --
                 @theme::text("", theme::FONT_SM, Tint::TEXT_MUTED)
                 PagerLabel
+                // Centred between the arrows, however wide the number.
+                TextLayout { justify: Justify::Center }
                 Node { min_width: px(48), justify_content: JustifyContent::Center }
                 --
-                @NeonTextButton { @label: "›", @skin: skin::KEY, @font_size: theme::FONT_XL }
+                @NeonTextButton { @label: "›", @skin: skin::KEY_QUIET, @font_size: theme::FONT_XL }
                 PagerStep::Next
                 Node { width: px(theme::TARGET_MIN), height: px(theme::TARGET_MIN) }
             ]

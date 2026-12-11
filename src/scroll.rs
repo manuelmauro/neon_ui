@@ -107,7 +107,11 @@ type PressedTaps<'w, 's> = Query<
 >;
 
 /// The control `entity` is, or is inside.
-fn control_of(entity: Entity, parents: &Query<&ChildOf>, controls: &Controls) -> Option<Entity> {
+pub(crate) fn control_of(
+    entity: Entity,
+    parents: &Query<&ChildOf>,
+    controls: &Controls,
+) -> Option<Entity> {
     std::iter::once(entity)
         .chain(parents.iter_ancestors(entity))
         .find(|&e| controls.contains(e))
@@ -406,10 +410,10 @@ mod tests {
         assert_eq!(choice.selected, 1);
     }
 
-    fn drag(app: &mut App, on: Entity, dy: f32) {
+    fn touch() -> bevy::picking::events::Pointer {
         use bevy::{
             camera::NormalizedRenderTarget,
-            picking::pointer::{Location, PointerButton, PointerId},
+            picking::pointer::{Location, PointerId},
         };
         let location = Location {
             target: NormalizedRenderTarget::None {
@@ -418,14 +422,114 @@ mod tests {
             },
             position: Vec2::ZERO,
         };
+        bevy::picking::events::Pointer::new(PointerId::Touch(1), location)
+    }
+
+    fn drag_by(app: &mut App, on: Entity, delta: Vec2) {
         app.world_mut().trigger(PointerDrag {
             entity: on,
-            pointer: bevy::picking::events::Pointer::new(PointerId::Touch(1), location),
-            button: PointerButton::Primary,
+            pointer: touch(),
+            button: bevy::picking::pointer::PointerButton::Primary,
             distance: Vec2::ZERO,
-            delta: Vec2::new(0.0, dy),
+            delta,
         });
         app.update();
+    }
+
+    fn drag(app: &mut App, on: Entity, dy: f32) {
+        drag_by(app, on, Vec2::new(0.0, dy));
+    }
+
+    fn end_drag_on(app: &mut App, on: Entity) {
+        app.world_mut().trigger(PointerDragEnd {
+            entity: on,
+            pointer: touch(),
+            button: bevy::picking::pointer::PointerButton::Primary,
+            distance: Vec2::ZERO,
+        });
+        app.update();
+    }
+
+    /// A paged list in a scroll: its `PageSwipe` area holds a pager at
+    /// page 1 of 3 and a button, inside a scroll 200 dp taller than it is.
+    fn paged(app: &mut App) -> (Entity, Entity, Entity) {
+        use crate::headless::{PageSwipe, Pager};
+        app.world_mut().commands().spawn_scene(bsn! {
+            @NeonScroll
+            Children [
+                PageSwipe
+                Node
+                Children [
+                    Pager { page: 1, pages: 3 }
+                    --
+                    @NeonTextButton { @label: "ROW" }
+                ]
+            ]
+        });
+        app.update();
+        let world = app.world_mut();
+        let scroll = world
+            .query_filtered::<Entity, With<NeonScroll>>()
+            .single(world)
+            .unwrap();
+        let pager = world
+            .query_filtered::<Entity, With<Pager>>()
+            .single(world)
+            .unwrap();
+        let button = world
+            .query_filtered::<Entity, With<Button>>()
+            .single(world)
+            .unwrap();
+        let mut node = world.get_mut::<ComputedNode>(scroll).unwrap();
+        node.size = Vec2::new(200.0, 200.0);
+        node.content_size = Vec2::new(200.0, 400.0);
+        node.inverse_scale_factor = 1.0;
+        (scroll, pager, button)
+    }
+
+    fn page(app: &App, pager: Entity) -> usize {
+        app.world()
+            .get::<crate::headless::Pager>(pager)
+            .unwrap()
+            .page
+    }
+
+    /// A sideways swipe turns the page, without scrolling or pressing the
+    /// button it started on; up or down, the drag scrolls and turns
+    /// nothing.
+    #[test]
+    fn a_sideways_swipe_turns_the_page_and_does_not_scroll() {
+        let mut app = app();
+        let (scroll, pager, button) = paged(&mut app);
+        app.world_mut().entity_mut(button).insert(Pressed);
+
+        drag_by(&mut app, button, Vec2::new(-30.0, 4.0));
+        drag_by(&mut app, button, Vec2::new(-30.0, -6.0));
+        assert_eq!(scrolled(&app, scroll), 0.0, "the scroll stays put");
+        let held = app.world().entity(button);
+        assert!(held.contains::<HeldByScroll>() && !held.contains::<Pressed>());
+        end_drag_on(&mut app, button);
+        assert_eq!(page(&app, pager), 2, "to the left: the next page");
+        assert!(!app.world().entity(button).contains::<HeldByScroll>());
+        assert_eq!(app.world().resource::<Activated>().0, 0);
+
+        drag_by(&mut app, button, Vec2::new(-60.0, 0.0));
+        end_drag_on(&mut app, button);
+        assert_eq!(page(&app, pager), 2, "no page past the last");
+
+        drag_by(&mut app, button, Vec2::new(30.0, 0.0));
+        end_drag_on(&mut app, button);
+        assert_eq!(page(&app, pager), 2, "too short to turn");
+
+        drag_by(&mut app, button, Vec2::new(60.0, 0.0));
+        end_drag_on(&mut app, button);
+        assert_eq!(page(&app, pager), 1, "to the right: the previous page");
+
+        drag_by(&mut app, button, Vec2::new(4.0, -30.0));
+        drag_by(&mut app, button, Vec2::new(60.0, -10.0));
+        assert!(scrolled(&app, scroll) > 0.0, "up or down: the scroll's");
+        end_drag_on(&mut app, button);
+        assert_eq!(page(&app, pager), 1, "and it turns nothing");
     }
 
     /// A scroll whose content is 200 dp taller than it is.
@@ -475,22 +579,7 @@ mod tests {
         assert_eq!(scrolled(&app, scroll), 0.0, "no further than the top");
         drag(&mut app, button, -100.0);
 
-        app.world_mut().trigger(PointerDragEnd {
-            entity: button,
-            pointer: bevy::picking::events::Pointer::new(
-                bevy::picking::pointer::PointerId::Touch(1),
-                bevy::picking::pointer::Location {
-                    target: bevy::camera::NormalizedRenderTarget::None {
-                        width: 400,
-                        height: 800,
-                    },
-                    position: Vec2::ZERO,
-                },
-            ),
-            button: bevy::picking::pointer::PointerButton::Primary,
-            distance: Vec2::ZERO,
-        });
-        app.update();
+        end_drag_on(&mut app, button);
         let released = app.world().entity(button);
         assert!(!released.contains::<HeldByScroll>());
         assert!(!released.contains::<InteractionDisabled>());

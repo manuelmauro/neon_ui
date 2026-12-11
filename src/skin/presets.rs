@@ -159,6 +159,30 @@ pub const KEY: Skin = Skin {
     disabled: DISABLED,
 };
 
+/// A key with no frame until touched: a light control beside content that
+/// has other ways in, as a pager's arrows beside a list that swipes.
+pub const KEY_QUIET: Skin = Skin {
+    idle: Look {
+        fill: Tint::NONE,
+        fill_gradient: None,
+        edge: Tint::NONE,
+        stripe: Tint::NONE,
+        text: Tint::CHROME,
+        glow: Tint::NO_GLOW,
+        glow_radius: GLOW_RADIUS,
+        glow_spread: 0.0,
+        nudge: Vec2::new(0.0, 0.0),
+    },
+    hover: KEY.hover,
+    press: KEY.press,
+    disabled: Look {
+        fill: Tint::NONE,
+        edge: Tint::NONE,
+        stripe: Tint::NONE,
+        ..DISABLED
+    },
+};
+
 /// A checked checkbox.
 pub const TOGGLE_ON: Skin = Skin {
     idle: Look {

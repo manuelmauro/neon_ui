@@ -1,9 +1,18 @@
-//! [`Pager`]: a page among a number of pages, turned by buttons.
+//! [`Pager`]: a page among a number of pages, turned by buttons, or by a
+//! swipe on a [`PageSwipe`] area.
 
-use bevy::{prelude::*, ui_widgets::Activate};
+use bevy::{
+    picking::events::{PointerDrag, PointerDragEnd},
+    prelude::*,
+    ui::{InteractionDisabled, Pressed, UiScale},
+    ui_widgets::Activate,
+};
+
+use crate::scroll::{Controls, DRAG_SLOP, HeldByScroll, control_of};
 
 /// A page among `pages`, for a list too long for one screen, turned by the
-/// [`PagerStep`] buttons among its descendants. Pages count from 0.
+/// [`PagerStep`] buttons among its descendants, or by a swipe on a
+/// [`PageSwipe`] around it. Pages count from 0.
 ///
 /// The steps move `page` within `0..pages` and trigger a [`PageChanged`]
 /// on the pager; an observer shows that page. Setting `page` from code
@@ -44,6 +53,18 @@ pub struct PageChanged {
     pub page: usize,
 }
 
+/// Turns the pager `entity` one step, telling the game if the page moved.
+fn turn(entity: Entity, step: PagerStep, pagers: &mut Query<&mut Pager>, commands: &mut Commands) {
+    let Ok(mut pager) = pagers.get_mut(entity) else {
+        return;
+    };
+    let page = pager.turned(step);
+    if page != pager.page {
+        pager.page = page;
+        commands.trigger(PageChanged { entity, page });
+    }
+}
+
 pub(super) fn turn_pager(
     activate: On<Activate>,
     steps: Query<&PagerStep>,
@@ -60,19 +81,132 @@ pub(super) fn turn_pager(
     else {
         return;
     };
-    let Ok(mut pager) = pagers.get_mut(entity) else {
+    turn(entity, step, &mut pagers, &mut commands);
+}
+
+/// How far, in dp, a swipe goes sideways to turn the page.
+pub const SWIPE_DISTANCE: f32 = 48.0;
+
+/// An area a sideways swipe turns the [`Pager`] in (the area itself, or
+/// its first pager among its descendants): to the left for the next page,
+/// to the right for the previous one, as a phone turns pages. Put it
+/// around the list and its pager, so the whole list can be swiped.
+///
+/// A drag decides its way once it passes [`DRAG_SLOP`]: sideways, it is
+/// the swipe's, and a [`NeonScroll`](crate::scroll::NeonScroll) around
+/// the area doesn't move; up or down, it is the scroll's. A swipe that
+/// starts on a button doesn't press it.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct PageSwipe {
+    /// How far the current drag has gone, in dp.
+    travelled: Vec2,
+    /// Whether the drag is sideways (`Some(true)`), up or down
+    /// (`Some(false)`), or not yet decided.
+    sideways: Option<bool>,
+    /// The control the swipe started on, held off until it ends.
+    held: Option<Entity>,
+}
+
+/// Which way a drag by `travelled` dp goes, once it is far enough to tell:
+/// sideways if more across than up or down.
+fn sideways(travelled: Vec2) -> Option<bool> {
+    (travelled.length() >= DRAG_SLOP).then(|| travelled.x.abs() > travelled.y.abs())
+}
+
+/// The step a sideways swipe by `dx` dp turns, if it went far enough.
+fn swipe_step(dx: f32) -> Option<PagerStep> {
+    if dx <= -SWIPE_DISTANCE {
+        Some(PagerStep::Next)
+    } else if dx >= SWIPE_DISTANCE {
+        Some(PagerStep::Previous)
+    } else {
+        None
+    }
+}
+
+pub(super) fn swipe_pages(
+    mut drag: On<PointerDrag>,
+    mut swipes: Query<&mut PageSwipe>,
+    parents: Query<&ChildOf>,
+    controls: Controls,
+    ui_scale: Res<UiScale>,
+    mut commands: Commands,
+) {
+    let Ok(mut swipe) = swipes.get_mut(drag.entity) else {
         return;
     };
-    let page = pager.turned(step);
-    if page != pager.page {
-        pager.page = page;
-        commands.trigger(PageChanged { entity, page });
+    swipe.travelled += drag.delta / ui_scale.0.max(f32::EPSILON);
+    if swipe.sideways.is_none() {
+        swipe.sideways = sideways(swipe.travelled);
+        if swipe.sideways == Some(true)
+            && let Some(control) = control_of(drag.original_event_target(), &parents, &controls)
+        {
+            commands
+                .entity(control)
+                .try_insert((HeldByScroll, InteractionDisabled))
+                .try_remove::<Pressed>();
+            swipe.held = Some(control);
+        }
+    }
+    if swipe.sideways == Some(true) {
+        // The swipe's: a scroll around it stays put.
+        drag.propagate(false);
+    }
+}
+
+pub(super) fn end_swipe(
+    end: On<PointerDragEnd>,
+    mut swipes: Query<(&mut PageSwipe, Has<Pager>)>,
+    children: Query<&Children>,
+    mut pagers: Query<&mut Pager>,
+    mut commands: Commands,
+) {
+    let Ok((mut swipe, own)) = swipes.get_mut(end.entity) else {
+        return;
+    };
+    let ended = std::mem::take(&mut *swipe);
+    if let Some(control) = ended.held {
+        commands
+            .entity(control)
+            .try_remove::<(HeldByScroll, InteractionDisabled)>();
+    }
+    if ended.sideways != Some(true) {
+        return;
+    }
+    let Some(step) = swipe_step(ended.travelled.x) else {
+        return;
+    };
+    let pager = if own {
+        Some(end.entity)
+    } else {
+        children
+            .iter_descendants(end.entity)
+            .find(|&e| pagers.contains(e))
+    };
+    if let Some(pager) = pager {
+        turn(pager, step, &mut pagers, &mut commands);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_goes_the_way_it_went_most() {
+        assert_eq!(sideways(Vec2::new(5.0, 5.0)), None, "within the slop");
+        assert_eq!(sideways(Vec2::new(-9.0, 3.0)), Some(true));
+        assert_eq!(sideways(Vec2::new(3.0, 9.0)), Some(false));
+    }
+
+    #[test]
+    fn a_swipe_turns_a_step_once_far_enough() {
+        assert_eq!(swipe_step(-SWIPE_DISTANCE), Some(PagerStep::Next));
+        assert_eq!(swipe_step(SWIPE_DISTANCE), Some(PagerStep::Previous));
+        assert_eq!(swipe_step(SWIPE_DISTANCE - 1.0), None);
+        assert_eq!(swipe_step(0.0), None);
+    }
 
     #[test]
     fn a_page_turns_within_the_pages() {

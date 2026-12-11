@@ -28,7 +28,9 @@ pub use look::{FillGradient, GLOW_RADIUS, Look, STRIPE_BORDER, Shade};
 pub use paint::{OwnTextColor, SkinIcon, SkinStripe};
 pub(crate) use pointer::TouchPress;
 pub use pointer::{Interactive, interactive};
-pub use presets::{DISABLED, KEY, ROW, ROW_ACCENT, ROW_INERT, ROW_SELECTED, TOGGLE_OFF, TOGGLE_ON};
+pub use presets::{
+    DISABLED, KEY, KEY_QUIET, ROW, ROW_ACCENT, ROW_INERT, ROW_SELECTED, TOGGLE_OFF, TOGGLE_ON,
+};
 
 /// The looks of a widget at rest, under the pointer, pressed, and while
 /// [`InteractionDisabled`](bevy::ui::InteractionDisabled). Widgets ease
