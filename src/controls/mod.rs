@@ -4,7 +4,8 @@
 //! Each is a scene component: spawn it with `@NeonButton { @skin: ..., }`,
 //! setting only the props you need (the rest have defaults), and patch in a
 //! `Node` to size it. Buttons activate on press-down and trigger
-//! `Activate`; checkboxes trigger `ValueChange<bool>`. Add
+//! `Activate`; checkboxes trigger `ValueChange<bool>`; a [`NeonChoice`]
+//! chooses itself and triggers [`ChoiceChanged`]. Add
 //! `InteractionDisabled` to turn a widget off: it fades to its skin's
 //! disabled look and ignores input. A [`NeonPager`] triggers
 //! [`PageChanged`](crate::headless::PageChanged), and a [`NeonStepper`]
@@ -16,11 +17,13 @@ use bevy::prelude::*;
 
 mod button;
 mod checkbox;
+mod choice;
 mod pager;
 mod stepper;
 
 pub use button::{NeonButton, NeonButtonProps, NeonTextButton, NeonTextButtonProps};
 pub use checkbox::{CheckFrame, CheckMark, NeonCheckbox, NeonCheckboxProps};
+pub use choice::{ChoiceChanged, ChoiceOption, NeonChoice, NeonChoiceProps};
 pub use pager::{NeonPager, NeonPagerProps, PagerLabel};
 pub use stepper::{NeonStepper, NeonStepperProps, StepperValue};
 
@@ -37,6 +40,17 @@ impl Plugin for ControlsPlugin {
             .register_type::<PagerLabel>()
             .register_type::<NeonStepper>()
             .register_type::<StepperValue>()
-            .add_systems(Update, (pager::label_pagers, stepper::label_steppers));
+            .register_type::<NeonChoice>()
+            .register_type::<ChoiceOption>()
+            .add_observer(choice::restyle_chosen)
+            .add_observer(choice::restyle_unchosen)
+            .add_systems(
+                Update,
+                (
+                    pager::label_pagers,
+                    stepper::label_steppers,
+                    choice::light_choices,
+                ),
+            );
     }
 }

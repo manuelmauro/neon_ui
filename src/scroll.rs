@@ -14,7 +14,10 @@ use bevy::{
     picking::events::{PointerDrag, PointerDragEnd},
     prelude::*,
     ui::{Checked, InteractionDisabled, Pressed, UiScale},
-    ui_widgets::{Activate, ActivateOnPress, Button, Checkbox, ScrollArea, ValueChange},
+    ui_widgets::{
+        Activate, ActivateOnPress, Button, Checkbox, RadioButton, RadioGroup, ScrollArea,
+        ValueChange,
+    },
 };
 
 use crate::skin::TouchPress;
@@ -80,15 +83,22 @@ pub struct TapToActivate;
 #[reflect(Component, Clone, Default)]
 pub struct HeldByScroll;
 
-/// Buttons and checkboxes: the controls a scroll knows of.
-pub(crate) type Controls<'w, 's> = Query<'w, 's, (), Or<(With<Button>, With<Checkbox>)>>;
+/// Buttons, checkboxes and radio buttons: the controls a scroll knows of.
+pub(crate) type Controls<'w, 's> =
+    Query<'w, 's, (), Or<(With<Button>, With<Checkbox>, With<RadioButton>)>>;
 
 /// Tapped controls that may have missed their click: still pressed, by a
 /// touch, and not held off by a scroll.
 type PressedTaps<'w, 's> = Query<
     'w,
     's,
-    (Entity, &'static TouchPress, Has<Checkbox>, Has<Checked>),
+    (
+        Entity,
+        &'static TouchPress,
+        Has<Checkbox>,
+        Has<RadioButton>,
+        Has<Checked>,
+    ),
     (
         With<TapToActivate>,
         With<Pressed>,
@@ -96,7 +106,7 @@ type PressedTaps<'w, 's> = Query<
     ),
 >;
 
-/// The control (button or checkbox) `entity` is, or is inside.
+/// The control `entity` is, or is inside.
 fn control_of(entity: Entity, parents: &Query<&ChildOf>, controls: &Controls) -> Option<Entity> {
     std::iter::once(entity)
         .chain(parents.iter_ancestors(entity))
@@ -188,17 +198,37 @@ pub(crate) fn tap_inside_scrolls(
 pub(crate) fn activate_missed_taps(
     mut touches: MessageReader<TouchInput>,
     pressed: PressedTaps,
+    parents: Query<&ChildOf>,
+    groups: Query<(), With<RadioGroup>>,
     mut commands: Commands,
 ) {
     for touch in touches.read() {
         if !matches!(touch.phase, TouchPhase::Ended) {
             continue;
         }
-        for (entity, press, checkbox, checked) in &pressed {
+        for (entity, press, checkbox, radio, checked) in &pressed {
             if press.0 != touch.id {
                 continue;
             }
-            if checkbox {
+            if radio {
+                // As Bevy's radio button does on a click: it reports being
+                // checked, and its group which one is.
+                if checked {
+                    continue;
+                }
+                commands.trigger(ValueChange {
+                    source: entity,
+                    value: true,
+                    is_final: true,
+                });
+                if let Some(group) = parents.iter_ancestors(entity).find(|&e| groups.contains(e)) {
+                    commands.trigger(ValueChange {
+                        source: group,
+                        value: entity,
+                        is_final: true,
+                    });
+                }
+            } else if checkbox {
                 commands.trigger(ValueChange {
                     source: entity,
                     value: !checked,
@@ -347,6 +377,33 @@ mod tests {
             .insert((Pressed, TouchPress(4), Checked));
         end_touch(&mut app, 4);
         assert_eq!(app.world().resource::<Changed>().0, [true, false]);
+    }
+
+    /// A missed tap on an option of a choice in a scroll chooses it.
+    #[test]
+    fn a_missed_tap_chooses_an_option() {
+        use crate::controls::{ChoiceOption, NeonChoice};
+
+        let mut app = app();
+        app.world_mut().commands().spawn_scene(bsn! {
+            @NeonScroll
+            Children [ @NeonChoice { @options: vec!["A".into(), "B".into()] } ]
+        });
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let second = world
+            .query::<(Entity, &ChoiceOption)>()
+            .iter(world)
+            .find(|(_, option)| option.0 == 1)
+            .unwrap()
+            .0;
+        assert!(!world.entity(second).contains::<ActivateOnPress>());
+        world.entity_mut(second).insert((Pressed, TouchPress(5)));
+        end_touch(&mut app, 5);
+        let world = app.world_mut();
+        let choice = world.query::<&NeonChoice>().single(world).unwrap();
+        assert_eq!(choice.selected, 1);
     }
 
     fn drag(app: &mut App, on: Entity, dy: f32) {
