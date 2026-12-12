@@ -1,0 +1,580 @@
+//! The dropdown, spawned from its scene in a headless app: opening and
+//! closing it, picking by tap and by key, and its popup's life.
+
+use bevy::{
+    camera::NormalizedRenderTarget,
+    input::{
+        ButtonState, InputPlugin,
+        keyboard::{Key, KeyboardInput},
+    },
+    input_focus::{FocusedInput, InputFocus, InputFocusPlugin},
+    picking::{
+        backend::HitData,
+        events::{Pointer, PointerPress},
+        pointer::{Location, PointerButton, PointerId},
+    },
+    prelude::*,
+    scene::ScenePlugin,
+    ui::{InteractionDisabled, UiScale},
+    ui_widgets::{Activate, ButtonPlugin, ModalDialogPlugin},
+};
+use neon_ui::{
+    NeonUiPlugin,
+    controls::{
+        ChoiceChanged, DROPDOWN_Z, DropdownChevron, DropdownLabel, DropdownOption, DropdownOptions,
+        DropdownPopup, NeonDropdown, PopupOf,
+    },
+    skin::{self, Skin},
+    theme,
+};
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin::default(),
+        ScenePlugin,
+        InputPlugin,
+        InputFocusPlugin,
+        ModalDialogPlugin,
+        // Enter and Space on a button, as `DefaultPlugins` adds it.
+        ButtonPlugin,
+        NeonUiPlugin,
+    ))
+    .init_resource::<UiScale>()
+    // Labels hold handles to the embedded fonts, which this app never loads.
+    .init_asset::<Font>()
+    .init_resource::<Chosen>()
+    .init_resource::<Escaped>();
+    app
+}
+
+/// What the game was told was chosen.
+#[derive(Resource, Default)]
+struct Chosen(Vec<usize>);
+
+/// How many times Esc reached the window.
+#[derive(Resource, Default)]
+struct Escaped(usize);
+
+/// A dropdown of three languages, the third chosen, and the window keys
+/// go up to.
+fn languages(app: &mut App) -> (Entity, Entity) {
+    let window = app
+        .world_mut()
+        .spawn(Window::default())
+        .observe(
+            |key: On<FocusedInput<KeyboardInput>>, mut escaped: ResMut<Escaped>| {
+                if key.event().input.key_code == KeyCode::Escape
+                    && key.event().input.state == ButtonState::Pressed
+                {
+                    escaped.0 += 1;
+                }
+            },
+        )
+        .id();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonDropdown { @options: vec!["AS DEVICE".into(), "ENGLISH".into(), "日本語".into()] }
+        NeonDropdown { selected: 2 }
+        on(|changed: On<ChoiceChanged>, mut chosen: ResMut<Chosen>| chosen.0.push(changed.index))
+    });
+    app.update();
+    app.update();
+    let dropdown = app
+        .world_mut()
+        .query_filtered::<Entity, With<NeonDropdown>>()
+        .single(app.world())
+        .unwrap();
+    (dropdown, window)
+}
+
+fn state(app: &App, dropdown: Entity) -> NeonDropdown {
+    app.world().get::<NeonDropdown>(dropdown).unwrap().clone()
+}
+
+fn label(app: &mut App) -> String {
+    let world = app.world_mut();
+    world
+        .query_filtered::<&Text, With<DropdownLabel>>()
+        .single(world)
+        .unwrap()
+        .0
+        .clone()
+}
+
+/// The options shown in the open popup, by index: each one's entity,
+/// label and skin.
+fn shown(app: &mut App) -> Vec<(usize, Entity, String, Skin)> {
+    let world = app.world_mut();
+    let mut options = world.query::<(Entity, &DropdownOption, &Children, &Skin)>();
+    let mut texts = world.query::<&Text>();
+    let mut rows: Vec<_> = options
+        .iter(world)
+        .map(|(entity, option, children, skin)| {
+            let label = children
+                .iter()
+                .find_map(|child| texts.get(world, child).ok())
+                .unwrap()
+                .0
+                .clone();
+            (option.0, entity, label, *skin)
+        })
+        .collect();
+    rows.sort_by_key(|row| row.0);
+    rows
+}
+
+fn popups(app: &mut App) -> usize {
+    let world = app.world_mut();
+    world
+        .query_filtered::<(), With<DropdownPopup>>()
+        .iter(world)
+        .count()
+}
+
+fn focused(app: &App) -> Option<Entity> {
+    app.world().resource::<InputFocus>().get()
+}
+
+fn activate(app: &mut App, entity: Entity) {
+    app.world_mut().trigger(Activate { entity });
+    app.update();
+}
+
+/// Presses `code` on the focused entity, as the input dispatch would.
+fn key(app: &mut App, window: Entity, code: KeyCode, logical: Key) {
+    let focused = focused(app).expect("something has focus");
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        let input = KeyboardInput {
+            key_code: code,
+            logical_key: logical.clone(),
+            state,
+            text: None,
+            repeat: false,
+            window,
+        };
+        app.world_mut()
+            .trigger(FocusedInput::new(focused, input, window));
+        app.world_mut().flush();
+    }
+    app.update();
+}
+
+/// Closed, a dropdown shows the chosen option's label beside a chevron,
+/// and no popup; a tap opens one with every option, the chosen one lit,
+/// focused and drawn over the rest of the UI.
+#[test]
+fn a_dropdown_shows_its_choice_and_opens_on_a_tap() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    assert_eq!(label(&mut app), "日本語");
+    assert_eq!(popups(&mut app), 0);
+    let world = app.world_mut();
+    let closed = world
+        .query_filtered::<&UiTransform, With<DropdownChevron>>()
+        .single(world)
+        .unwrap()
+        .rotation;
+
+    activate(&mut app, dropdown);
+    assert!(state(&app, dropdown).open);
+    assert_eq!(popups(&mut app), 1);
+    let rows = shown(&mut app);
+    let labels: Vec<_> = rows.iter().map(|row| row.2.as_str()).collect();
+    assert_eq!(labels, ["AS DEVICE", "ENGLISH", "日本語"]);
+    let lit: Vec<_> = rows
+        .iter()
+        .filter(|row| row.3 == skin::TOGGLE_ON)
+        .map(|row| row.0)
+        .collect();
+    assert_eq!(lit, [2]);
+    assert_eq!(focused(&app), Some(rows[2].1));
+
+    let world = app.world_mut();
+    let (layer, z) = world
+        .query::<(&PopupOf, &GlobalZIndex)>()
+        .single(world)
+        .unwrap();
+    assert_eq!((layer.0, z.0), (dropdown, DROPDOWN_Z));
+    let open = world
+        .query_filtered::<&UiTransform, With<DropdownChevron>>()
+        .single(world)
+        .unwrap()
+        .rotation;
+    assert_ne!(open, closed, "the chevron turns");
+
+    // Every option is a full-size touch target.
+    let world = app.world_mut();
+    for node in world
+        .query_filtered::<&Node, With<DropdownOption>>()
+        .iter(world)
+    {
+        assert_eq!(node.min_height, px(theme::TARGET_MIN));
+    }
+
+    // A second tap closes it.
+    activate(&mut app, dropdown);
+    assert!(!state(&app, dropdown).open);
+    assert_eq!(popups(&mut app), 0);
+}
+
+/// Tapping an option picks it: the dropdown closes, shows it, has the
+/// focus back and tells the game, once; picking the chosen one again only
+/// closes it.
+#[test]
+fn picking_an_option_chooses_it_and_closes() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    activate(&mut app, dropdown);
+    let first = shown(&mut app)[0].1;
+    activate(&mut app, first);
+
+    assert_eq!(state(&app, dropdown).selected, 0);
+    assert!(!state(&app, dropdown).open);
+    assert_eq!(popups(&mut app), 0);
+    assert_eq!(focused(&app), Some(dropdown));
+    assert_eq!(label(&mut app), "AS DEVICE");
+    assert_eq!(app.world().resource::<Chosen>().0, [0]);
+
+    activate(&mut app, dropdown);
+    let first = shown(&mut app)[0].1;
+    activate(&mut app, first);
+    assert!(!state(&app, dropdown).open);
+    assert_eq!(app.world().resource::<Chosen>().0, [0], "told once");
+
+    // Set from code, it shows the new option and tells nothing.
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .selected = 1;
+    app.update();
+    assert_eq!(label(&mut app), "ENGLISH");
+    assert_eq!(app.world().resource::<Chosen>().0, [0]);
+}
+
+/// From the keyboard: an arrow opens the dropdown, the arrows, Home and
+/// End move among the options, Enter picks; Esc closes it and goes no
+/// further, Tab closes it, and both give the dropdown its focus back.
+#[test]
+fn the_keyboard_opens_moves_picks_and_closes() {
+    let mut app = app();
+    let (dropdown, window) = languages(&mut app);
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(dropdown, bevy::input_focus::FocusCause::Navigated);
+
+    key(&mut app, window, KeyCode::ArrowDown, Key::ArrowDown);
+    assert!(state(&app, dropdown).open);
+    let rows: Vec<_> = shown(&mut app).iter().map(|row| row.1).collect();
+    assert_eq!(focused(&app), Some(rows[2]), "on the chosen option");
+    key(&mut app, window, KeyCode::ArrowDown, Key::ArrowDown);
+    assert_eq!(focused(&app), Some(rows[2]), "the last stays last");
+    key(&mut app, window, KeyCode::Home, Key::Home);
+    assert_eq!(focused(&app), Some(rows[0]));
+    key(&mut app, window, KeyCode::ArrowUp, Key::ArrowUp);
+    assert_eq!(focused(&app), Some(rows[0]), "the first stays first");
+    key(&mut app, window, KeyCode::ArrowDown, Key::ArrowDown);
+    assert_eq!(focused(&app), Some(rows[1]));
+    key(&mut app, window, KeyCode::End, Key::End);
+    assert_eq!(focused(&app), Some(rows[2]));
+    key(&mut app, window, KeyCode::ArrowUp, Key::ArrowUp);
+    assert_eq!(focused(&app), Some(rows[1]));
+
+    // Enter on an option activates it, as on any button.
+    key(&mut app, window, KeyCode::Enter, Key::Enter);
+    assert_eq!(state(&app, dropdown).selected, 1);
+    assert!(!state(&app, dropdown).open);
+    assert_eq!(focused(&app), Some(dropdown));
+    assert_eq!(app.world().resource::<Chosen>().0, [1]);
+
+    // Enter on the dropdown opens it; Esc closes it, and is spent.
+    key(&mut app, window, KeyCode::Enter, Key::Enter);
+    assert!(state(&app, dropdown).open);
+    key(&mut app, window, KeyCode::Escape, Key::Escape);
+    assert!(!state(&app, dropdown).open);
+    assert_eq!(popups(&mut app), 0);
+    assert_eq!(focused(&app), Some(dropdown));
+    assert_eq!(app.world().resource::<Escaped>().0, 0);
+    // Closed, Esc is left for the screen.
+    key(&mut app, window, KeyCode::Escape, Key::Escape);
+    assert_eq!(app.world().resource::<Escaped>().0, 1);
+
+    key(&mut app, window, KeyCode::ArrowUp, Key::ArrowUp);
+    assert!(state(&app, dropdown).open);
+    key(&mut app, window, KeyCode::Tab, Key::Tab);
+    assert!(!state(&app, dropdown).open);
+    assert_eq!(focused(&app), Some(dropdown));
+    assert_eq!(app.world().resource::<Chosen>().0, [1], "nothing picked");
+}
+
+/// A press outside the options closes the popup without picking; a press
+/// on the popup's own frame does not.
+#[test]
+fn a_press_outside_closes_the_popup() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    activate(&mut app, dropdown);
+    let press = |app: &mut App, entity: Entity| {
+        let location = Location {
+            target: NormalizedRenderTarget::None {
+                width: 400,
+                height: 800,
+            },
+            position: Vec2::ZERO,
+        };
+        app.world_mut().trigger(PointerPress {
+            entity,
+            pointer: Pointer::new(PointerId::Touch(1), location),
+            button: PointerButton::Primary,
+            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+            count: 1,
+        });
+        app.update();
+    };
+    let world = app.world_mut();
+    let frame = world
+        .query_filtered::<Entity, With<DropdownPopup>>()
+        .single(world)
+        .unwrap();
+    press(&mut app, frame);
+    assert!(state(&app, dropdown).open, "the frame is inside");
+
+    let world = app.world_mut();
+    let layer = world
+        .query_filtered::<Entity, With<PopupOf>>()
+        .single(world)
+        .unwrap();
+    press(&mut app, layer);
+    assert!(!state(&app, dropdown).open);
+    assert_eq!(popups(&mut app), 0);
+    assert_eq!(state(&app, dropdown).selected, 2);
+    assert!(app.world().resource::<Chosen>().0.is_empty());
+}
+
+/// A locked dropdown doesn't open, by tap or key, and locking an open one
+/// closes it.
+#[test]
+fn a_locked_dropdown_stays_closed() {
+    let mut app = app();
+    let (dropdown, window) = languages(&mut app);
+    activate(&mut app, dropdown);
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .disabled = true;
+    app.update();
+    assert!(!state(&app, dropdown).open);
+    assert_eq!(popups(&mut app), 0);
+    assert!(
+        app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>()
+    );
+    assert_eq!(label(&mut app), "日本語", "still shows its choice");
+
+    activate(&mut app, dropdown);
+    assert!(!state(&app, dropdown).open);
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(dropdown, bevy::input_focus::FocusCause::Navigated);
+    key(&mut app, window, KeyCode::ArrowDown, Key::ArrowDown);
+    assert!(!state(&app, dropdown).open);
+
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .disabled = false;
+    app.update();
+    assert!(
+        !app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>()
+    );
+}
+
+/// New options show at once: on the button, and in a popup open meanwhile,
+/// built again.
+#[test]
+fn options_can_be_replaced() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    let italian = || {
+        DropdownOptions(vec![
+            "COME IL DISPOSITIVO".into(),
+            "INGLESE".into(),
+            "日本語".into(),
+            "ITALIANO".into(),
+        ])
+    };
+    app.world_mut().entity_mut(dropdown).insert(italian());
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .selected = 3;
+    app.update();
+    assert_eq!(label(&mut app), "ITALIANO");
+
+    activate(&mut app, dropdown);
+    app.world_mut()
+        .entity_mut(dropdown)
+        .insert(DropdownOptions(vec!["A".into(), "B".into()]));
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .selected = 0;
+    app.update();
+    assert_eq!(popups(&mut app), 1, "one popup, built again");
+    let labels: Vec<_> = shown(&mut app).into_iter().map(|row| row.2).collect();
+    assert_eq!(labels, ["A", "B"]);
+    assert_eq!(label(&mut app), "A");
+}
+
+/// A dropdown that goes takes its open popup with it.
+#[test]
+fn an_open_popup_goes_with_its_dropdown() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    activate(&mut app, dropdown);
+    assert_eq!(popups(&mut app), 1);
+    app.world_mut().entity_mut(dropdown).despawn();
+    app.update();
+    assert_eq!(popups(&mut app), 0);
+    let world = app.world_mut();
+    assert_eq!(
+        world
+            .query_filtered::<(), With<DropdownOption>>()
+            .iter(world)
+            .count(),
+        0
+    );
+}
+
+/// The dropdown's text is in the game's fonts, so the fallbacks a game
+/// registers for them apply to it.
+#[test]
+fn a_dropdown_writes_in_the_games_fonts() {
+    let mut app = app();
+    app.insert_resource(theme::Fonts {
+        body: "ui/fonts/Body.ttf".into(),
+        display: "ui/fonts/Display.ttf".into(),
+    });
+    let (dropdown, _) = languages(&mut app);
+    activate(&mut app, dropdown);
+    let world = app.world_mut();
+    let mut texts = world.query::<(&Text, &TextFont)>();
+    let fonts: Vec<_> = texts
+        .iter(world)
+        .map(|(text, font)| match &font.font {
+            bevy::text::FontSource::Handle(handle) => {
+                (text.0.clone(), handle.path().unwrap().to_string())
+            }
+            other => panic!("{other:?} is not a handle"),
+        })
+        .collect();
+    // The button's label and the three options.
+    assert_eq!(fonts.len(), 4);
+    assert!(
+        fonts.iter().all(|(_, path)| path == "ui/fonts/Display.ttf"),
+        "{fonts:?}"
+    );
+}
+
+/// Lays `entity` out by hand (no layout runs here): `size` dp centred at
+/// `center`, with `edges` dp of border and padding inside.
+fn lay_out(app: &mut App, entity: Entity, center: Vec2, size: Vec2, edges: (f32, f32)) {
+    let world = app.world_mut();
+    let mut node = world.get_mut::<ComputedNode>(entity).unwrap();
+    node.size = size;
+    node.inverse_scale_factor = 1.0;
+    node.border.min_inset = Vec2::splat(edges.0);
+    node.border.max_inset = Vec2::splat(edges.0);
+    node.padding.min_inset = Vec2::splat(edges.1);
+    node.padding.max_inset = Vec2::splat(edges.1);
+    *world.get_mut::<UiGlobalTransform>(entity).unwrap() =
+        UiGlobalTransform::from_translation(center);
+}
+
+/// An open popup is placed under its dropdown, as wide as it, and shows
+/// only once laid out there; the chosen option, out of view in a short
+/// popup, is scrolled into it.
+#[test]
+fn a_popup_is_placed_by_its_dropdown_and_shows_its_choice() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    activate(&mut app, dropdown);
+    let world = app.world_mut();
+    let frame = world
+        .query_filtered::<Entity, With<DropdownPopup>>()
+        .single(world)
+        .unwrap();
+    let area = world.get::<ChildOf>(frame).unwrap().parent();
+    let list = world.get::<Children>(frame).unwrap()[0];
+    assert_eq!(world.get::<Visibility>(frame), Some(&Visibility::Hidden));
+    // Not laid out yet: left where it is, and hidden.
+    app.update();
+    assert_eq!(
+        app.world().get::<Visibility>(frame),
+        Some(&Visibility::Hidden)
+    );
+
+    lay_out(
+        &mut app,
+        area,
+        Vec2::new(200.0, 400.0),
+        Vec2::new(400.0, 800.0),
+        (0.0, 0.0),
+    );
+    lay_out(
+        &mut app,
+        dropdown,
+        Vec2::new(120.0, 124.0),
+        Vec2::new(200.0, 48.0),
+        (1.0, 8.0),
+    );
+    lay_out(
+        &mut app,
+        list,
+        Vec2::new(120.0, 300.0),
+        Vec2::new(190.0, 152.0),
+        (0.0, 0.0),
+    );
+    lay_out(
+        &mut app,
+        frame,
+        Vec2::new(120.0, 182.0),
+        Vec2::new(200.0, 60.0),
+        (1.0, 4.0),
+    );
+    let rows: Vec<_> = shown(&mut app).iter().map(|row| row.1).collect();
+    for (i, &row) in rows.iter().enumerate() {
+        let y = 152.0 + 5.0 + 24.0 + i as f32 * 52.0;
+        lay_out(
+            &mut app,
+            row,
+            Vec2::new(120.0, y),
+            Vec2::new(190.0, 48.0),
+            (1.0, 8.0),
+        );
+    }
+    app.update();
+    let node = app.world().get::<Node>(frame).unwrap();
+    assert_eq!(
+        (node.left, node.top, node.width),
+        (px(20), px(124.0 + 24.0 + 4.0), px(200))
+    );
+    assert_eq!(node.max_height, px(800.0 - 8.0 - 152.0));
+    assert_eq!(
+        app.world().get::<Visibility>(frame),
+        Some(&Visibility::Hidden),
+        "placed, not yet laid out there"
+    );
+    // The third option's bottom, 157 + 2 × 52 + 48 = 309, is under the
+    // view's, 212 - 5 = 207.
+    assert_eq!(app.world().get::<ScrollPosition>(frame).unwrap().y, 102.0);
+
+    app.update();
+    assert_eq!(
+        app.world().get::<Visibility>(frame),
+        Some(&Visibility::Inherited)
+    );
+}

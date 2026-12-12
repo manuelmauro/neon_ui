@@ -39,7 +39,12 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
 - `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox`, `NeonPager`
   (previous and next buttons around "page / pages") and `NeonStepper` (a
   whole number between − and + keys), the last two drawn over the
-  headless parts below.
+  headless parts below; `NeonChoice` (one of a few options, side by side
+  or stacked) and `NeonDropdown` (one of a list, as a button showing the
+  chosen option that opens a popup of them all, placed under or over it
+  inside the safe area and scrolling when taller than the room it has;
+  touch, mouse and keyboard). Both trigger `ChoiceChanged`, so one swaps
+  for the other.
 - `headless`: behaviour without a look, for widgets `bevy_ui_widgets`
   lacks. `Stepper` keeps a whole number within a range, stepped by
   `StepperKey` buttons; it is controlled, triggering `ValueChange<i64>`

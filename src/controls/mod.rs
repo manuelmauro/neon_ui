@@ -7,7 +7,9 @@
 //! finger lifts on them, cancelled by sliding off (see
 //! [`TapToActivate`](crate::scroll::TapToActivate)). Buttons trigger
 //! `Activate`; checkboxes trigger `ValueChange<bool>`; a [`NeonChoice`]
-//! chooses itself and triggers [`ChoiceChanged`]. Add
+//! chooses itself and triggers [`ChoiceChanged`], and so does a
+//! [`NeonDropdown`], the same choice shown as a button that opens a popup
+//! of the options. Add
 //! `InteractionDisabled` to turn a widget off: it fades to its skin's
 //! disabled look and ignores input. A [`NeonPager`] triggers
 //! [`PageChanged`](crate::headless::PageChanged), and a [`NeonStepper`]
@@ -20,12 +22,17 @@ use bevy::prelude::*;
 mod button;
 mod checkbox;
 mod choice;
+mod dropdown;
 mod pager;
 mod stepper;
 
 pub use button::{NeonButton, NeonButtonProps, NeonTextButton, NeonTextButtonProps};
 pub use checkbox::{CheckFrame, CheckMark, NeonCheckbox, NeonCheckboxProps};
 pub use choice::{ChoiceChanged, ChoiceOption, NeonChoice, NeonChoiceProps};
+pub use dropdown::{
+    DROPDOWN_Z, DropdownChevron, DropdownLabel, DropdownOption, DropdownOptions, DropdownPopup,
+    DropdownPopups, NeonDropdown, NeonDropdownProps, PopupOf,
+};
 pub use pager::{NeonPager, NeonPagerProps, PagerLabel};
 pub use stepper::{NeonStepper, NeonStepperProps, StepperValue};
 
@@ -44,6 +51,12 @@ impl Plugin for ControlsPlugin {
             .register_type::<StepperValue>()
             .register_type::<NeonChoice>()
             .register_type::<ChoiceOption>()
+            .register_type::<NeonDropdown>()
+            .register_type::<DropdownOptions>()
+            .register_type::<DropdownLabel>()
+            .register_type::<DropdownChevron>()
+            .register_type::<DropdownPopup>()
+            .register_type::<DropdownOption>()
             .add_observer(choice::restyle_chosen)
             .add_observer(choice::restyle_unchosen)
             .add_systems(
@@ -54,5 +67,6 @@ impl Plugin for ControlsPlugin {
                     choice::light_choices,
                 ),
             );
+        dropdown::plugin(app);
     }
 }
