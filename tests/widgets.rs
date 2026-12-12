@@ -1036,6 +1036,8 @@ fn every_control_is_a_full_size_touch_target() {
             Pager { pages: 3 }
             --
             @neon_ui::controls::NeonChoice { @options: vec!["A".into(), "B".into()] }
+            --
+            @neon_ui::controls::NeonDropdown { @options: vec!["A".into(), "B".into()] }
         ]
     });
     app.update();
@@ -1056,9 +1058,10 @@ fn every_control_is_a_full_size_touch_target() {
             )
         })
         .collect();
-    // Two buttons, a checkbox, two stepper keys, two pager keys and two
-    // options.
-    assert_eq!(sizes.len(), 9);
+    // Two buttons, a checkbox, two stepper keys, two pager keys, two
+    // options and a dropdown (its options are only there while it is open;
+    // see tests/dropdown.rs).
+    assert_eq!(sizes.len(), 10);
     for (entity, width, height) in sizes {
         assert!(
             width >= theme::TARGET_MIN && height >= theme::TARGET_MIN,

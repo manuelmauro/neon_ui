@@ -65,10 +65,11 @@ pub struct NeonChoiceProps {
 #[reflect(Component, Clone, Default)]
 pub struct ChoiceOption(pub usize);
 
-/// The player chose another option of a [`NeonChoice`].
+/// The player chose another option of a [`NeonChoice`] or a
+/// [`NeonDropdown`](super::NeonDropdown).
 #[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChoiceChanged {
-    /// The choice.
+    /// The choice or dropdown.
     pub entity: Entity,
     /// The option chosen.
     pub index: usize,
