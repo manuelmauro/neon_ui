@@ -139,7 +139,9 @@ impl Default for SwipeThreshold {
 /// the swipe's, and a [`NeonScroll`](crate::scroll::NeonScroll) around
 /// the area doesn't move; up or down, it is the scroll's. A swipe that
 /// starts on a button doesn't press it. Swiped past the first or last
-/// page, the area lights the edge it is pulled toward.
+/// page, the area lights the edge it is pulled toward, by how far the
+/// finger went since the swipe took the drag (a carousel's: by how far
+/// its pan was pulled, the same).
 ///
 /// Areas nest, as a paged table in a paged screen: an inner area with
 /// nothing to turn (no pager, or a single page) leaves its sideways drags
@@ -158,6 +160,10 @@ pub struct PageSwipe {
     sideways: Option<bool>,
     /// The control the swipe started on, held off until it ends.
     held: Option<Entity>,
+    /// How far the drag had gone sideways, in dp, when the swipe took it:
+    /// a pull past the first or last page counts from there, as a
+    /// carousel's pan follows the finger from there.
+    taken: f32,
     /// How fast the drag is going, in dp per second, as of its last move;
     /// zero once the finger has held still for [`FLICK_WINDOW`].
     velocity: Vec2,
@@ -303,7 +309,7 @@ pub(super) fn swipe_pages(
     (children, pagers, carousels): (Query<&Children>, Query<&Pager>, Query<(), With<Carousel>>),
     parents: Query<&ChildOf>,
     controls: Controls,
-    (ui_scale, time): (Res<UiScale>, Res<Time>),
+    (ui_scale, time, reduced): (Res<UiScale>, Res<Time>, Res<ReducedMotion>),
     mut commands: Commands,
 ) {
     let area = drag.entity;
@@ -317,28 +323,36 @@ pub(super) fn swipe_pages(
         drag.delta / ui_scale.0.max(f32::EPSILON),
         time.elapsed_secs(),
     );
-    let pager = pager_of(area, &children, &pagers, &carousels).and_then(|e| pagers.get(e).ok());
+    let pager_entity = pager_of(area, &children, &pagers, &carousels);
+    let pager = pager_entity.and_then(|e| pagers.get(e).ok());
     if swipe.sideways.is_none() {
         swipe.sideways = sideways(swipe.travelled).map(|sideways| {
             // With nothing to turn, it goes to the area around, if any.
             sideways && (has_pages(pager) || !inside_another)
         });
-        if swipe.sideways == Some(true)
-            && let Some(control) = control_of(drag.original_event_target(), &parents, &controls)
-        {
-            commands.entity(control).queue_silenced(hold);
-            swipe.held = Some(control);
+        if swipe.sideways == Some(true) {
+            swipe.taken = swipe.travelled.x;
+            if let Some(control) = control_of(drag.original_event_target(), &parents, &controls) {
+                commands.entity(control).queue_silenced(hold);
+                swipe.held = Some(control);
+            }
         }
     }
     if swipe.sideways == Some(true) {
         // The swipe's: a scroll around it stays put.
         drag.propagate(false);
-        // Past the first or last page, the edge it pulls toward lights.
-        let pull = pager.and_then(|pager| pulled_past(pager, swipe.travelled.x));
-        overscroll.set(Edge::Left, 0.0);
-        overscroll.set(Edge::Right, 0.0);
-        if let Some((edge, dp)) = pull {
-            overscroll.set(edge, dp);
+        // A carousel lights the edge itself, as far as its pan was pulled
+        // (see `move_carousels`), unless it cuts.
+        let panned = pager_entity.is_some_and(|e| carousels.contains(e)) && !reduced.0;
+        if !panned {
+            // Past the first or last page, the edge it pulls toward lights,
+            // as far as the finger went since the swipe took the drag.
+            let pull = pager.and_then(|pager| pulled_past(pager, swipe.travelled.x - swipe.taken));
+            overscroll.set(Edge::Left, 0.0);
+            overscroll.set(Edge::Right, 0.0);
+            if let Some((edge, dp)) = pull {
+                overscroll.set(edge, dp);
+            }
         }
     }
 }
