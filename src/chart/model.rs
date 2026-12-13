@@ -136,7 +136,9 @@ pub enum Mark {
 #[reflect(Clone, Default)]
 pub struct Series {
     pub mark: Mark,
-    /// `x` on the chart's scale, `y` on the axis's.
+    /// `x` on the chart's scale, `y` on the axis's. A point that is not a
+    /// finite number is a gap: it gets no marker, and a line or a step
+    /// breaks around it.
     pub data: Vec<DVec2>,
     /// The vertical axis the series is drawn against.
     pub side: Side,

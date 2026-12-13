@@ -80,17 +80,24 @@ pub fn layout(chart: &NeonChart, size: Vec2, palette: &Palette) -> Drawing {
             );
             continue;
         };
-        let points: Vec<Vec2> = series
+        // A point that is not a finite number is missing: nothing is drawn
+        // for it, and a line breaks around it.
+        let points: Vec<Option<Vec2>> = series
             .data
             .iter()
-            .map(|&point| to_pixels(chart, axis, point, size))
+            .map(|&point| {
+                let pixels = point
+                    .is_finite()
+                    .then(|| to_pixels(chart, axis, point, size));
+                pixels.filter(|pixels| pixels.is_finite())
+            })
             .collect();
         draw_series(&mut drawing, series, &points, palette);
     }
     drawing
 }
 
-fn draw_series(drawing: &mut Drawing, series: &Series, points: &[Vec2], palette: &Palette) {
+fn draw_series(drawing: &mut Drawing, series: &Series, points: &[Option<Vec2>], palette: &Palette) {
     let glow = (series.glow > 0.0).then(|| (series.glow_tint().resolve(palette), series.glow));
     let color = series.color.resolve(palette);
     let segment = |from: Vec2, to: Vec2| Segment {
@@ -103,12 +110,16 @@ fn draw_series(drawing: &mut Drawing, series: &Series, points: &[Vec2], palette:
     match series.mark {
         Mark::Line => {
             for pair in points.windows(2) {
-                drawing.segments.push(segment(pair[0], pair[1]));
+                if let [Some(a), Some(b)] = *pair {
+                    drawing.segments.push(segment(a, b));
+                }
             }
         }
         Mark::Step => {
             for pair in points.windows(2) {
-                let (a, b) = (pair[0], pair[1]);
+                let [Some(a), Some(b)] = *pair else {
+                    continue;
+                };
                 let corner = Vec2::new(b.x, a.y);
                 drawing.segments.push(segment(a, corner));
                 if corner != b {
@@ -119,6 +130,9 @@ fn draw_series(drawing: &mut Drawing, series: &Series, points: &[Vec2], palette:
         Mark::Points => {
             let last = points.len().saturating_sub(1);
             for (i, &center) in points.iter().enumerate() {
+                let Some(center) = center else {
+                    continue;
+                };
                 let side = match series.last_width {
                     Some(width) if i == last => width,
                     _ => series.width,
@@ -180,6 +194,42 @@ mod tests {
         );
         assert_eq!(drawing.segments.len(), 2);
         assert_eq!(drawing.segments[0].to, Vec2::new(150.0, 100.0));
+    }
+
+    /// A point that is not a finite number is a gap: a marker is missing,
+    /// a line breaks around it, and everything drawn is finite.
+    #[test]
+    fn a_missing_point_is_a_gap() {
+        let gappy = data(&[
+            (0.0, 0.0),
+            (0.5, f64::NAN),
+            (1.0, 5.0),
+            (1.5, 2.0),
+            (f64::INFINITY, 1.0),
+        ]);
+        for series in [
+            Series::points(gappy.clone()),
+            Series::line(gappy.clone()),
+            Series::step(gappy.clone()),
+        ] {
+            let mark = series.mark;
+            let drawing = layout(&chart(series), SIZE, &Palette::NEON);
+            for marker in &drawing.markers {
+                assert!(marker.center.is_finite(), "{mark:?}: {marker:?}");
+            }
+            for segment in &drawing.segments {
+                assert!(
+                    segment.from.is_finite() && segment.to.is_finite(),
+                    "{mark:?}: {segment:?}"
+                );
+            }
+            match mark {
+                Mark::Points => assert_eq!(drawing.markers.len(), 3),
+                // Only the points at 1.0 and 1.5 are neighbours.
+                Mark::Line => assert_eq!(drawing.segments.len(), 1),
+                Mark::Step => assert_eq!(drawing.segments.len(), 2),
+            }
+        }
     }
 
     #[test]

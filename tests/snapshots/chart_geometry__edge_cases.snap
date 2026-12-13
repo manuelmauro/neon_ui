@@ -9,7 +9,6 @@ label "10" Left y 0.0 #968ec8ff
 marker (0.0, 80.0) side 8.0 #9d7bffff
 marker (150.0, 160.0) side 8.0 #9d7bffff
 marker (300.0, 0.0) side 8.0 #9d7bffff
-marker (150.0, NaN) side 8.0 #9d7bffff
 
 flat scales:
 label "3" Left y 80.0 #968ec8ff
