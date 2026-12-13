@@ -3,8 +3,8 @@
 //! - [`theme`]: the palette, typography, spacing and panels.
 //! - [`skin`]: the animated [`Skin`](skin::Skin)s of interactive widgets
 //!   (with a fix for quick taps that would leave buttons stuck pressed).
-//! - [`controls`]: buttons, checkboxes, pagers and steppers, as scene
-//!   components with props.
+//! - [`controls`]: buttons, checkboxes, pagers, steppers, choices and
+//!   dropdowns, as scene components with props.
 //! - [`headless`]: the behaviour of steppers and pagers, without a look,
 //!   for widgets Bevy's headless `bevy_ui_widgets` lacks.
 //! - [`containers`]: screen roots and modal panels.

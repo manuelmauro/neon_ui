@@ -12,15 +12,27 @@
 //! - [`Pager`]: a page among `pages`, turned by [`PagerStep`] buttons
 //!   inside it or a swipe on a [`PageSwipe`] area around it; it moves
 //!   itself and triggers [`PageChanged`].
+//! - [`Dropdown`]: one of a list of options, picked from a popup it opens
+//!   over the rest of the UI and places by itself (see
+//!   [`DropdownPlacement`]); touch, mouse and keyboard. It spawns the popup
+//!   and triggers [`DropdownPopupSpawned`] for a look to fill it with
+//!   [`DropdownOption`] buttons. It is controlled: a pick triggers a
+//!   `ValueChange<usize>`, which [`dropdown_self_update`] can apply.
 //!
-//! The keys and steps are Bevy [`Button`](bevy::ui_widgets::Button)s, or
-//! anything else that triggers [`Activate`](bevy::ui_widgets::Activate).
+//! The keys, steps, dropdowns and options are Bevy
+//! [`Button`](bevy::ui_widgets::Button)s, or anything else that triggers
+//! [`Activate`](bevy::ui_widgets::Activate).
 
 use bevy::prelude::*;
 
+mod dropdown;
 mod pager;
 mod stepper;
 
+pub use dropdown::{
+    DROPDOWN_Z, Dropdown, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
+    DropdownPopupSpawned, DropdownPopups, DropdownSystems, PopupOf, dropdown_self_update,
+};
 pub use pager::{PageChanged, PageSwipe, Pager, PagerStep, SWIPE_DISTANCE};
 pub use stepper::{Stepper, StepperKey, stepper_self_update};
 
@@ -46,6 +58,7 @@ impl Plugin for HeadlessPlugin {
                 pager::end_swipes.after(bevy::picking::PickingSystems::Last),
             )
             .add_systems(Update, stepper::disable_stepper_keys);
+        dropdown::plugin(app);
     }
 }
 
