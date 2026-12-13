@@ -1,0 +1,790 @@
+//! [`Carousel`]: pages side by side in a row, panned by the finger.
+
+use bevy::{
+    camera::visibility::VisibilitySystems,
+    input_focus::{FocusCause, InputFocus, tab_navigation::TabGroup},
+    picking::Pickable,
+    prelude::*,
+    ui::UiSystems,
+};
+
+use super::pager::{FLICK_VELOCITY, PageSwipe, Pager, pager_of};
+use crate::overscroll::{Edge, Overscroll};
+
+/// How quickly a carousel's pan settles on a page, per second: a
+/// critically damped spring, there in about a third of a second.
+pub const PAN_RATE: f32 = 11.0;
+
+/// How much of each frame's speed the pan's velocity takes while dragged.
+const VELOCITY_SMOOTHING: f32 = 0.5;
+
+/// The most a drag pulls the pan past the first or last page, in pages:
+/// however far the finger goes, the page gives no more than this.
+pub const EDGE_GIVE: f32 = 0.2;
+
+/// How stiff the edge is: the share of the finger's first moves past it
+/// that the page follows.
+const EDGE_STIFFNESS: f32 = 0.5;
+
+/// Within this of a page, in pages, and this slow, in pages a second, the
+/// pan has arrived.
+const ARRIVED: f32 = 1e-3;
+const STILL: f32 = 5e-2;
+
+/// Pages in a row, one window of them on show, that a sideways swipe pans
+/// through: the page under the finger follows it one to one, the next one
+/// comes in from the side, and let go, the row springs to a page.
+///
+/// A carousel is a [`Pager`] (which it requires): `Pager::page` is the
+/// committed page, `Pager::pages` how many there are. What moves is the
+/// [`pan`](Carousel::pan), where along the row the carousel is, in pages
+/// (0 on the first page, 1 on the second, ...): the one value the pages'
+/// places follow, and that a game can follow too (a camera flying
+/// between two places in a scene as the pages pan).
+///
+/// - **Pages** are the carousel's children marked [`CarouselPage`] with
+///   their index. The carousel lays them over each other in one grid cell
+///   (so it is as tall as its tallest page) and moves each by a transform
+///   as far off as the pan is from it: nothing is laid out again as it
+///   pans. A page fully off it is hidden; one sliding in or out, other
+///   than the committed page, is shielded from taps (a drag on it still
+///   pans) and out of the tab order. The game spawns the pages, all at
+///   once or only those near the pan, and may rebuild them at any time.
+///   Clip the carousel (`overflow: Overflow::clip_x()`) if pages should
+///   not show past its sides.
+/// - **The finger**: a [`PageSwipe`] on the carousel, or on an ancestor to
+///   swipe a wider area (the whole screen), pans it once the drag is
+///   sideways. Let go, the carousel commits to the page nearest the pan
+///   (it went half way), or flicked at [`FLICK_VELOCITY`], to the next
+///   page the flick's way: the same flicks a pager turns on, cancelled by
+///   a finger held still or a flick back. A commit sets `Pager::page` and
+///   triggers [`PageChanged`](super::PageChanged), and the pan springs to
+///   it (at [`PAN_RATE`], never past it). A drag past the first or last
+///   page gives a little ([`EDGE_GIVE`]) and lights that edge of the
+///   swipe area. Grabbed while it springs, the pan stops under the finger
+///   and follows it from there. Carousels nest as page swipes do: an inner
+///   one with pages keeps its swipes, even past its ends.
+/// - **From code**, set `Pager::page` (or [`Pager::go_to`]): a button, a
+///   key, Back. The pan springs there as after a swipe; as a pager set
+///   from code, it triggers nothing. [`PagerStep`](super::PagerStep)
+///   buttons inside it turn it, and trigger `PageChanged`.
+/// - **Focus**: a [`CarouselFocus`] on a page takes the focus when that
+///   page is committed, and as it is spawned on the committed page. A
+///   commit to a page without one takes the focus off a page going away.
+/// - **Reduced motion**: with [`ReducedMotion`] on, nothing follows the
+///   finger and the pages cut, and a swipe commits as a pager's does
+///   (far enough, see [`SwipeThreshold`](super::SwipeThreshold), or
+///   flicked).
+///
+/// Spawned (or inserted) with its pager on a page, the carousel rests
+/// there: nothing slides in.
+///
+/// ```ignore
+/// bsn! {
+///     Carousel
+///     Pager { pages: 3 }
+///     PageSwipe
+///     Node { overflow: Overflow::clip_x() }
+///     on(|changed: On<PageChanged>| info!("page {}", changed.page))
+///     Children [
+///         CarouselPage(0) Children [ /* ... */ ]
+///         --
+///         CarouselPage(1) Children [ /* ... */ ]
+///         --
+///         CarouselPage(2) Children [ /* ... */ ]
+///     ]
+/// }
+/// ```
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Reflect)]
+#[reflect(Component, Clone, Default)]
+#[require(Pager, Node)]
+pub struct Carousel {
+    /// Where along the row the carousel is, in pages.
+    pan: f32,
+    /// In pages a second.
+    velocity: f32,
+    /// Where the pan was when the finger took it, plus the drag that took
+    /// it there: the pan is this, less the drag (before the edges resist).
+    grabbed: Option<f32>,
+    /// The page committed as of the last frame, for the focus to follow.
+    committed: Option<usize>,
+}
+
+impl Carousel {
+    /// At rest on `page`.
+    pub fn resting(page: usize) -> Carousel {
+        Carousel {
+            pan: page as f32,
+            ..default()
+        }
+    }
+
+    /// Where along the row the carousel is, in pages: 0 on the first
+    /// page, 1 on the second; between them as it pans, and a little past
+    /// the ends as a drag pulls it there.
+    pub fn pan(&self) -> f32 {
+        self.pan
+    }
+
+    /// Whether the finger is panning it.
+    pub fn dragging(&self) -> bool {
+        self.grabbed.is_some()
+    }
+
+    /// Whether the pan is still, on a page.
+    pub fn settled(&self) -> bool {
+        self.grabbed.is_none() && self.velocity == 0.0 && self.pan.fract() == 0.0
+    }
+
+    /// Where a drag of `dx` dp, across pages `width` dp wide, has taken
+    /// the pan, before and after the edges resist, with `last` the last
+    /// page.
+    fn dragged_to(&self, from: f32, dx: f32, width: f32, last: f32) -> (f32, f32) {
+        let raw = from - dx / width.max(1.0);
+        (raw, resist(raw, last))
+    }
+
+    /// Moves the pan for a frame of `dt` seconds: under the finger if it
+    /// drags `dragged` dp sideways across pages `width` dp wide, toward
+    /// `target` otherwise. Returns how far past the first page (less than
+    /// 0) or the last one (more than 0) the finger has pulled it, in pages.
+    fn step(&mut self, target: f32, dragged: Option<f32>, width: f32, dt: f32, last: f32) -> f32 {
+        let Some(dx) = dragged else {
+            self.grabbed = None;
+            self.ease(target, dt);
+            return 0.0;
+        };
+        // Taken where it is, wherever that is: still, or springing.
+        let from = *self.grabbed.get_or_insert(self.pan + dx / width.max(1.0));
+        let (raw, at) = self.dragged_to(from, dx, width, last);
+        if dt > 0.0 {
+            let speed = (at - self.pan) / dt;
+            self.velocity += (speed - self.velocity) * VELOCITY_SMOOTHING;
+        }
+        self.pan = at;
+        raw - raw.clamp(0.0, last.max(0.0))
+    }
+
+    /// Springs toward `target`, critically damped, from the speed the
+    /// finger left it at, but never past `target`.
+    fn ease(&mut self, target: f32, dt: f32) {
+        let x = self.pan - target;
+        // No faster toward the target than lands on it without overshoot.
+        let v = if x > 0.0 {
+            self.velocity.max(-PAN_RATE * x)
+        } else {
+            self.velocity.min(-PAN_RATE * x)
+        };
+        let c = v + PAN_RATE * x;
+        let decay = (-PAN_RATE * dt).exp();
+        let x = (x + c * dt) * decay;
+        let v = (v - PAN_RATE * c * dt) * decay;
+        if x.abs() < ARRIVED && v.abs() < STILL {
+            self.pan = target;
+            self.velocity = 0.0;
+        } else {
+            self.pan = target + x;
+            self.velocity = v;
+        }
+    }
+
+    /// Lets go of the pan where a drag of `dx` dp took it, across pages
+    /// `width` dp wide with `last` the last page, to spring on from there.
+    /// Returns where that is.
+    pub(super) fn let_go(&mut self, dx: f32, width: f32, last: f32) -> f32 {
+        if let Some(from) = self.grabbed.take() {
+            self.pan = self.dragged_to(from, dx, width, last).1;
+        }
+        if self.pan < 0.0 || self.pan > last.max(0.0) {
+            // Pulled past an end, it springs straight back.
+            self.velocity = 0.0;
+        }
+        self.pan
+    }
+
+    /// Cuts to `page`: nothing moving, nothing held.
+    fn cut(&mut self, page: usize) {
+        self.pan = page as f32;
+        self.velocity = 0.0;
+        self.grabbed = None;
+    }
+}
+
+/// The pan at `raw` with the edges resisting past the first page and
+/// `last`: past either, it gives less and less, never more than
+/// [`EDGE_GIVE`].
+fn resist(raw: f32, last: f32) -> f32 {
+    let last = last.max(0.0);
+    let give = |over: f32| EDGE_GIVE * (1.0 - (-over * EDGE_STIFFNESS / EDGE_GIVE).exp());
+    if raw < 0.0 {
+        -give(-raw)
+    } else if raw > last {
+        last + give(raw - last)
+    } else {
+        raw
+    }
+}
+
+/// The page a swipe let go of with the pan at `pan` commits to: flicked
+/// (`vx` dp a second, at least [`FLICK_VELOCITY`]) the way it went (`dx`),
+/// the next page that way; flicked back, none but `page`, the committed
+/// one; otherwise the page nearest the pan. Within `0..=last`.
+pub(super) fn release_target(pan: f32, dx: f32, vx: f32, page: usize, last: usize) -> usize {
+    // Against rounding: a pan a hair short of a page is on it.
+    const EPSILON: f32 = 1e-3;
+    let target = if vx.abs() >= FLICK_VELOCITY {
+        if dx == 0.0 || dx.signum() != vx.signum() {
+            return page.min(last);
+        }
+        // To the left, the page after the pan; to the right, the one before.
+        if vx < 0.0 {
+            (pan + EPSILON).floor() + 1.0
+        } else {
+            (pan - EPSILON).ceil() - 1.0
+        }
+    } else {
+        pan.round()
+    };
+    target.clamp(0.0, last as f32) as usize
+}
+
+/// A page of a [`Carousel`], its child: which page it is, counted from 0.
+/// The carousel places it, shows or hides it, and shields it; leave its
+/// `UiTransform`'s translation and its `Visibility` to the carousel.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Component, Clone, Default)]
+#[require(Node)]
+pub struct CarouselPage(pub usize);
+
+/// What takes the focus on a page of a [`Carousel`]: as it is spawned, if
+/// its page is committed (as [`AutoFocus`](bevy::input_focus::AutoFocus)
+/// does), and whenever its page is committed.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct CarouselFocus;
+
+/// Over a page of a [`Carousel`]: takes the page's taps while it slides
+/// in or out, not committed, and lets drags go on to the swipe. The
+/// carousel spawns one in each page, as its child.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct CarouselShield;
+
+/// Whether motion is reduced: carousels cut to a page instead of
+/// panning, and don't follow the finger. The kit can't know the
+/// player's or the device's choice: the game sets it.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Resource, Clone, Default)]
+pub struct ReducedMotion(pub bool);
+
+/// The carousels' systems: in `Update`, the pan moves, and the focus goes
+/// to a page just committed. What follows a pan runs after; what sets a
+/// carousel's page from code, to move this frame, before.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CarouselSystems;
+
+/// A page out of the tab order, with the tab group it had.
+#[derive(Component, Clone, Copy, Debug)]
+struct Parked(Option<TabGroup>);
+
+pub(super) fn plugin(app: &mut App) {
+    app.register_type::<Carousel>()
+        .register_type::<CarouselPage>()
+        .register_type::<CarouselFocus>()
+        .register_type::<CarouselShield>()
+        .register_type::<ReducedMotion>()
+        .init_resource::<ReducedMotion>()
+        .add_observer(lay_out_carousel)
+        .add_observer(rest_on_page)
+        .add_observer(place_new_page)
+        .add_systems(
+            Update,
+            (move_carousels, focus_committed)
+                .chain()
+                .in_set(CarouselSystems),
+        )
+        .add_systems(
+            PostUpdate,
+            place_pages
+                .before(UiSystems::Layout)
+                .before(VisibilitySystems::VisibilityPropagate),
+        );
+}
+
+/// Lays a carousel's pages over each other, in one cell as wide as it.
+fn lay_out_carousel(insert: On<Insert<Carousel>>, mut nodes: Query<&mut Node>) {
+    if let Ok(mut node) = nodes.get_mut(insert.entity) {
+        node.display = Display::Grid;
+        node.grid_template_columns = vec![RepeatedGridTrack::minmax(
+            1,
+            MinTrackSizingFunction::Px(0.0),
+            MaxTrackSizingFunction::Fraction(1.0),
+        )];
+        node.grid_template_rows = vec![RepeatedGridTrack::auto(1)];
+    }
+}
+
+/// A carousel spawned (or inserted) rests on its page.
+fn rest_on_page(add: On<Add<Carousel>>, mut carousels: Query<(&mut Carousel, &Pager)>) {
+    if let Ok((mut carousel, pager)) = carousels.get_mut(add.entity) {
+        let page = pager.page.min(pager.pages.saturating_sub(1));
+        carousel.cut(page);
+    }
+}
+
+/// A page in its place as it comes, so it never shows a frame out of it
+/// (pages spawned late in a frame, after the carousel placed its pages).
+fn place_new_page(add: On<Add<CarouselPage>>, mut commands: Commands) {
+    let page = add.entity;
+    commands.queue(move |world: &mut World| {
+        // Gone already, or not yet in a carousel: placed with the others.
+        if world.get_entity(page).is_ok() {
+            world.run_system_cached(place_pages).ok();
+        }
+    });
+}
+
+/// The area whose swipes pan `carousel`: the carousel's own [`PageSwipe`],
+/// or the nearest one around it whose swipes go to it.
+fn swipe_area(
+    carousel: Entity,
+    parents: &Query<&ChildOf>,
+    areas: &Query<(&PageSwipe, &mut Overscroll)>,
+    children: &Query<&Children>,
+    pagers: &Query<&Pager>,
+    carousels: &Query<(), With<Carousel>>,
+) -> Option<Entity> {
+    std::iter::once(carousel)
+        .chain(parents.iter_ancestors(carousel))
+        .find(|&area| areas.contains(area))
+        .filter(|&area| pager_of(area, children, pagers, carousels) == Some(carousel))
+}
+
+type Carousels<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Carousel,
+        &'static Pager,
+        Option<&'static ComputedNode>,
+    ),
+>;
+
+/// Moves each carousel's pan for this frame: under the finger while its
+/// swipe drags sideways, springing to its page otherwise; and lights the
+/// edge a drag pulls it past.
+fn move_carousels(
+    (time, reduced): (Res<Time>, Res<ReducedMotion>),
+    mut carousels: Carousels,
+    mut areas: Query<(&PageSwipe, &mut Overscroll)>,
+    (parents, children): (Query<&ChildOf>, Query<&Children>),
+    (pagers, only_carousels): (Query<&Pager>, Query<(), With<Carousel>>),
+) {
+    for (entity, mut carousel, pager, node) in &mut carousels {
+        let last = pager.pages.saturating_sub(1);
+        let page = pager.page.min(last);
+        if reduced.0 {
+            if carousel.pan != page as f32 || !carousel.settled() {
+                carousel.cut(page);
+            }
+            continue;
+        }
+        let width = node.map_or(0.0, |node| node.size().x * node.inverse_scale_factor);
+        let area = swipe_area(
+            entity,
+            &parents,
+            &areas,
+            &children,
+            &pagers,
+            &only_carousels,
+        );
+        let dragged = area
+            .and_then(|area| areas.get(area).ok())
+            .and_then(|(swipe, _)| (swipe.sideways() == Some(true)).then(|| swipe.travelled().x));
+        let mut moved = *carousel;
+        let past = moved.step(page as f32, dragged, width, time.delta_secs(), last as f32);
+        carousel.set_if_neq(moved);
+        if dragged.is_some()
+            && let Some(Ok((_, mut overscroll))) = area.map(|area| areas.get_mut(area))
+        {
+            // The edge lights as far as the finger pulled past it.
+            overscroll.set(Edge::Left, (-past * width).max(0.0));
+            overscroll.set(Edge::Right, (past * width).max(0.0));
+        }
+    }
+}
+
+/// The page `entity` is on, nearest first, and the carousel it is in.
+fn page_of(
+    entity: Entity,
+    parents: &Query<&ChildOf>,
+    pages: &Query<&CarouselPage>,
+) -> Option<(Entity, usize, Entity)> {
+    std::iter::once(entity)
+        .chain(parents.iter_ancestors(entity))
+        .find_map(|e| {
+            let index = pages.get(e).ok()?.0;
+            let carousel = parents.get(e).ok()?.parent();
+            Some((e, index, carousel))
+        })
+}
+
+/// Whether every page `entity` is on is its carousel's committed page.
+fn on_committed_pages(
+    entity: Entity,
+    parents: &Query<&ChildOf>,
+    pages: &Query<&CarouselPage>,
+    pagers: &Query<&Pager>,
+) -> bool {
+    std::iter::once(entity)
+        .chain(parents.iter_ancestors(entity))
+        .filter_map(|e| Some((pages.get(e).ok()?.0, parents.get(e).ok()?.parent())))
+        .all(|(index, carousel)| pagers.get(carousel).is_ok_and(|pager| pager.page == index))
+}
+
+/// Gives the focus to the [`CarouselFocus`] of a page just committed, or
+/// takes it off a page going away; and to one spawned on a committed page.
+fn focus_committed(
+    mut carousels: Query<(Entity, &mut Carousel)>,
+    (pagers, pages, parents): (Query<&Pager>, Query<&CarouselPage>, Query<&ChildOf>),
+    targets: Query<Entity, With<CarouselFocus>>,
+    added: Query<Entity, Added<CarouselFocus>>,
+    focus: Option<ResMut<InputFocus>>,
+) {
+    let Some(mut focus) = focus else {
+        return;
+    };
+    for (entity, mut carousel) in &mut carousels {
+        let Ok(pager) = pagers.get(entity) else {
+            continue;
+        };
+        if carousel.committed == Some(pager.page) {
+            continue;
+        }
+        let first = carousel.committed.is_none();
+        carousel.committed = Some(pager.page);
+        if first {
+            // Spawned: its targets are new too, and focused below.
+            continue;
+        }
+        let target = targets.iter().find(|&target| {
+            page_of(target, &parents, &pages)
+                .is_some_and(|(_, index, of)| of == entity && index == pager.page)
+        });
+        if let Some(target) = target {
+            focus.set(target, FocusCause::Auto);
+        } else if focus.get().is_some_and(|focused| {
+            page_of(focused, &parents, &pages)
+                .is_some_and(|(_, index, of)| of == entity && index != pager.page)
+        }) {
+            focus.clear();
+        }
+    }
+    for target in &added {
+        if page_of(target, &parents, &pages).is_some()
+            && on_committed_pages(target, &parents, &pages, &pagers)
+        {
+            focus.set(target, FocusCause::Auto);
+        }
+    }
+}
+
+/// Where a page goes, and whether it takes input.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Placement {
+    /// How far right of the carousel the page is, in its widths.
+    offset: f32,
+    /// Whether any of it is on show.
+    shows: bool,
+    /// Whether it is the committed page: unshielded, in the tab order.
+    on: bool,
+}
+
+impl Placement {
+    /// The placement of page `index` with the pan at `pan` and `page`
+    /// committed.
+    fn of(index: usize, pan: f32, page: usize) -> Placement {
+        let offset = index as f32 - pan;
+        Placement {
+            offset,
+            shows: offset.abs() < 1.0,
+            on: index == page,
+        }
+    }
+
+    fn translation(self) -> Val2 {
+        Val2::new(Val::Percent(100.0 * self.offset), Val::Px(0.0))
+    }
+
+    fn visibility(self) -> Visibility {
+        if self.shows {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
+    }
+
+    fn shield(self) -> Pickable {
+        if self.on {
+            Pickable::IGNORE
+        } else {
+            Pickable::default()
+        }
+    }
+}
+
+type Pages<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static CarouselPage,
+        &'static ChildOf,
+        &'static mut Node,
+        &'static mut UiTransform,
+        &'static mut Visibility,
+        Option<&'static TabGroup>,
+        Option<&'static Parked>,
+        Option<&'static Children>,
+    ),
+>;
+
+/// Places each page as far off as the pan is from it, hides it once off
+/// the carousel, and lets only the committed page take input.
+fn place_pages(
+    carousels: Query<(&Carousel, &Pager)>,
+    mut pages: Pages,
+    mut shields: Query<&mut Pickable, With<CarouselShield>>,
+    mut commands: Commands,
+) {
+    for (entity, page, parent, mut node, mut transform, mut visibility, tabs, parked, kids) in
+        &mut pages
+    {
+        let Ok((carousel, pager)) = carousels.get(parent.parent()) else {
+            continue;
+        };
+        let placement = Placement::of(page.0, carousel.pan(), pager.page);
+        // All in the carousel's one cell.
+        let cell = GridPlacement::start(1);
+        if node.grid_row != cell || node.grid_column != cell {
+            node.grid_row = cell;
+            node.grid_column = cell;
+        }
+        if transform.translation != placement.translation() {
+            transform.translation = placement.translation();
+        }
+        visibility.set_if_neq(placement.visibility());
+        let shield = kids
+            .into_iter()
+            .flatten()
+            .copied()
+            .find(|&kid| shields.contains(kid));
+        match shield.and_then(|shield| shields.get_mut(shield).ok()) {
+            Some(mut pickable) => {
+                if *pickable != placement.shield() {
+                    *pickable = placement.shield();
+                }
+            }
+            None => {
+                commands.spawn((
+                    CarouselShield,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: percent(100),
+                        height: percent(100),
+                        ..default()
+                    },
+                    ZIndex(i32::MAX),
+                    placement.shield(),
+                    ChildOf(entity),
+                ));
+            }
+        }
+        // Out of the tab order: a modal tab group is tabbed through only
+        // from inside it.
+        match (placement.on, parked) {
+            (false, None) => {
+                commands
+                    .entity(entity)
+                    .insert((Parked(tabs.copied()), TabGroup::modal()));
+            }
+            (true, Some(&Parked(tabs))) => {
+                let mut page = commands.entity(entity);
+                page.remove::<Parked>();
+                match tabs {
+                    Some(tabs) => page.insert(tabs),
+                    None => page.remove::<TabGroup>(),
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WIDTH: f32 = 400.0;
+    const DT: f32 = 1.0 / 60.0;
+
+    /// Springs `carousel` toward `target` for `seconds`.
+    fn settle(carousel: &mut Carousel, target: f32, seconds: f32) {
+        for _ in 0..(seconds / DT) as usize {
+            carousel.step(target, None, WIDTH, DT, 1.0);
+        }
+    }
+
+    /// Each page is as far off as the pan is from it, in its widths,
+    /// hidden once off the carousel; only the committed one takes input.
+    #[test]
+    fn a_page_is_placed_as_far_off_as_the_pan() {
+        let first = Placement::of(0, 0.25, 0);
+        assert_eq!(first.translation().x, Val::Percent(-25.0));
+        assert_eq!(first.visibility(), Visibility::Inherited);
+        assert!(first.on && first.shield() == Pickable::IGNORE);
+        let second = Placement::of(1, 0.25, 0);
+        assert_eq!(second.translation().x, Val::Percent(75.0));
+        assert!(!second.on && second.shield() == Pickable::default());
+        assert_eq!(Placement::of(1, 0.0, 0).visibility(), Visibility::Hidden);
+        let gone = Placement::of(0, 1.0, 1);
+        assert_eq!(gone.translation().x, Val::Percent(-100.0));
+        assert_eq!(gone.visibility(), Visibility::Hidden);
+        assert_eq!(Placement::of(2, 0.5, 0).visibility(), Visibility::Hidden);
+    }
+
+    /// Dragged, the pan follows the finger one to one from where the
+    /// swipe took it (past the slop, without a jump), a page's width a
+    /// page, and back as the finger goes back.
+    #[test]
+    fn the_pan_follows_the_finger_both_ways() {
+        let mut pan = Carousel::resting(0);
+        pan.step(0.0, Some(-10.0), WIDTH, DT, 1.0);
+        assert_eq!(pan.pan(), 0.0, "taken");
+        assert!(pan.dragging());
+        pan.step(0.0, Some(-110.0), WIDTH, DT, 1.0);
+        assert!((pan.pan() - 0.25).abs() < 1e-6);
+        pan.step(0.0, Some(-310.0), WIDTH, DT, 1.0);
+        assert!((pan.pan() - 0.75).abs() < 1e-6);
+        assert!(pan.velocity > 0.0);
+        pan.step(0.0, Some(-50.0), WIDTH, DT, 1.0);
+        assert!((pan.pan() - 0.1).abs() < 1e-6, "back");
+        assert!(!pan.settled());
+    }
+
+    /// Past the first or last page, the pan gives a little, less and less
+    /// the further the finger goes, and reports how far it was pulled.
+    #[test]
+    fn past_the_ends_the_pan_resists() {
+        let mut pan = Carousel::resting(0);
+        pan.step(0.0, Some(10.0), WIDTH, DT, 1.0);
+        let past = pan.step(0.0, Some(90.0), WIDTH, DT, 1.0);
+        assert!((past + 0.2).abs() < 1e-6, "pulled 80 dp past: {past}");
+        let some = pan.pan();
+        assert!(some < 0.0 && some > -0.2, "it gives: {some}");
+        pan.step(0.0, Some(1610.0), WIDTH, DT, 1.0);
+        assert!(pan.pan() < some && pan.pan() > -EDGE_GIVE, "never far");
+        let mut last = Carousel::resting(1);
+        last.step(1.0, Some(-10.0), WIDTH, DT, 1.0);
+        let past = last.step(1.0, Some(-50.0), WIDTH, DT, 1.0);
+        assert!(past > 0.0 && last.pan() > 1.0 && last.pan() < 1.0 + EDGE_GIVE);
+        assert_eq!(resist(0.5, 1.0), 0.5, "between the ends, as it is");
+        assert!((resist(-0.01, 1.0) + 0.01 * EDGE_STIFFNESS).abs() < 1e-3);
+    }
+
+    /// Let go, the pan springs to the page and settles there, without
+    /// passing it.
+    #[test]
+    fn let_go_the_pan_springs_to_the_page() {
+        let mut pan = Carousel::resting(0);
+        pan.step(0.0, Some(-240.0), WIDTH, DT, 1.0);
+        let mut last = pan.pan();
+        for _ in 0..60 {
+            pan.step(1.0, None, WIDTH, DT, 1.0);
+            assert!(pan.pan() >= last && pan.pan() <= 1.0);
+            last = pan.pan();
+        }
+        assert_eq!(pan, Carousel::resting(1));
+        assert!(pan.settled());
+
+        let mut pan = Carousel::resting(0);
+        pan.step(0.0, Some(-120.0), WIDTH, DT, 1.0);
+        settle(&mut pan, 0.0, 1.0);
+        assert_eq!(pan, Carousel::resting(0));
+    }
+
+    /// A flick's speed carries on in the spring, and doesn't overshoot.
+    #[test]
+    fn a_flick_carries_on_without_overshoot() {
+        let mut flicked = Carousel::resting(0);
+        flicked.step(0.0, Some(-10.0), WIDTH, DT, 1.0);
+        flicked.step(0.0, Some(-40.0), WIDTH, DT, 1.0);
+        let mut still = Carousel {
+            velocity: 0.0,
+            ..flicked
+        };
+        still.grabbed = None;
+        flicked.step(1.0, None, WIDTH, DT, 1.0);
+        still.step(1.0, None, WIDTH, DT, 1.0);
+        assert!(flicked.pan() > still.pan());
+        let mut fast = Carousel {
+            pan: 0.9,
+            velocity: 50.0,
+            ..default()
+        };
+        fast.step(1.0, None, WIDTH, DT, 1.0);
+        assert!(fast.pan() <= 1.0);
+        let mut back = Carousel::resting(0);
+        back.step(0.0, Some(10.0), WIDTH, DT, 1.0);
+        back.step(0.0, Some(400.0), WIDTH, DT, 1.0);
+        let pulled = back.pan();
+        back.let_go(400.0, WIDTH, 1.0);
+        back.step(0.0, None, WIDTH, DT, 1.0);
+        assert!(back.pan() <= 0.0 && back.pan() > pulled, "from past an end");
+    }
+
+    /// Taken while it springs, the pan stops where it is and follows the
+    /// finger from there.
+    #[test]
+    fn grabbed_while_it_springs_the_pan_follows_from_there() {
+        let mut pan = Carousel::resting(0);
+        settle(&mut pan, 1.0, 0.1);
+        let at = pan.pan();
+        assert!(at > 0.2 && at < 0.9, "{at}");
+        // The swipe is told apart from a scroll some dp in.
+        pan.step(1.0, Some(12.0), WIDTH, DT, 1.0);
+        assert!((pan.pan() - at).abs() < 1e-6, "no jump");
+        pan.step(1.0, Some(52.0), WIDTH, DT, 1.0);
+        assert!((pan.pan() - (at - 0.1)).abs() < 1e-6);
+    }
+
+    /// Let go, a swipe commits to the page nearest the pan, or flicked,
+    /// to the next one the flick's way; flicked back, to none.
+    #[test]
+    fn a_swipe_commits_half_way_or_flicked() {
+        let slow = FLICK_VELOCITY - 1.0;
+        assert_eq!(release_target(0.49, -196.0, -slow, 0, 1), 0, "short");
+        assert_eq!(release_target(0.5, -200.0, 0.0, 0, 1), 1, "half way");
+        assert_eq!(release_target(0.4, 40.0, 0.0, 1, 1), 0, "from 1, back");
+        assert_eq!(release_target(1.6, -240.0, 0.0, 1, 5), 2);
+        assert_eq!(release_target(2.6, -640.0, 0.0, 1, 5), 3, "two pages on");
+        assert_eq!(release_target(-0.1, 40.0, 0.0, 0, 5), 0, "past the first");
+        assert_eq!(release_target(5.1, -40.0, 0.0, 5, 5), 5, "past the last");
+        let flick = FLICK_VELOCITY;
+        assert_eq!(release_target(0.1, -40.0, -flick, 0, 1), 1, "flicked on");
+        assert_eq!(release_target(0.9, 40.0, flick, 1, 1), 0, "flicked back");
+        assert_eq!(release_target(1.0, -0.5, -flick, 1, 5), 2, "from a page");
+        assert_eq!(
+            release_target(0.9999, -1.0, -flick, 1, 5),
+            2,
+            "a hair short"
+        );
+        assert_eq!(release_target(0.0, 10.0, flick, 0, 5), 0, "none before");
+        assert_eq!(release_target(1.0, -10.0, -flick, 1, 1), 1, "none after");
+        // Against the way it went: the committed page, wherever the pan.
+        assert_eq!(release_target(0.8, -320.0, flick, 0, 1), 0);
+        assert_eq!(release_target(0.8, 0.0, flick, 0, 1), 0);
+        assert_eq!(release_target(0.8, 0.0, 0.0, 3, 1), 1, "within the pages");
+    }
+}

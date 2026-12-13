@@ -1,0 +1,578 @@
+//! The headless carousel, on bare nodes with only [`HeadlessPlugin`]: its
+//! pages are plain nodes with plain Bevy buttons, and its width is set by
+//! hand where layout would set it.
+
+use std::time::Duration;
+
+use bevy::{
+    camera::NormalizedRenderTarget,
+    input::InputPlugin,
+    input_focus::{InputFocus, InputFocusPlugin, tab_navigation::TabGroup},
+    picking::{
+        Pickable,
+        backend::HitData,
+        events::{Pointer, PointerCancel, PointerDrag, PointerDragEnd},
+        pointer::{Location, PointerButton, PointerId},
+    },
+    prelude::*,
+    time::TimeUpdateStrategy,
+    ui::UiScale,
+    ui_widgets::{Activate, Button},
+};
+use neon_ui::{
+    headless::{
+        Carousel, CarouselFocus, CarouselPage, CarouselShield, EDGE_GIVE, HeadlessPlugin,
+        PageChanged, PageSwipe, Pager, PagerStep, ReducedMotion,
+    },
+    overscroll::{Edge, Overscroll},
+    scroll::DRAG_SLOP,
+};
+
+/// The carousel's width in the tests, in dp.
+const WIDTH: f32 = 400.0;
+
+/// The pages committed by swipes and steps, in order.
+#[derive(Resource, Default)]
+struct Committed(Vec<usize>);
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        InputPlugin,
+        InputFocusPlugin,
+        bevy::ui_widgets::ButtonPlugin,
+        HeadlessPlugin,
+    ))
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+        1.0 / 60.0,
+    )))
+    .init_resource::<UiScale>()
+    .init_resource::<Committed>()
+    .add_observer(
+        |changed: On<PageChanged>, mut committed: ResMut<Committed>| committed.0.push(changed.page),
+    );
+    app
+}
+
+/// Gives `entity` the size layout would, `width` dp wide.
+fn lay_out(app: &mut App, entity: Entity, width: f32) {
+    let mut node = app.world_mut().get_mut::<ComputedNode>(entity).unwrap();
+    node.size = Vec2::new(width, 300.0);
+    node.inverse_scale_factor = 1.0;
+}
+
+/// A swiped carousel on `page` of `pages`, a button on each page, the
+/// first two pages' buttons taking the focus on their page.
+fn carousel(app: &mut App, page: usize, pages: usize) -> Entity {
+    let world = app.world_mut();
+    let carousel = world
+        .spawn((
+            Carousel::default(),
+            Pager { page, pages },
+            PageSwipe::default(),
+        ))
+        .id();
+    for index in 0..pages {
+        let page = world
+            .spawn((
+                CarouselPage(index),
+                TabGroup::new(index as i32),
+                ChildOf(carousel),
+            ))
+            .id();
+        let mut button = world.spawn((Button, Node::default(), ChildOf(page)));
+        if index < 2 {
+            button.insert(CarouselFocus);
+        }
+    }
+    lay_out(app, carousel, WIDTH);
+    app.update();
+    carousel
+}
+
+fn pointer() -> Pointer {
+    let location = Location {
+        target: NormalizedRenderTarget::None {
+            width: 400,
+            height: 800,
+        },
+        position: Vec2::ZERO,
+    };
+    Pointer::new(PointerId::Touch(1), location)
+}
+
+fn move_by(app: &mut App, on: Entity, dx: f32) {
+    app.world_mut().trigger(PointerDrag {
+        entity: on,
+        pointer: pointer(),
+        button: PointerButton::Primary,
+        distance: Vec2::ZERO,
+        delta: Vec2::new(dx, 0.0),
+    });
+    app.update();
+}
+
+/// Moves a touch on `on` by `dx` dp, in moves of `step` dp a frame.
+fn slide(app: &mut App, on: Entity, dx: f32, step: f32) {
+    let moves = (dx.abs() / step).round().max(1.0) as usize;
+    for _ in 0..moves {
+        move_by(app, on, dx / moves as f32);
+    }
+}
+
+/// Drags a touch on `on`: past the slop, where the swipe takes it, then
+/// `dx` dp further in moves of `step` dp a frame.
+fn drag_by(app: &mut App, on: Entity, dx: f32, step: f32) {
+    move_by(app, on, DRAG_SLOP * dx.signum());
+    slide(app, on, dx, step);
+}
+
+/// Drags slowly (a flick is a fast one), and holds the touch there.
+fn drag(app: &mut App, on: Entity, dx: f32) {
+    drag_by(app, on, dx, 4.0);
+    frames(app, 10);
+}
+
+fn lift(app: &mut App, on: Entity) {
+    let end = PointerDragEnd {
+        entity: on,
+        pointer: pointer(),
+        button: PointerButton::Primary,
+        distance: Vec2::ZERO,
+    };
+    app.world_mut().trigger(end.clone());
+    app.world_mut().write_message(end);
+    app.update();
+}
+
+fn frames(app: &mut App, count: usize) {
+    for _ in 0..count {
+        app.update();
+    }
+}
+
+fn pan(app: &App, carousel: Entity) -> f32 {
+    app.world().get::<Carousel>(carousel).unwrap().pan()
+}
+
+fn page(app: &App, carousel: Entity) -> usize {
+    app.world().get::<Pager>(carousel).unwrap().page
+}
+
+fn committed(app: &App) -> Vec<usize> {
+    app.world().resource::<Committed>().0.clone()
+}
+
+/// The page `index` of `carousel`.
+fn page_entity(app: &mut App, carousel: Entity, index: usize) -> Entity {
+    let world = app.world_mut();
+    world
+        .query::<(Entity, &CarouselPage, &ChildOf)>()
+        .iter(world)
+        .find(|(_, page, parent)| page.0 == index && parent.parent() == carousel)
+        .unwrap()
+        .0
+}
+
+/// The button on page `index` of `carousel`.
+fn button(app: &mut App, carousel: Entity, index: usize) -> Entity {
+    let page = page_entity(app, carousel, index);
+    let world = app.world_mut();
+    world
+        .query_filtered::<(Entity, &ChildOf), With<Button>>()
+        .iter(world)
+        .find(|(_, parent)| parent.parent() == page)
+        .unwrap()
+        .0
+}
+
+/// How far right of the carousel page `index` is, in its widths, and
+/// whether it shows.
+fn placed(app: &mut App, carousel: Entity, index: usize) -> (f32, bool) {
+    let entity = page_entity(app, carousel, index);
+    let world = app.world();
+    let translation = world.get::<UiTransform>(entity).unwrap().translation;
+    let offset = match translation.x {
+        Val::Percent(percent) => percent / 100.0,
+        Val::Px(0.0) => 0.0,
+        x => panic!("placed in percent of its width: {x:?}"),
+    };
+    let shows = *world.get::<Visibility>(entity).unwrap() != Visibility::Hidden;
+    (offset, shows)
+}
+
+/// Whether page `index` takes input: in the tab order, unshielded.
+fn takes_input(app: &mut App, carousel: Entity, index: usize) -> bool {
+    let entity = page_entity(app, carousel, index);
+    let world = app.world_mut();
+    let tabbed = world
+        .get::<TabGroup>(entity)
+        .is_some_and(|group| !group.modal);
+    let shield = world
+        .query_filtered::<(&ChildOf, &Pickable), With<CarouselShield>>()
+        .iter(world)
+        .find(|(parent, _)| parent.parent() == entity)
+        .map(|(_, pickable)| *pickable)
+        .unwrap();
+    tabbed && shield == Pickable::IGNORE
+}
+
+fn focused(app: &App) -> Option<Entity> {
+    app.world().resource::<InputFocus>().get()
+}
+
+/// The pages follow the finger, one to one, and back; nothing commits
+/// until it lets go.
+#[test]
+fn the_pages_follow_the_finger() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let on = button(&mut app, carousel, 0);
+    assert_eq!(placed(&mut app, carousel, 1), (1.0, false));
+    drag(&mut app, on, -100.0);
+    assert_eq!(pan(&app, carousel), 0.25);
+    assert_eq!(placed(&mut app, carousel, 0), (-0.25, true));
+    assert_eq!(placed(&mut app, carousel, 1), (0.75, true));
+    assert_eq!(placed(&mut app, carousel, 2), (1.75, false));
+    assert!(app.world().get::<Carousel>(carousel).unwrap().dragging());
+    slide(&mut app, on, 60.0, 4.0);
+    assert!((pan(&app, carousel) - 0.1).abs() < 1e-5, "back with it");
+    assert_eq!(page(&app, carousel), 0);
+    assert!(committed(&app).is_empty());
+}
+
+/// Let go half way, the carousel commits to the next page, tells the game
+/// once, and springs on to it without passing it; short of half way,
+/// slowly, it springs back and commits nothing.
+#[test]
+fn let_go_half_way_it_commits_and_springs_on() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let on = button(&mut app, carousel, 0);
+    drag(&mut app, on, -220.0);
+    lift(&mut app, on);
+    assert_eq!(page(&app, carousel), 1);
+    assert_eq!(committed(&app), [1]);
+    let mut last = pan(&app, carousel);
+    for _ in 0..60 {
+        let at = pan(&app, carousel);
+        assert!(at >= last && at <= 1.0);
+        last = at;
+        app.update();
+    }
+    assert_eq!(pan(&app, carousel), 1.0);
+    assert!(app.world().get::<Carousel>(carousel).unwrap().settled());
+    assert_eq!(placed(&mut app, carousel, 0), (-1.0, false));
+
+    let on = button(&mut app, carousel, 1);
+    drag(&mut app, on, -150.0);
+    lift(&mut app, on);
+    assert_eq!(page(&app, carousel), 1, "short");
+    frames(&mut app, 60);
+    assert_eq!(pan(&app, carousel), 1.0);
+    assert_eq!(committed(&app), [1]);
+}
+
+/// Flicked, a short swipe commits, either way; held still before it lets
+/// go, or flicked back against the way it went, it doesn't.
+#[test]
+fn a_flick_commits_however_short() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 1, 3);
+    let on = button(&mut app, carousel, 1);
+    // 10 dp a frame is 600 dp/s: a flick.
+    drag_by(&mut app, on, -40.0, 10.0);
+    lift(&mut app, on);
+    assert_eq!(page(&app, carousel), 2);
+    frames(&mut app, 60);
+    let on = button(&mut app, carousel, 2);
+    drag_by(&mut app, on, 40.0, 10.0);
+    lift(&mut app, on);
+    assert_eq!(page(&app, carousel), 1, "and back");
+    frames(&mut app, 60);
+
+    let on = button(&mut app, carousel, 1);
+    drag_by(&mut app, on, -40.0, 10.0);
+    frames(&mut app, 30);
+    lift(&mut app, on);
+    assert_eq!(page(&app, carousel), 1, "held still");
+    frames(&mut app, 60);
+    drag_by(&mut app, on, -160.0, 4.0);
+    slide(&mut app, on, 30.0, 10.0);
+    lift(&mut app, on);
+    assert_eq!(page(&app, carousel), 1, "flicked back");
+    assert_eq!(committed(&app), [2, 1]);
+}
+
+/// A page set from code (a button, Back) pans there the same way, and
+/// tells nothing; a pager step inside turns it, and tells.
+#[test]
+fn a_page_set_from_code_pans_the_same_way() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().go_to(9);
+    assert_eq!(page(&app, carousel), 2, "within the pages");
+    app.update();
+    let first = pan(&app, carousel);
+    assert!(first > 0.0 && first < 1.0, "it springs: {first}");
+    frames(&mut app, 3);
+    let at = pan(&app, carousel);
+    assert!((placed(&mut app, carousel, 0).0 + at).abs() < 1e-5);
+    frames(&mut app, 90);
+    assert_eq!(pan(&app, carousel), 2.0);
+    assert!(committed(&app).is_empty());
+
+    let step = app
+        .world_mut()
+        .spawn((Button, PagerStep::Previous, ChildOf(carousel)))
+        .id();
+    app.world_mut().trigger(Activate { entity: step });
+    app.update();
+    assert_eq!(committed(&app), [1]);
+    frames(&mut app, 60);
+    assert_eq!(pan(&app, carousel), 1.0);
+}
+
+/// Taken while it springs, the pan stops under the finger and follows it
+/// from there, back to the page it left if let go past half way.
+#[test]
+fn a_swipe_takes_the_pan_where_it_is() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 2);
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
+    frames(&mut app, 8);
+    let on = button(&mut app, carousel, 0);
+    move_by(&mut app, on, DRAG_SLOP);
+    let taken = pan(&app, carousel);
+    assert!(taken > 0.3 && taken < 0.9, "{taken}");
+    frames(&mut app, 5);
+    assert!((pan(&app, carousel) - taken).abs() < 1e-5, "it holds");
+    slide(&mut app, on, 160.0, 4.0);
+    frames(&mut app, 10);
+    assert!((pan(&app, carousel) - (taken - 0.4)).abs() < 1e-4);
+    lift(&mut app, on);
+    assert_eq!(page(&app, carousel), 0, "past half way back");
+    frames(&mut app, 60);
+    assert_eq!(pan(&app, carousel), 0.0);
+}
+
+/// Swiped past the first or last page, the pages give a little and the
+/// edge lights; let go, they spring back and nothing commits. A cancelled
+/// touch commits nothing either.
+#[test]
+fn past_the_ends_it_resists_and_lights_the_edge() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 2);
+    let on = button(&mut app, carousel, 0);
+    drag(&mut app, on, 120.0);
+    let at = pan(&app, carousel);
+    assert!(at < 0.0 && at > -EDGE_GIVE, "it gives: {at}");
+    let edges = app.world().get::<Overscroll>(carousel).unwrap();
+    assert!((edges.pulled(Edge::Left) - 120.0).abs() < 1e-3);
+    assert_eq!(edges.pulled(Edge::Right), 0.0);
+    lift(&mut app, on);
+    frames(&mut app, 60);
+    assert_eq!(pan(&app, carousel), 0.0);
+    assert!(committed(&app).is_empty());
+
+    drag(&mut app, on, -300.0);
+    app.world_mut().trigger(PointerCancel {
+        entity: on,
+        pointer: pointer(),
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+    });
+    app.world_mut().write_message(PointerCancel {
+        entity: on,
+        pointer: pointer(),
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+    });
+    frames(&mut app, 60);
+    assert_eq!(
+        (page(&app, carousel), pan(&app, carousel)),
+        (0, 0.0),
+        "cancelled"
+    );
+}
+
+/// Only the committed page takes input: the others are hidden off the
+/// carousel, and while they slide, shielded and out of the tab order;
+/// committed, a page has its tab group back.
+#[test]
+fn only_the_committed_page_takes_input() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    assert!(takes_input(&mut app, carousel, 0));
+    assert!(!takes_input(&mut app, carousel, 1));
+    let on = button(&mut app, carousel, 0);
+    drag(&mut app, on, -100.0);
+    assert!(placed(&mut app, carousel, 1).1, "showing");
+    assert!(!takes_input(&mut app, carousel, 1), "but taking nothing");
+    lift(&mut app, on);
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
+    frames(&mut app, 2);
+    assert!(takes_input(&mut app, carousel, 1));
+    assert!(!takes_input(&mut app, carousel, 0));
+    assert!(placed(&mut app, carousel, 0).1, "while it slides out");
+    let page = page_entity(&mut app, carousel, 1);
+    assert_eq!(
+        app.world().get::<TabGroup>(page).unwrap().order,
+        1,
+        "its own"
+    );
+}
+
+/// The focus starts on the committed page's target, goes to the target
+/// of each page committed, and leaves a page going away that has none.
+#[test]
+fn the_focus_goes_with_the_committed_page() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let first = button(&mut app, carousel, 0);
+    let second = button(&mut app, carousel, 1);
+    assert_eq!(focused(&app), Some(first));
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
+    app.update();
+    assert_eq!(focused(&app), Some(second));
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 2;
+    app.update();
+    assert_eq!(focused(&app), None, "off the page going away");
+
+    // Focus outside the pages stays where it is.
+    let outside = app.world_mut().spawn(Button).id();
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(outside, bevy::input_focus::FocusCause::Navigated);
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
+    app.update();
+    assert_eq!(focused(&app), Some(second));
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(outside, bevy::input_focus::FocusCause::Navigated);
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 2;
+    app.update();
+    assert_eq!(focused(&app), Some(outside));
+}
+
+/// Spawned on a page, a carousel rests there: nothing slides in. A page
+/// built again is in its place as it comes, never a frame out of it.
+#[test]
+fn pages_are_in_place_as_they_come() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 2, 3);
+    assert_eq!(pan(&app, carousel), 2.0);
+    assert_eq!(placed(&mut app, carousel, 2), (0.0, true));
+    assert_eq!(placed(&mut app, carousel, 1), (-1.0, false));
+
+    let old = page_entity(&mut app, carousel, 1);
+    let world = app.world_mut();
+    world.entity_mut(old).despawn();
+    let built = world
+        .spawn((CarouselPage(1), TabGroup::default(), ChildOf(carousel)))
+        .id();
+    world.flush();
+    assert_eq!(placed(&mut app, carousel, 1), (-1.0, false));
+    assert!(!takes_input(&mut app, carousel, 1));
+    assert!(app.world().get::<TabGroup>(built).unwrap().modal);
+}
+
+/// With motion reduced, nothing follows the finger; a short swipe commits
+/// as a pager's does, and the pages cut.
+#[test]
+fn with_motion_reduced_the_pages_cut() {
+    let mut app = app();
+    app.insert_resource(ReducedMotion(true));
+    let carousel = carousel(&mut app, 0, 3);
+    let on = button(&mut app, carousel, 0);
+    drag(&mut app, on, -100.0);
+    assert_eq!(pan(&app, carousel), 0.0);
+    assert_eq!(placed(&mut app, carousel, 1), (1.0, false));
+    lift(&mut app, on);
+    assert_eq!(committed(&app), [1]);
+    assert_eq!(pan(&app, carousel), 1.0);
+    assert_eq!(placed(&mut app, carousel, 0), (-1.0, false));
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 2;
+    app.update();
+    assert_eq!(pan(&app, carousel), 2.0, "from code too");
+}
+
+/// A swipe area around the carousel (the whole screen) pans it, in the
+/// carousel's widths, and lights its own edges; a pager before it in the
+/// area (the "page / pages" arrows in a header) doesn't take the swipe.
+#[test]
+fn an_area_around_the_carousel_pans_it() {
+    let mut app = app();
+    let world = app.world_mut();
+    let screen = world.spawn((PageSwipe::default(), Node::default())).id();
+    world.spawn((Pager { page: 0, pages: 5 }, ChildOf(screen)));
+    let carousel = world
+        .spawn((
+            Carousel::default(),
+            Pager { page: 0, pages: 2 },
+            ChildOf(screen),
+        ))
+        .id();
+    for index in 0..2 {
+        world.spawn((CarouselPage(index), ChildOf(carousel)));
+    }
+    let elsewhere = world.spawn((Button, Node::default(), ChildOf(screen))).id();
+    lay_out(&mut app, carousel, 200.0);
+    app.update();
+    drag(&mut app, elsewhere, -50.0);
+    assert!((pan(&app, carousel) - 0.25).abs() < 1e-5, "50 dp of 200");
+    drag(&mut app, elsewhere, 100.0);
+    let edges = app.world().get::<Overscroll>(screen).unwrap();
+    assert!(edges.pulled(Edge::Left) > 0.0, "the area's edge lights");
+    lift(&mut app, elsewhere);
+    frames(&mut app, 60);
+    drag(&mut app, elsewhere, -150.0);
+    lift(&mut app, elsewhere);
+    assert_eq!(page(&app, carousel), 1);
+}
+
+/// A carousel in another (a paged table on a page) keeps its swipes,
+/// past its ends too, where it resists and the outer stays; one with a
+/// single page leaves them to the outer.
+#[test]
+fn an_inner_carousel_keeps_its_swipes() {
+    let mut app = app();
+    let outer = carousel(&mut app, 0, 2);
+    let holder = page_entity(&mut app, outer, 0);
+    let world = app.world_mut();
+    let inner = world
+        .spawn((
+            Carousel::default(),
+            Pager { page: 0, pages: 2 },
+            PageSwipe::default(),
+            ChildOf(holder),
+        ))
+        .id();
+    let mut rows = Vec::new();
+    for index in 0..2 {
+        let row = world.spawn((CarouselPage(index), ChildOf(inner))).id();
+        rows.push(world.spawn((Button, Node::default(), ChildOf(row))).id());
+    }
+    lay_out(&mut app, inner, 200.0);
+    app.update();
+
+    drag(&mut app, rows[0], -120.0);
+    assert!((pan(&app, inner) - 0.6).abs() < 1e-4);
+    assert_eq!(pan(&app, outer), 0.0, "the outer stays");
+    lift(&mut app, rows[0]);
+    assert_eq!((page(&app, inner), page(&app, outer)), (1, 0));
+    frames(&mut app, 60);
+    drag(&mut app, rows[1], -120.0);
+    assert!(pan(&app, inner) > 1.0, "past its last page, it gives");
+    assert_eq!(pan(&app, outer), 0.0, "and the outer stays");
+    lift(&mut app, rows[1]);
+    assert_eq!((page(&app, inner), page(&app, outer)), (1, 0));
+    frames(&mut app, 60);
+
+    app.world_mut().get_mut::<Pager>(inner).unwrap().pages = 1;
+    app.world_mut().get_mut::<Pager>(inner).unwrap().page = 0;
+    frames(&mut app, 60);
+    drag(&mut app, rows[0], -220.0);
+    assert!(pan(&app, outer) > 0.5, "nothing to turn: the outer pans");
+    lift(&mut app, rows[0]);
+    assert_eq!(page(&app, outer), 1);
+}

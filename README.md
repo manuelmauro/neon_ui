@@ -56,7 +56,25 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   and triggers `PageChanged`; a `PageSwipe` turns it once far enough
   (`SWIPE_DISTANCE`, or the area's `SwipeThreshold`) or flicked
   (`FLICK_VELOCITY`), and in progress reports how far and how fast it
-  has gone (`travelled`, `sideways`, `velocity`), to follow it. `Dropdown` picks one of a list from a popup
+  has gone (`travelled`, `sideways`, `velocity`), to follow it.
+  `Carousel` is a pager whose pages (`CarouselPage(index)` children) sit
+  side by side in a row: a swipe pans them one to one with the finger,
+  and let go, the row springs (`PAN_RATE`, critically damped, never past
+  the page) to the page nearest the pan, or the next one a flick's way
+  (the same flick rules as `PageSwipe`). Grabbed as it springs, it stops
+  under the finger; dragged past an end, it gives a little (`EDGE_GIVE`)
+  and lights the edge. Its `pan()`, in pages, is the one value the pages
+  follow, and a game can follow it too (a camera between two places).
+  `Pager::page` is the committed page: set it (or `Pager::go_to`) from a
+  button, a key or Back and the pan springs there. Pages move by
+  transform, in one grid cell (the carousel is as tall as its tallest
+  page); a page off it hides, a page sliding in or out other than the
+  committed one is shielded from taps (drags still pan) and out of the
+  tab order, and a `CarouselFocus` takes the focus when its page is
+  committed. The game spawns the pages, all or only those near the pan.
+  A `PageSwipe` on the carousel, or on an area around it (a whole
+  screen), pans it; carousels nest as page swipes do. The game sets
+  `ReducedMotion` to have carousels cut instead. `Dropdown` picks one of a list from a popup
   it spawns as a UI root over the rest, places under or over itself
   inside the safe area (`DropdownPlacement`) and scrolls; touch, mouse
   and keyboard. It triggers `DropdownPopupSpawned` for a look to fill the
@@ -79,7 +97,8 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   on the component), `NeonMeter` (a label, a bar filled to a value, and
   the value as a percentage; a dash without one), `NeonStat` (a large
   value with a caption under or over it), `NeonDots` (one dot per step,
-  the current one lit) and `NeonTable` (faint column titles over striped
+  the current one lit, or the light spread between two as a `position`,
+  such as a carousel's pan, moves) and `NeonTable` (faint column titles over striped
   rows of any cell scenes, with a faint row when empty).
 - `focus`: focus rings for keyboard navigation.
 - `safe_area`: lays out `SafeAreaRoot`s inside the safe area on Android

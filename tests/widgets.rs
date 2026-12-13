@@ -500,6 +500,44 @@ fn dots_light_the_current_step() {
     assert_eq!(lit(&mut app), vec![2]);
 }
 
+/// Following a position (a carousel's pan), the light spreads between
+/// the two dots it is between, each as long and lit as near it is.
+#[test]
+fn dots_follow_a_position_between_them() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonDots { @count: 3, current: 0 }
+    });
+    app.update();
+    let dots = find::<NeonDots>(&mut app);
+    app.world_mut().get_mut::<NeonDots>(dots).unwrap().position = Some(1.25);
+    app.update();
+    let widths = |app: &mut App| -> Vec<(usize, Val, Color)> {
+        let mut dots: Vec<_> = app
+            .world_mut()
+            .query::<(&Dot, &Node, &BackgroundColor)>()
+            .iter(app.world())
+            .map(|(dot, node, color)| (dot.index, node.width, color.0))
+            .collect();
+        dots.sort_by_key(|(index, ..)| *index);
+        dots
+    };
+    let shown = widths(&mut app);
+    assert_eq!(shown[0].1, px(6.0), "a dot or more away: unlit");
+    assert_eq!(shown[0].2, neon::EDGE);
+    assert_eq!(shown[1].1, px(12.0), "three quarters lit");
+    assert_eq!(shown[2].1, px(8.0), "a quarter lit");
+    assert!(shown[1].2 != neon::EDGE && shown[1].2 != neon::MINT);
+    let row = app.world().get::<NeonDots>(dots).unwrap();
+    assert_eq!((row.lit(1), row.lit(2)), (0.75, 0.25));
+
+    app.world_mut().get_mut::<NeonDots>(dots).unwrap().position = Some(2.0);
+    app.update();
+    let shown = widths(&mut app);
+    assert_eq!((shown[2].1, shown[2].2), (px(14.0), neon::MINT), "on it");
+    assert_eq!(shown[1].1, px(6.0));
+}
+
 fn step(app: &mut App, key: StepperKey) {
     let button = app
         .world_mut()

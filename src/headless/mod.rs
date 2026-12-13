@@ -14,6 +14,13 @@
 //!   itself and triggers [`PageChanged`]. A swipe turns it once far
 //!   enough ([`SwipeThreshold`]) or flicked; in progress, it reports how
 //!   far it has gone ([`PageSwipe::travelled`]), to follow it.
+//! - [`Carousel`]: a pager whose pages ([`CarouselPage`]) sit side by side
+//!   in a row and pan with the finger, one to one, then spring to the page
+//!   committed (half way, or flicked). Its [`pan`](Carousel::pan), in
+//!   pages, is the one value the pages follow, and a game can follow it
+//!   too. Offscreen pages hide, pages in transit take no taps or focus,
+//!   and a [`CarouselFocus`] takes the focus as its page is committed.
+//!   With [`ReducedMotion`], which the game sets, it cuts instead.
 //! - [`Dropdown`]: one of a list of options, picked from a popup it opens
 //!   over the rest of the UI and places by itself (see
 //!   [`DropdownPlacement`]); touch, mouse and keyboard. It spawns the popup
@@ -30,10 +37,15 @@
 
 use bevy::prelude::*;
 
+mod carousel;
 mod dropdown;
 mod pager;
 mod stepper;
 
+pub use carousel::{
+    Carousel, CarouselFocus, CarouselPage, CarouselShield, CarouselSystems, EDGE_GIVE, PAN_RATE,
+    ReducedMotion,
+};
 pub use dropdown::{
     DROPDOWN_Z, Dropdown, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
     DropdownPopupSpawned, DropdownPopups, DropdownSystems, OpenDropdowns, PopupOf, SelectedOption,
@@ -68,6 +80,7 @@ impl Plugin for HeadlessPlugin {
             )
             .add_systems(Update, stepper::disable_stepper_keys);
         dropdown::plugin(app);
+        carousel::plugin(app);
     }
 }
 
