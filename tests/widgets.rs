@@ -1340,3 +1340,56 @@ fn a_disabled_choice_keeps_its_choice() {
         world.query_filtered::<(), (With<ChoiceOption>, With<InteractionDisabled>)>();
     assert_eq!(disabled.iter(world).count(), 0, "unlocked");
 }
+
+/// What a control says names it to assistive technology: a button by its
+/// caption, a checkbox and a choice's options by their labels; a dropdown
+/// gives its chosen option as its value, following a new choice.
+#[test]
+fn controls_are_named_by_what_they_say() {
+    use bevy::a11y::AccessibilityNode;
+    use neon_ui::controls::{ChoiceOption, NeonCheckbox, NeonChoice, NeonDropdown};
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node
+        Children [
+            @NeonTextButton { @label: "PLAY" }
+            --
+            @NeonCheckbox { @label: "SOUND" }
+            --
+            @NeonChoice { @options: vec!["OFF".into(), "ON".into()] }
+            --
+            @NeonDropdown { @options: vec!["ENGLISH".into(), "ITALIANO".into()] }
+        ]
+    });
+    app.update();
+    app.update();
+    let node = |app: &mut App, entity: Entity| {
+        let node = app.world().get::<AccessibilityNode>(entity).unwrap();
+        (
+            node.label().map(str::to_owned),
+            node.value().map(str::to_owned),
+        )
+    };
+    let button = find::<NeonTextButton>(&mut app);
+    assert_eq!(node(&mut app, button).0.as_deref(), Some("PLAY"));
+    let checkbox = find::<NeonCheckbox>(&mut app);
+    assert_eq!(node(&mut app, checkbox).0.as_deref(), Some("SOUND"));
+    let on = app
+        .world_mut()
+        .query::<(Entity, &ChoiceOption)>()
+        .iter(app.world())
+        .find(|(_, option)| option.0 == 1)
+        .unwrap()
+        .0;
+    assert_eq!(node(&mut app, on).0.as_deref(), Some("ON"));
+    let _ = find::<NeonChoice>(&mut app);
+    let dropdown = find::<NeonDropdown>(&mut app);
+    assert_eq!(node(&mut app, dropdown).1.as_deref(), Some("ENGLISH"));
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .selected = 1;
+    app.update();
+    app.update();
+    assert_eq!(node(&mut app, dropdown).1.as_deref(), Some("ITALIANO"));
+}

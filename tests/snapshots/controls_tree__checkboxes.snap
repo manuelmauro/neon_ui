@@ -2,11 +2,11 @@
 source: tests/controls_tree.rs
 expression: out
 ---
-NeonCheckbox @ (16, 16) 107x48: [CheckBox], tab 0, checked
+NeonCheckbox @ (16, 16) 107x48: [CheckBox "SOUND"], tab 0, checked
   Node @ (30, 31) 18x18
     Node @ (35, 36) 8x8
   Text "SOUND" @ (58, 31) 52x20
-NeonCheckbox @ (16, 16) 104x48: [CheckBox], tab 0
+NeonCheckbox @ (16, 16) 104x48: [CheckBox "MUSIC"], tab 0
   Node @ (30, 31) 18x18
     Node @ (35, 36) 8x8
   Text "MUSIC" @ (58, 31) 49x20

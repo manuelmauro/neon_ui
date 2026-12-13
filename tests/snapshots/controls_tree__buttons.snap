@@ -2,9 +2,9 @@
 source: tests/controls_tree.rs
 expression: out
 ---
-NeonTextButton @ (16, 16) 48x48: [Button], tab 0
+NeonTextButton @ (16, 16) 48x48: [Button "PLAY"], tab 0
   Text "PLAY" @ (22, 31) 38x20
-NeonTextButton @ (16, 16) 61x48: [Button], tab 0, disabled
+NeonTextButton @ (16, 16) 61x48: [Button "LOCKED"], tab 0, disabled
   Text "LOCKED" @ (18, 31) 58x20
 NeonButton @ (16, 16) 48x48: [Button], tab 0
   Node @ (29, 28) 24x24

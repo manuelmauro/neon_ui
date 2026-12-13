@@ -10,6 +10,7 @@ use bevy::{
     window::SystemCursorIcon,
 };
 
+use super::Names;
 use crate::{
     focus::FocusIndicator,
     scroll::TapToActivate,
@@ -124,6 +125,7 @@ impl NeonChoice {
                     }
                     Children [
                         @theme::display(label, theme::FONT_SM, text)
+                        Names
                         --
                         {detail}
                     ]

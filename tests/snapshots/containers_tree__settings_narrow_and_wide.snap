@@ -9,11 +9,11 @@ NeonSetting @ (16, 16) 368x64
     Text "How fast the letters come." @ (16, 51) 166x17
   Node @ (194, 24) 190x48
     NeonChoice @ (194, 24) 190x48: [RadioGroup], tab 0
-      ChoiceOption 0 @ (194, 24) 61x48: [RadioButton]
+      ChoiceOption 0 @ (194, 24) 61x48: [RadioButton "SLOW"]
         Text "SLOW" @ (206, 40) 38x17
-      ChoiceOption 1 @ (259, 24) 61x48: [RadioButton], checked
+      ChoiceOption 1 @ (259, 24) 61x48: [RadioButton "NORMAL"], checked
         Text "NORMAL" @ (262, 40) 55x17
-      ChoiceOption 2 @ (324, 24) 61x48: [RadioButton]
+      ChoiceOption 2 @ (324, 24) 61x48: [RadioButton "FAST"]
         Text "FAST" @ (338, 40) 33x17
 
 wide:
@@ -23,9 +23,9 @@ NeonSetting @ (16, 16) 368x111
     Text "How fast the letters come." @ (16, 46) 368x17
   Node @ (16, 71) 368x48
     NeonChoice @ (16, 71) 368x48: [RadioGroup], tab 0
-      ChoiceOption 0 @ (16, 71) 120x48: [RadioButton]
+      ChoiceOption 0 @ (16, 71) 120x48: [RadioButton "SLOW"]
         Text "SLOW" @ (58, 86) 38x17
-      ChoiceOption 1 @ (140, 71) 120x48: [RadioButton], checked
+      ChoiceOption 1 @ (140, 71) 120x48: [RadioButton "NORMAL"], checked
         Text "NORMAL" @ (173, 86) 55x17
-      ChoiceOption 2 @ (264, 71) 120x48: [RadioButton]
+      ChoiceOption 2 @ (264, 71) 120x48: [RadioButton "FAST"]
         Text "FAST" @ (309, 86) 33x17

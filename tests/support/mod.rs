@@ -384,6 +384,9 @@ pub fn notes(app: &App, e: EntityRef) -> Vec<String> {
         if let Some(label) = node.label() {
             write!(role, " {label:?}").unwrap();
         }
+        if let Some(value) = node.value() {
+            write!(role, " = {value:?}").unwrap();
+        }
         notes.push(format!("[{role}]"));
     }
     if e.get::<Visibility>() == Some(&Visibility::Hidden) {

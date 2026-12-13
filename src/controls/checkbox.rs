@@ -3,6 +3,7 @@
 
 use bevy::{ecs::system::SystemParam, prelude::*, ui::Checked, ui_widgets::Checkbox};
 
+use super::Names;
 use crate::{
     scroll::TapToActivate,
     skin::{self, Skin},
@@ -69,6 +70,7 @@ impl NeonCheckbox {
                 ]
                 --
                 @theme::display(props.label, theme::FONT_MD, text)
+                Names
             ]
         }
     }

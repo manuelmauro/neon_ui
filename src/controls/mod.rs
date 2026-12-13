@@ -17,8 +17,14 @@
 //! [`Pager`](crate::headless::Pager) and [`Stepper`](crate::headless::Stepper)
 //! they come with. A [`NeonDropdown`]'s behaviour is the headless
 //! [`Dropdown`](crate::headless::Dropdown)'s, whose popup it fills.
+//!
+//! To assistive technology each control is named by what it says: a text
+//! button by its label, a checkbox and each option of a choice or a
+//! dropdown by theirs; a dropdown's value is its chosen option. A button
+//! with a caption of its own, or a glyph for a label (a pager's arrows, a
+//! stepper's keys), can be named by the game with an `AccessibleLabel`.
 
-use bevy::prelude::*;
+use bevy::{a11y::AccessibilityNode, prelude::*};
 
 mod button;
 mod checkbox;
@@ -35,6 +41,46 @@ pub use dropdown::{
 };
 pub use pager::{NeonPager, NeonPagerProps, PagerLabel};
 pub use stepper::{NeonStepper, NeonStepperProps, StepperValue};
+
+/// Which of its control's properties a text gives to assistive
+/// technology: what the control is called (a button's caption, a check
+/// box's or an option's label), or its value (a dropdown's chosen option).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Names {
+    #[default]
+    Label,
+    Value,
+}
+
+/// Tells assistive technology what each control says: each text marked
+/// [`Names`], as it is spawned and changed, is the label or value of the
+/// nearest control around it (the nearest with an `AccessibilityNode`).
+fn name_controls(
+    texts: Query<(Entity, &Text, &Names), Changed<Text>>,
+    parents: Query<&ChildOf>,
+    mut controls: Query<&mut AccessibilityNode>,
+) {
+    for (entity, text, names) in &texts {
+        let Some(control) = parents
+            .iter_ancestors(entity)
+            .find(|&e| controls.contains(e))
+        else {
+            continue;
+        };
+        let Ok(mut node) = controls.get_mut(control) else {
+            continue;
+        };
+        match names {
+            Names::Label if node.label() != Some(text.0.as_str()) => {
+                node.set_label(text.0.clone());
+            }
+            Names::Value if node.value() != Some(text.0.as_str()) => {
+                node.set_value(text.0.clone());
+            }
+            _ => {}
+        }
+    }
+}
 
 pub(crate) struct ControlsPlugin;
 
@@ -59,6 +105,8 @@ impl Plugin for ControlsPlugin {
                     pager::label_pagers,
                     stepper::label_steppers,
                     choice::light_choices,
+                    // After the dropdowns relabel themselves.
+                    name_controls.after(dropdown::DropdownLabelling),
                 ),
             );
         dropdown::plugin(app);
