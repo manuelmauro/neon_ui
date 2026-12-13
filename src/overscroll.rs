@@ -3,7 +3,8 @@
 //!
 //! A [`NeonScroll`](crate::scroll::NeonScroll) dragged past its top or
 //! bottom, or a [`PageSwipe`](crate::headless::PageSwipe) swiped past its
-//! first or last page, lights the edge it was pulled toward: the further
+//! first or last page (a [`Carousel`](crate::headless::Carousel)'s too, as
+//! far as the finger went past), lights the edge it was pulled toward: the further
 //! the pull, the brighter, though never past full. Letting go fades the
 //! glow out.
 

@@ -8,6 +8,7 @@ use bevy::{
     ui_widgets::Activate,
 };
 
+use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
     overscroll::{Edge, Overscroll},
     scroll::{Controls, DRAG_SLOP, control_of, hold, path, release},
@@ -28,6 +29,12 @@ pub struct Pager {
 }
 
 impl Pager {
+    /// Goes to `page`, kept within `0..pages`: as setting `page`, it
+    /// triggers nothing (a [`Carousel`] pans there).
+    pub fn go_to(&mut self, page: usize) {
+        self.page = page.min(self.pages.saturating_sub(1));
+    }
+
     /// The page one step `step`'s way, kept within `0..pages`.
     pub fn turned(&self, step: PagerStep) -> usize {
         match step {
@@ -223,7 +230,7 @@ fn sideways(travelled: Vec2) -> Option<bool> {
 /// The step a sideways swipe by `dx` dp, let go of at `vx` dp per second,
 /// turns: if it went `threshold` dp, or was flicked its way. A flick back
 /// turns nothing, however far it went.
-fn swipe_step(dx: f32, vx: f32, threshold: f32) -> Option<PagerStep> {
+pub(super) fn swipe_step(dx: f32, vx: f32, threshold: f32) -> Option<PagerStep> {
     let step = |toward: f32| {
         if toward < 0.0 {
             PagerStep::Next
@@ -237,12 +244,26 @@ fn swipe_step(dx: f32, vx: f32, threshold: f32) -> Option<PagerStep> {
     (dx != 0.0 && dx.abs() >= threshold).then(|| step(dx))
 }
 
-/// The pager a swipe on `area` turns: the area's own, or its first among
-/// its descendants.
-fn pager_of(area: Entity, children: &Query<&Children>, pagers: &Query<&Pager>) -> Option<Entity> {
-    std::iter::once(area)
-        .chain(children.iter_descendants(area))
-        .find(|&e| pagers.contains(e))
+/// The pager a swipe on `area` turns: the area's own; or else the first
+/// [`Carousel`] among its descendants (a whole screen swiped to pan the
+/// carousel in it), or else their first pager.
+pub(super) fn pager_of(
+    area: Entity,
+    children: &Query<&Children>,
+    pagers: &Query<&Pager>,
+    carousels: &Query<(), With<Carousel>>,
+) -> Option<Entity> {
+    if pagers.contains(area) {
+        return Some(area);
+    }
+    children
+        .iter_descendants(area)
+        .find(|&e| carousels.contains(e) && pagers.contains(e))
+        .or_else(|| {
+            children
+                .iter_descendants(area)
+                .find(|&e| pagers.contains(e))
+        })
 }
 
 /// The edge a swipe by `dx` dp pulls past, and how far, on a pager at its
@@ -266,7 +287,7 @@ fn has_pages(pager: Option<&Pager>) -> bool {
 pub(super) fn swipe_pages(
     mut drag: On<PointerDrag>,
     mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
-    (children, pagers): (Query<&Children>, Query<&Pager>),
+    (children, pagers, carousels): (Query<&Children>, Query<&Pager>, Query<(), With<Carousel>>),
     parents: Query<&ChildOf>,
     controls: Controls,
     (ui_scale, time): (Res<UiScale>, Res<Time>),
@@ -283,7 +304,7 @@ pub(super) fn swipe_pages(
         drag.delta / ui_scale.0.max(f32::EPSILON),
         time.elapsed_secs(),
     );
-    let pager = pager_of(area, &children, &pagers).and_then(|e| pagers.get(e).ok());
+    let pager = pager_of(area, &children, &pagers, &carousels).and_then(|e| pagers.get(e).ok());
     if swipe.sideways.is_none() {
         swipe.sideways = sideways(swipe.travelled).map(|sideways| {
             // With nothing to turn, it goes to the area around, if any.
@@ -311,15 +332,18 @@ pub(super) fn swipe_pages(
 
 /// Ends the swipes around each drag that ended (see
 /// [`path`](crate::scroll::path) for why from messages): lets go of the
-/// held control, and turns the page if the swipe went far enough. A
-/// cancelled touch turns nothing.
+/// held control, and turns the page if the swipe went far enough, or
+/// commits a carousel to a page. A cancelled touch turns nothing.
 pub(super) fn end_swipes(
     (mut ends, mut cancels): (MessageReader<PointerDragEnd>, MessageReader<PointerCancel>),
     parents: Query<&ChildOf>,
     mut swipes: Query<(&mut PageSwipe, &mut Overscroll, Option<&SwipeThreshold>)>,
-    children: Query<&Children>,
-    mut pagers: Query<&mut Pager>,
-    time: Res<Time>,
+    (children, carousels): (Query<&Children>, Query<(), With<Carousel>>),
+    (mut pagers, mut panned): (
+        Query<&mut Pager>,
+        Query<(&mut Carousel, Option<&ComputedNode>)>,
+    ),
+    (time, reduced): (Res<Time>, Res<ReducedMotion>),
     mut commands: Commands,
 ) {
     let ended: Vec<(Entity, bool)> = ends
@@ -337,18 +361,62 @@ pub(super) fn end_swipes(
             if let Some(control) = ended.held {
                 commands.entity(control).queue_silenced(release);
             }
-            if !may_turn || ended.sideways != Some(true) {
+            if ended.sideways != Some(true) {
+                continue;
+            }
+            let Some(pager) = pager_of(area, &children, &pagers.as_readonly(), &carousels) else {
+                continue;
+            };
+            let vx = ended.release_velocity(time.elapsed_secs()).x;
+            if !reduced.0
+                && let Ok((mut carousel, node)) = panned.get_mut(pager)
+            {
+                let width = node.map_or(0.0, |node| node.size().x * node.inverse_scale_factor);
+                let page = commit(&mut carousel, &ended, vx, width, may_turn, pager, &pagers);
+                if let Some(page) = page {
+                    go(pager, page, &mut pagers, &mut commands);
+                }
+                continue;
+            }
+            if !may_turn {
                 continue;
             }
             let threshold = threshold.copied().unwrap_or_default().0;
-            let vx = ended.release_velocity(time.elapsed_secs()).x;
             let Some(step) = swipe_step(ended.travelled.x, vx, threshold) else {
                 continue;
             };
-            if let Some(pager) = pager_of(area, &children, &pagers.as_readonly()) {
-                turn(pager, step, &mut pagers, &mut commands);
-            }
+            turn(pager, step, &mut pagers, &mut commands);
         }
+    }
+}
+
+/// Lets go of a carousel panned by the swipe that `ended`, let go of at
+/// `vx` dp a second, across pages `width` dp wide: the pan stays where the
+/// finger left it, to spring on from there; returns the page it commits
+/// to, unless the touch was cancelled (`may_turn` false).
+fn commit(
+    carousel: &mut Carousel,
+    ended: &PageSwipe,
+    vx: f32,
+    width: f32,
+    may_turn: bool,
+    entity: Entity,
+    pagers: &Query<&mut Pager>,
+) -> Option<usize> {
+    let pager = *pagers.get(entity).ok()?;
+    let last = pager.pages.saturating_sub(1);
+    let pan = carousel.let_go(ended.travelled.x, width, last as f32);
+    may_turn.then(|| release_target(pan, ended.travelled.x, vx, pager.page, last))
+}
+
+/// Commits the pager `entity` to `page`, telling the game if it moved.
+fn go(entity: Entity, page: usize, pagers: &mut Query<&mut Pager>, commands: &mut Commands) {
+    let Ok(mut pager) = pagers.get_mut(entity) else {
+        return;
+    };
+    if page != pager.page {
+        pager.page = page;
+        commands.trigger(PageChanged { entity, page });
     }
 }
 

@@ -5,7 +5,7 @@
 //!   (with a fix for quick taps that would leave buttons stuck pressed).
 //! - [`controls`]: buttons, checkboxes, pagers, steppers, choices and
 //!   dropdowns, as scene components with props.
-//! - [`headless`]: the behaviour of steppers, pagers and dropdowns,
+//! - [`headless`]: the behaviour of steppers, pagers, carousels and dropdowns,
 //!   without a look, for widgets Bevy's headless `bevy_ui_widgets` lacks;
 //!   [`OpenDropdowns`](headless::OpenDropdowns) lets a game's Back close
 //!   an open dropdown first.
