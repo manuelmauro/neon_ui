@@ -23,15 +23,32 @@ pub struct NeonDots {
     /// The lit dot, counted from 0.
     pub current: usize,
     /// Where between the dots the light is, counted from 0, in place of
-    /// `current`: a carousel's pan.
+    /// `current`: a carousel's pan. Past either end (a carousel pulled past
+    /// its first or last page) it stays on the end dot.
     pub position: Option<f32>,
 }
 
 impl NeonDots {
     /// How lit dot `index` is, 0 to 1: fully on the position, not at all a
-    /// dot or more away.
+    /// dot or more away. Not knowing how many dots there are, it doesn't
+    /// keep a position past the last on the last dot, as the row does
+    /// (see [`lit_of`](Self::lit_of)).
     pub fn lit(&self, index: usize) -> f32 {
         let at = self.position.unwrap_or(self.current as f32);
+        (1.0 - (index as f32 - at).abs()).clamp(0.0, 1.0)
+    }
+
+    /// How lit dot `index` of a row of `count` is, as the row draws it: as
+    /// [`lit`](Self::lit), but a position past either end (or not a
+    /// number) lights the end dot fully.
+    pub fn lit_of(&self, index: usize, count: usize) -> f32 {
+        let last = count.saturating_sub(1) as f32;
+        let at = self.position.unwrap_or(self.current as f32);
+        let at = if at.is_nan() {
+            0.0
+        } else {
+            at.clamp(0.0, last)
+        };
         (1.0 - (index as f32 - at).abs()).clamp(0.0, 1.0)
     }
 }
@@ -77,9 +94,13 @@ pub(super) fn update_dots(
     palette: Res<Palette>,
 ) {
     for (entity, row) in &rows {
+        let count = children
+            .iter_descendants(entity)
+            .filter(|&part| dots.contains(part))
+            .count();
         for part in children.iter_descendants(entity) {
             if let Ok((dot, mut node, mut color)) = dots.get_mut(part) {
-                let lit = row.lit(dot.index);
+                let lit = row.lit_of(dot.index, count);
                 let width = px(6.0 + 8.0 * lit);
                 if node.width != width {
                     node.width = width;
@@ -96,5 +117,34 @@ pub(super) fn update_dots(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Wherever the position, the dots' light adds up to one dot's: past
+    /// either end it stays on the end dot, whole.
+    #[test]
+    fn the_light_is_one_dot_wherever_the_position() {
+        for position in [-1.5, -0.2, 0.0, 0.3, 1.0, 1.7, 2.0, 2.2, 9.0, f32::NAN] {
+            let row = NeonDots {
+                current: 0,
+                position: Some(position),
+            };
+            let total: f32 = (0..3).map(|index| row.lit_of(index, 3)).sum();
+            assert!((total - 1.0).abs() < 1e-6, "{position}: {total}");
+        }
+        let past = NeonDots {
+            current: 0,
+            position: Some(2.2),
+        };
+        assert_eq!(past.lit_of(2, 3), 1.0);
+        let before = NeonDots {
+            current: 0,
+            position: Some(-0.2),
+        };
+        assert_eq!(before.lit_of(0, 3), 1.0);
     }
 }
