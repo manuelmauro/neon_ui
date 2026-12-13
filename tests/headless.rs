@@ -20,8 +20,8 @@ use bevy::{
 };
 use neon_ui::headless::{
     DROPDOWN_Z, Dropdown, DropdownList, DropdownOption, DropdownPopup, DropdownPopupSpawned,
-    DropdownPopups, HeadlessPlugin, PageChanged, Pager, PagerStep, PopupOf, Stepper, StepperKey,
-    dropdown_self_update, stepper_self_update,
+    DropdownPopups, HeadlessPlugin, OpenDropdowns, PageChanged, Pager, PagerStep, PopupOf,
+    SelectedOption, Stepper, StepperKey, dropdown_self_update, stepper_self_update,
 };
 
 fn app() -> App {
@@ -451,8 +451,8 @@ fn a_disabled_dropdown_stays_closed() {
     assert!(!dropdown_state(&app, dropdown).open);
 }
 
-/// Open from code, a dropdown opens its popup; a new selection, or its
-/// popup despawned while it stays open, builds the popup again.
+/// Open from code, a dropdown opens its popup; its popup despawned while
+/// it stays open, it builds the popup again, with its selection then.
 #[test]
 fn a_dropdowns_popup_is_built_again_when_asked() {
     let mut app = app();
@@ -465,20 +465,215 @@ fn a_dropdowns_popup_is_built_again_when_asked() {
         .get_mut::<Dropdown>(dropdown)
         .unwrap()
         .selected = 1;
-    app.update();
-    assert_eq!(layers(&mut app).len(), 1);
-    let rows = options(&mut app);
-    assert_eq!(focused(&app), Some(rows[1]));
-
     let layer = layers(&mut app)[0];
     app.world_mut().entity_mut(layer).despawn();
     app.update();
     assert_eq!(layers(&mut app).len(), 1);
-    assert_eq!(app.world().resource::<Dropped>().filled, [0, 1, 1]);
+    let rows = options(&mut app);
+    assert_eq!(focused(&app), Some(rows[1]));
+    assert_eq!(app.world().resource::<Dropped>().filled, [0, 1]);
     assert!(app.world().get::<DropdownPopups>(dropdown).is_some());
 
     // It goes with its dropdown.
     app.world_mut().entity_mut(dropdown).despawn();
     app.update();
     assert!(layers(&mut app).is_empty());
+}
+
+/// Presses `entity` with a pointer, as picking would.
+fn pointer_press(app: &mut App, entity: Entity) {
+    let location = Location {
+        target: NormalizedRenderTarget::None {
+            width: 400,
+            height: 800,
+        },
+        position: Vec2::ZERO,
+    };
+    app.world_mut().trigger(PointerPress {
+        entity,
+        pointer: Pointer::new(PointerId::Touch(1), location),
+        button: PointerButton::Primary,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        count: 1,
+    });
+    app.update();
+}
+
+/// An app with pointer focus, as `DefaultPlugins` has it: a press asks
+/// for focus on what it lands on, and clears it on the window.
+fn pointer_focus_app() -> (App, Entity, Entity) {
+    use bevy::{
+        input::InputPlugin,
+        input_focus::{InputFocusPlugin, pointer_focus::PointerFocusPlugin},
+        window::PrimaryWindow,
+    };
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        InputPlugin,
+        InputFocusPlugin,
+        PointerFocusPlugin,
+        HeadlessPlugin,
+    ));
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    let (dropdown, window) = dropdown(&mut app, 1, 3);
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(dropdown, FocusCause::Navigated);
+    (app, dropdown, window)
+}
+
+/// A press outside the options closes the popup with focus back on the
+/// dropdown, although the press asked the window to clear focus.
+#[test]
+fn a_press_outside_a_popup_gives_its_dropdown_focus_back() {
+    let (mut app, dropdown, _) = pointer_focus_app();
+    trigger(&mut app, dropdown);
+    assert_eq!(focused(&app), Some(options(&mut app)[1]));
+    let layer = layers(&mut app)[0];
+    pointer_press(&mut app, layer);
+    app.update();
+    assert!(!dropdown_state(&app, dropdown).open);
+    assert_eq!(focused(&app), Some(dropdown));
+}
+
+/// A press inside the popup but on no option (its frame, its list, between
+/// rows) keeps focus in the popup, so its keys still work: Esc closes it
+/// and goes no further.
+#[test]
+fn a_press_inside_a_popup_keeps_its_focus() {
+    let (mut app, dropdown, window) = pointer_focus_app();
+    app.init_resource::<Escaped>();
+    app.world_mut().entity_mut(window).observe(
+        |key: On<FocusedInput<KeyboardInput>>, mut escaped: ResMut<Escaped>| {
+            if key.event().input.key_code == KeyCode::Escape
+                && key.event().input.state == ButtonState::Pressed
+            {
+                escaped.0 += 1;
+            }
+        },
+    );
+    trigger(&mut app, dropdown);
+    let rows = options(&mut app);
+    let world = app.world_mut();
+    let frame = world
+        .query_filtered::<Entity, With<DropdownPopup>>()
+        .single(world)
+        .unwrap();
+    let list = world
+        .query_filtered::<Entity, With<DropdownList>>()
+        .single(world)
+        .unwrap();
+    for inside in [frame, list] {
+        pointer_press(&mut app, inside);
+        assert!(dropdown_state(&app, dropdown).open);
+        assert_eq!(focused(&app), Some(rows[1]), "still in the popup");
+    }
+    press_key(&mut app, window, KeyCode::Escape, Key::Escape);
+    assert!(!dropdown_state(&app, dropdown).open);
+    assert_eq!(focused(&app), Some(dropdown));
+    assert_eq!(app.world().resource::<Escaped>().0, 0, "spent");
+}
+
+/// A pick needs the popup open: a second one, after a first closed it and
+/// before it goes, is ignored.
+#[test]
+fn a_closed_dropdown_takes_no_pick() {
+    let mut app = app();
+    let (dropdown, _) = dropdown(&mut app, 1, 3);
+    trigger(&mut app, dropdown);
+    let rows = options(&mut app);
+    app.world_mut().trigger(Activate { entity: rows[0] });
+    app.world_mut().trigger(Activate { entity: rows[2] });
+    app.update();
+    assert_eq!(app.world().resource::<Dropped>().asked, [0]);
+}
+
+/// A dropdown that loses its `Dropdown` while open takes its popup away,
+/// rather than leave a layer over the window swallowing every press.
+#[test]
+fn a_dropdown_removed_while_open_takes_its_popup_away() {
+    let mut app = app();
+    let (dropdown, _) = dropdown(&mut app, 0, 2);
+    trigger(&mut app, dropdown);
+    assert_eq!(layers(&mut app).len(), 1);
+    app.world_mut().entity_mut(dropdown).remove::<Dropdown>();
+    app.update();
+    assert!(layers(&mut app).is_empty());
+    assert!(options(&mut app).is_empty());
+}
+
+/// An arrow key opens a closed dropdown only when the dropdown itself has
+/// focus, not something focusable inside it.
+#[test]
+fn an_arrow_on_a_control_inside_a_dropdown_leaves_it_closed() {
+    let mut app = app();
+    let (dropdown, window) = dropdown(&mut app, 0, 2);
+    let inside = app.world_mut().spawn((Button, ChildOf(dropdown))).id();
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(inside, FocusCause::Navigated);
+    press_key(&mut app, window, KeyCode::ArrowDown, Key::ArrowDown);
+    assert!(!dropdown_state(&app, dropdown).open);
+    assert_eq!(focused(&app), Some(inside));
+}
+
+/// A new selection while the popup is open shows in place: the same
+/// popup, its selected option marked anew, focus left where it was.
+#[test]
+fn a_new_selection_shows_in_the_open_popup() {
+    let mut app = app();
+    let (dropdown, _) = dropdown(&mut app, 0, 3);
+    trigger(&mut app, dropdown);
+    let layer = layers(&mut app)[0];
+    let rows = options(&mut app);
+    let marked = |app: &mut App| {
+        let world = app.world_mut();
+        let mut marked: Vec<_> = world
+            .query_filtered::<&DropdownOption, With<SelectedOption>>()
+            .iter(world)
+            .map(|option| option.0)
+            .collect();
+        marked.sort_unstable();
+        marked
+    };
+    assert_eq!(marked(&mut app), [0]);
+    app.world_mut()
+        .get_mut::<Dropdown>(dropdown)
+        .unwrap()
+        .selected = 2;
+    app.update();
+    assert_eq!(layers(&mut app), [layer]);
+    assert_eq!(options(&mut app), rows);
+    assert_eq!(marked(&mut app), [2]);
+    assert_eq!(focused(&app), Some(rows[0]));
+    assert_eq!(app.world().resource::<Dropped>().filled, [0], "filled once");
+}
+
+/// A game's Back closes every open popup in one call, before it does
+/// anything else, and is told whether there was one.
+#[test]
+fn back_can_close_the_open_popups_first() {
+    #[derive(Resource, Default)]
+    struct Closed(Vec<bool>);
+
+    let mut app = app();
+    app.init_resource::<Closed>();
+    let (dropdown, _) = dropdown(&mut app, 0, 2);
+    let back = app.register_system(|mut dropdowns: OpenDropdowns, mut closed: ResMut<Closed>| {
+        let open = dropdowns.any();
+        closed.0.push(dropdowns.close_all());
+        assert_eq!(closed.0.last(), Some(&open));
+        assert!(!dropdowns.any());
+    });
+    trigger(&mut app, dropdown);
+    let row = options(&mut app)[0];
+    assert_eq!(focused(&app), Some(row));
+    app.world_mut().run_system(back).unwrap();
+    app.update();
+    assert!(!dropdown_state(&app, dropdown).open);
+    assert!(layers(&mut app).is_empty());
+    assert_eq!(focused(&app), Some(dropdown));
+    app.world_mut().run_system(back).unwrap();
+    assert_eq!(app.world().resource::<Closed>().0, [true, false]);
 }

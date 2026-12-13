@@ -10,9 +10,9 @@ use bevy::{
 use crate::{
     headless::{
         Dropdown, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
-        DropdownPopupSpawned, DropdownPopups, DropdownSystems,
+        DropdownPopupSpawned, DropdownPopups, DropdownSystems, SelectedOption,
     },
-    scroll::{NeonScroll, TapToActivate},
+    scroll::{HeldByScroll, NeonScroll, TapToActivate},
     skin::{self, SkinStripe},
     theme::{self, Tint, tinted},
 };
@@ -38,9 +38,13 @@ const MIN_ROOM: f32 = 3.0 * theme::TARGET_MIN;
 ///
 /// It is a drop-in for a [`NeonChoice`](super::NeonChoice): the same
 /// `selected` and `disabled`, and picking an option triggers the same
-/// [`ChoiceChanged`] on the dropdown. Setting [`NeonDropdown::selected`]
-/// from code shows the new option but triggers nothing. The options are in
-/// [`DropdownOptions`], which may be replaced while it is shown.
+/// [`ChoiceChanged`] on the dropdown, whose observer may refuse it by
+/// setting `selected` back. Setting [`NeonDropdown::selected`] from code
+/// shows the new option but triggers nothing. The options are in
+/// [`DropdownOptions`], which may be replaced while it is shown, an open
+/// popup following in place. A choice past the end of the options (fewer
+/// of them, say) moves to the last one, and that triggers a
+/// [`ChoiceChanged`], so the game keeps an index that exists.
 ///
 /// The behaviour is the headless [`Dropdown`]'s, which it comes with and
 /// keeps in step with its own fields. A tap on the button, or Enter, Space
@@ -68,7 +72,9 @@ pub struct NeonDropdown {
     /// The index of the chosen option.
     pub selected: usize,
     /// Whether the dropdown is locked: it doesn't open, and shows dimmed,
-    /// its option still shown. Locking an open dropdown closes it.
+    /// its option still shown. Locking an open dropdown closes it. It adds
+    /// `InteractionDisabled`, and takes away only the one it added: one the
+    /// game adds itself stays.
     pub disabled: bool,
     /// Whether its popup is open.
     pub open: bool,
@@ -100,12 +106,30 @@ pub struct DropdownChevron;
 
 /// The chosen option and openness a [`NeonDropdown`] and its [`Dropdown`]
 /// last agreed on: whichever differs from it since was changed, and the
-/// other follows.
+/// other follows. And the lock `disabled` last put on.
 #[derive(Component, Clone, Copy, Debug, Default)]
 struct Agreed {
     selected: usize,
     open: bool,
+    /// Whether `disabled` was last seen set, and its lock put on.
+    locked: bool,
+    /// Whether the lock put on added `InteractionDisabled`, which goes
+    /// with it; otherwise it was the game's, and stays.
+    owns_lock: bool,
 }
+
+/// An option row of a [`NeonDropdown`]'s popup, lit by its
+/// [`SelectedOption`].
+#[derive(Component, Clone, Copy, Debug, Default)]
+struct NeonOption;
+
+/// The label of an option row.
+#[derive(Component, Clone, Copy, Debug, Default)]
+struct OptionLabel;
+
+/// The mark of an option row, shown on the chosen one.
+#[derive(Component, Clone, Copy, Debug, Default)]
+struct OptionMark;
 
 impl NeonDropdown {
     fn scene(props: NeonDropdownProps) -> impl Scene {
@@ -212,19 +236,15 @@ fn option_row(index: usize, label: String, chosen: bool) -> impl Scene {
         skin::TOGGLE_OFF
     };
     let text = row.idle.text;
-    let mark = chosen.then(|| {
-        let fill = tinted(Tint::POINTER, BackgroundColor);
-        bsn_list! {
-            Node { width: px(8), height: px(8), flex_shrink: 0. }
-            @{fill}
-        }
-    });
+    let fill = tinted(Tint::POINTER, BackgroundColor);
+    let display = mark_display(chosen);
     bsn! {
         @skin::interactive()
         @skin::skinned(row)
         Button
         TapToActivate
         DropdownOption(index)
+        NeonOption
         Node {
             min_width: px(theme::TARGET_MIN),
             min_height: px(theme::TARGET_MIN),
@@ -238,11 +258,61 @@ fn option_row(index: usize, label: String, chosen: bool) -> impl Scene {
             // script that breaks anywhere (日本語) would stand one
             // character a line.
             @theme::display(label, theme::FONT_SM, text)
+            OptionLabel
             Node { flex_grow: 1., flex_shrink: 1., min_width: px(0) }
             --
-            {mark}
+            OptionMark
+            Node { width: px(8), height: px(8), flex_shrink: 0., display: display }
+            @{fill}
         ]
     }
+}
+
+/// How an option row's mark shows: only on the chosen one.
+fn mark_display(chosen: bool) -> Display {
+    if chosen { Display::Flex } else { Display::None }
+}
+
+/// Lights an option row as chosen or not, as the headless dropdown marks
+/// it: its skin and its mark.
+fn light_option(
+    row: Entity,
+    chosen: bool,
+    rows: &mut Query<(&mut skin::Skin, &Children), With<NeonOption>>,
+    marks: &mut Query<&mut Node, With<OptionMark>>,
+) {
+    let Ok((mut skin, children)) = rows.get_mut(row) else {
+        return;
+    };
+    set(
+        &mut *skin,
+        if chosen {
+            skin::TOGGLE_ON
+        } else {
+            skin::TOGGLE_OFF
+        },
+    );
+    for &child in children {
+        if let Ok(mut node) = marks.get_mut(child) {
+            set(&mut node.display, mark_display(chosen));
+        }
+    }
+}
+
+fn light_selected(
+    add: On<Add<SelectedOption>>,
+    mut rows: Query<(&mut skin::Skin, &Children), With<NeonOption>>,
+    mut marks: Query<&mut Node, With<OptionMark>>,
+) {
+    light_option(add.entity, true, &mut rows, &mut marks);
+}
+
+fn unlight_unselected(
+    remove: On<Remove<SelectedOption>>,
+    mut rows: Query<(&mut skin::Skin, &Children), With<NeonOption>>,
+    mut marks: Query<&mut Node, With<OptionMark>>,
+) {
+    light_option(remove.entity, false, &mut rows, &mut marks);
 }
 
 /// Fills the popup the headless dropdown spawned with the neon frame and
@@ -261,12 +331,15 @@ fn fill_popup(
 }
 
 /// Chooses the option the headless dropdown asks for, and tells the game.
+/// Both sides agree on it, and on the popup closing, before the game is
+/// told: what its observer sets then (`selected` back, refusing; `open`,
+/// opening again) is a change of its own, and wins.
 fn choose(
     change: On<ValueChange<usize>>,
-    mut dropdowns: Query<(&mut NeonDropdown, &mut Dropdown)>,
+    mut dropdowns: Query<(&mut NeonDropdown, &mut Dropdown, &mut Agreed)>,
     mut commands: Commands,
 ) {
-    let Ok((mut dropdown, mut headless)) = dropdowns.get_mut(change.source) else {
+    let Ok((mut dropdown, mut headless, mut agreed)) = dropdowns.get_mut(change.source) else {
         return;
     };
     if dropdown.disabled || dropdown.selected == change.value {
@@ -274,6 +347,9 @@ fn choose(
     }
     dropdown.selected = change.value;
     headless.selected = change.value;
+    set(&mut dropdown.open, headless.open);
+    agreed.selected = change.value;
+    agreed.open = headless.open;
     commands.trigger(ChoiceChanged {
         entity: change.source,
         index: change.value,
@@ -297,9 +373,9 @@ type ChangedDropdowns<'w, 's> = Query<
         &'static mut NeonDropdown,
         &'static mut Dropdown,
         &'static mut Agreed,
-        Ref<'static, DropdownOptions>,
-        Option<&'static DropdownPopups>,
+        &'static DropdownOptions,
         Has<InteractionDisabled>,
+        Has<HeldByScroll>,
     ),
     Or<(
         Changed<NeonDropdown>,
@@ -309,9 +385,9 @@ type ChangedDropdowns<'w, 's> = Query<
 >;
 
 /// Keeps each new or changed dropdown and its headless [`Dropdown`] in
-/// step, and shows it as it is: its label, its chevron and its lock. New
-/// options while it is open have the headless dropdown build its popup
-/// again.
+/// step, and shows it as it is: its label, its chevron and its lock. A
+/// choice past the end of the options moves to the last one, and the game
+/// is told.
 fn sync_dropdowns(
     mut dropdowns: ChangedDropdowns,
     children: Query<&Children>,
@@ -319,15 +395,20 @@ fn sync_dropdowns(
     mut chevrons: Query<&mut UiTransform, With<DropdownChevron>>,
     mut commands: Commands,
 ) {
-    for (entity, mut dropdown, mut headless, mut agreed, options, popups, locked) in &mut dropdowns
+    for (entity, mut dropdown, mut headless, mut agreed, options, has_lock, held) in &mut dropdowns
     {
         // Whichever side changed a field since they last agreed leads; the
         // game's change, on this side, wins a tie.
-        let selected = if dropdown.selected != agreed.selected {
+        let wanted = if dropdown.selected != agreed.selected {
             dropdown.selected
         } else {
             headless.selected
         };
+        let selected = options
+            .0
+            .len()
+            .checked_sub(1)
+            .map_or(wanted, |last| wanted.min(last));
         let open = if dropdown.open != agreed.open {
             dropdown.open
         } else {
@@ -337,7 +418,13 @@ fn sync_dropdowns(
         set(&mut dropdown.open, open);
         set(&mut headless.selected, selected);
         set(&mut headless.open, open);
-        *agreed = Agreed { selected, open };
+        (agreed.selected, agreed.open) = (selected, open);
+        if selected != wanted {
+            commands.trigger(ChoiceChanged {
+                entity,
+                index: selected,
+            });
+        }
 
         let label = options.0.get(selected).cloned().unwrap_or_default();
         for part in children.iter_descendants(entity) {
@@ -350,27 +437,98 @@ fn sync_dropdowns(
                 set(&mut transform.rotation, chevron_turn(open));
             }
         }
-        if dropdown.disabled && !locked {
-            commands.entity(entity).insert(InteractionDisabled);
-        } else if !dropdown.disabled && locked {
-            commands.entity(entity).remove::<InteractionDisabled>();
+        // The lock follows `disabled` as it changes, and takes away only
+        // an `InteractionDisabled` it added. A scroll's hold shares it: a
+        // lock put on during one is told to it by the insert, and owned.
+        if dropdown.disabled && !agreed.locked {
+            let owns = !has_lock || held;
+            if owns {
+                commands.entity(entity).insert(InteractionDisabled);
+            }
+            (agreed.locked, agreed.owns_lock) = (true, owns);
+        } else if !dropdown.disabled && agreed.locked {
+            if agreed.owns_lock && has_lock {
+                commands.entity(entity).remove::<InteractionDisabled>();
+            }
+            (agreed.locked, agreed.owns_lock) = (false, false);
         }
-        // An open popup with the old options goes; the headless dropdown,
-        // still open, builds it again.
-        if options.is_changed() {
-            for popup in popups.into_iter().flat_map(|popups| popups.iter()) {
-                commands.entity(popup).despawn();
+    }
+}
+
+/// The open popups of dropdowns whose options changed.
+type NewOptions<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static DropdownOptions,
+        &'static Dropdown,
+        &'static DropdownPopups,
+    ),
+    (With<NeonDropdown>, Changed<DropdownOptions>),
+>;
+
+/// New options show in an open popup in place: its rows relabelled, rows
+/// added or taken away, the frame and its scroll kept. The headless
+/// dropdown marks the selected one.
+fn relabel_popups(
+    dropdowns: NewOptions,
+    children: Query<&Children>,
+    lists: Query<(), With<DropdownList>>,
+    rows: Query<(), With<DropdownOption>>,
+    mut labels: Query<&mut Text, With<OptionLabel>>,
+    mut commands: Commands,
+) {
+    for (options, dropdown, popups) in &dropdowns {
+        for layer in popups.iter() {
+            let Some(list) = children
+                .iter_descendants(layer)
+                .find(|&e| lists.contains(e))
+            else {
+                continue;
+            };
+            let shown: Vec<_> = children
+                .get(list)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|&row| rows.contains(row))
+                .collect();
+            for (index, label) in options.0.iter().enumerate() {
+                let Some(&row) = shown.get(index) else {
+                    commands
+                        .spawn_scene(option_row(index, label.clone(), index == dropdown.selected))
+                        .insert(ChildOf(list));
+                    continue;
+                };
+                for part in children.iter_descendants(row) {
+                    if let Ok(mut text) = labels.get_mut(part)
+                        && text.0 != *label
+                    {
+                        text.0.clone_from(label);
+                    }
+                }
+            }
+            for &row in shown.iter().skip(options.0.len()) {
+                commands.entity(row).despawn();
             }
         }
     }
 }
 
-/// Dropdowns and their headless parts agree, and show it, before the
-/// headless part opens or closes their popups.
+/// Dropdowns and their headless parts agree, and show it, and open popups
+/// take in new options, before the headless part opens, closes or updates
+/// their popups.
 pub(super) fn plugin(app: &mut App) {
     app.register_type::<NeonDropdown>()
         .register_type::<DropdownOptions>()
         .register_type::<DropdownLabel>()
         .register_type::<DropdownChevron>()
-        .add_systems(Update, sync_dropdowns.before(DropdownSystems));
+        .add_observer(light_selected)
+        .add_observer(unlight_unselected)
+        .add_systems(
+            Update,
+            (sync_dropdowns, relabel_popups)
+                .chain()
+                .before(DropdownSystems),
+        );
 }
