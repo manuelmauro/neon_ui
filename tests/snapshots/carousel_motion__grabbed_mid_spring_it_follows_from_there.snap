@@ -32,8 +32,10 @@ frame | input      | finger dp | swipe dp/s |    pan | pan pg/s | page | phase  
    53 | move 4.0   |     168.0 |        240 |  0.076 |    -0.60 |    1 | drag   | -
   ... 1 frame(s)
    55 |            |     168.0 |        240 |  0.076 |     0.00 |    1 | drag   | -
-  ... 4 frame(s)
-   60 |            |     168.0 |        240 |  0.076 |     0.00 |    1 | drag   | -
+  ... 2 frame(s)
+   58 |            |     168.0 |          0 |  0.076 |     0.00 |    1 | drag   | -
+  ... 1 frame(s)
+   60 |            |     168.0 |          0 |  0.076 |     0.00 |    1 | drag   | -
   ... 3 frame(s)
    64 | lift       |       0.0 |          0 |  0.075 |    -0.07 |    0 | spring | -
    65 |            |       0.0 |          0 |  0.072 |    -0.17 |    0 | spring | -

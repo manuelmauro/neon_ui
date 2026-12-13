@@ -118,9 +118,13 @@ fn trace(app: &mut App, carousel: Entity, steps: &[Step], every: usize) -> Strin
         } else {
             "-".to_owned()
         };
-        // A change of phase, of page, or of which edge is lit is always
-        // written.
-        let key = format!("{phase} {page} {}", &edge[..1]);
+        // A change of phase, of page, of which edge is lit, or of whether
+        // the swipe has a speed is always written.
+        let key = format!(
+            "{phase} {page} {} {}",
+            &edge[..1],
+            swipe.velocity() == Vec2::ZERO
+        );
         rows.push(Row {
             frame,
             cells: vec![

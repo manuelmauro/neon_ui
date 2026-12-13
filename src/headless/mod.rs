@@ -76,7 +76,9 @@ impl Plugin for HeadlessPlugin {
             .add_message::<bevy::picking::events::PointerCancel>()
             .add_systems(
                 PreUpdate,
-                pager::end_swipes.after(bevy::picking::PickingSystems::Last),
+                (pager::end_swipes, pager::hold_swipes_still)
+                    .chain()
+                    .after(bevy::picking::PickingSystems::Last),
             )
             .add_systems(Update, stepper::disable_stepper_keys);
         dropdown::plugin(app);

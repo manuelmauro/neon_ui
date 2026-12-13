@@ -93,7 +93,11 @@ fn trace(app: &mut App, area: Entity, steps: &[Step], every: usize) -> String {
                 edge = format!("{name} pull {} glow {}", fixed(pull, 1), fixed(glow, 2));
             }
         }
-        let key = format!("{way} {page} {}", &edge[..1]);
+        let key = format!(
+            "{way} {page} {} {}",
+            &edge[..1],
+            swipe.velocity() == Vec2::ZERO
+        );
         rows.push(Row {
             frame,
             cells: vec![

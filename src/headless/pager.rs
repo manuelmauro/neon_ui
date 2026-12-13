@@ -158,7 +158,8 @@ pub struct PageSwipe {
     sideways: Option<bool>,
     /// The control the swipe started on, held off until it ends.
     held: Option<Entity>,
-    /// How fast the drag is going, in dp per second, as of its last move.
+    /// How fast the drag is going, in dp per second, as of its last move;
+    /// zero once the finger has held still for [`FLICK_WINDOW`].
     velocity: Vec2,
     /// When the drag last moved, in seconds of [`Time`], and how far it
     /// has gone since, in a frame not yet measured.
@@ -181,7 +182,8 @@ impl PageSwipe {
     }
 
     /// How fast the current drag is going, in dp per second, as of its
-    /// last move; zero between drags.
+    /// last move: zero once the finger has held still for a tenth of a
+    /// second (it would no longer flick), and between drags.
     pub fn velocity(&self) -> Vec2 {
         self.velocity
     }
@@ -209,6 +211,17 @@ impl PageSwipe {
             self.velocity.lerp(instant, VELOCITY_SMOOTHING)
         };
         self.moved = Some((now, Vec2::ZERO));
+    }
+
+    /// Forgets the drag's speed if the finger has held still since its
+    /// last move for longer than [`FLICK_WINDOW`], as of `now`.
+    fn hold_still(&mut self, now: f32) {
+        if let Some((at, pending)) = self.moved
+            && pending == Vec2::ZERO
+            && now - at > FLICK_WINDOW
+        {
+            self.velocity = Vec2::ZERO;
+        }
     }
 
     /// How fast the drag was going as it was let go of at `now`: still, if
@@ -390,6 +403,17 @@ pub(super) fn end_swipes(
     }
 }
 
+/// Forgets the speed of each swipe whose finger holds still: one let go
+/// now wouldn't flick, and its velocity says so.
+pub(super) fn hold_swipes_still(mut swipes: Query<&mut PageSwipe>, time: Res<Time>) {
+    let now = time.elapsed_secs();
+    for mut swipe in &mut swipes {
+        if swipe.velocity != Vec2::ZERO {
+            swipe.hold_still(now);
+        }
+    }
+}
+
 /// Lets go of a carousel panned by the swipe that `ended`, let go of at
 /// `vx` dp a second, across pages `width` dp wide: the pan stays where the
 /// finger left it, to spring on from there; returns the page it commits
@@ -436,6 +460,34 @@ mod tests {
         };
         assert_eq!(swiping.travelled(), Vec2::new(-40.0, 3.0));
         assert_eq!(swiping.sideways(), Some(true));
+    }
+
+    /// A finger held still keeps its speed for the flick window, then
+    /// reads as still, as a release then would; moving again, it is
+    /// measured afresh.
+    #[test]
+    fn a_swipe_held_still_forgets_its_speed() {
+        let mut swipe = PageSwipe::default();
+        for frame in 0..5 {
+            swipe.track(Vec2::new(-6.0, 0.0), frame as f32 / 60.0);
+        }
+        let moved = 4.0 / 60.0;
+        assert!((swipe.velocity().x + 360.0).abs() < 1.0);
+        swipe.hold_still(moved + FLICK_WINDOW * 0.9);
+        assert_eq!(
+            swipe.velocity(),
+            swipe.release_velocity(moved + FLICK_WINDOW * 0.9)
+        );
+        assert!(swipe.velocity().x < -350.0, "still within the window");
+        swipe.hold_still(moved + FLICK_WINDOW * 1.1);
+        assert_eq!(swipe.velocity(), Vec2::ZERO, "held still");
+        assert_eq!(
+            swipe.release_velocity(moved + FLICK_WINDOW * 1.1),
+            Vec2::ZERO
+        );
+        swipe.track(Vec2::new(-6.0, 0.0), moved + 0.2);
+        swipe.track(Vec2::new(-6.0, 0.0), moved + 0.2 + 1.0 / 60.0);
+        assert!(swipe.velocity().x < -100.0, "moving again");
     }
 
     #[test]
