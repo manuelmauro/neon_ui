@@ -120,6 +120,22 @@ pub struct PageSwipe {
     held: Option<Entity>,
 }
 
+impl PageSwipe {
+    /// How far the current drag has gone, in dp; zero between drags. A
+    /// game can follow a swipe with it, as a scene that turns with the
+    /// finger.
+    pub fn travelled(&self) -> Vec2 {
+        self.travelled
+    }
+
+    /// Whether the current drag is this area's swipe (`Some(true)`), not
+    /// its own (`Some(false)`), or not yet decided (`None`, also between
+    /// drags).
+    pub fn sideways(&self) -> Option<bool> {
+        self.sideways
+    }
+}
+
 /// Which way a drag by `travelled` dp goes, once it is far enough to tell:
 /// sideways if more across than up or down.
 fn sideways(travelled: Vec2) -> Option<bool> {
@@ -250,6 +266,20 @@ pub(super) fn end_swipes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swipe_reports_its_drag() {
+        let idle = PageSwipe::default();
+        assert_eq!(idle.travelled(), Vec2::ZERO);
+        assert_eq!(idle.sideways(), None);
+        let swiping = PageSwipe {
+            travelled: Vec2::new(-40.0, 3.0),
+            sideways: Some(true),
+            held: None,
+        };
+        assert_eq!(swiping.travelled(), Vec2::new(-40.0, 3.0));
+        assert_eq!(swiping.sideways(), Some(true));
+    }
 
     #[test]
     fn a_drag_goes_the_way_it_went_most() {

@@ -53,7 +53,8 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   `StepperKey` buttons; it is controlled, triggering `ValueChange<i64>`
   (`stepper_self_update` applies it), and disables a key at its end of the
   range. `Pager` turns a page within `0..pages` with `PagerStep` buttons
-  and triggers `PageChanged`. `Dropdown` picks one of a list from a popup
+  and triggers `PageChanged`; a `PageSwipe` in progress reports how far
+  it has gone (`travelled`, `sideways`), to follow it. `Dropdown` picks one of a list from a popup
   it spawns as a UI root over the rest, places under or over itself
   inside the safe area (`DropdownPlacement`) and scrolls; touch, mouse
   and keyboard. It triggers `DropdownPopupSpawned` for a look to fill the

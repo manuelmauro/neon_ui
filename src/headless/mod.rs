@@ -11,7 +11,8 @@
 //!   `ValueChange<i64>`, which [`stepper_self_update`] can apply.
 //! - [`Pager`]: a page among `pages`, turned by [`PagerStep`] buttons
 //!   inside it or a swipe on a [`PageSwipe`] area around it; it moves
-//!   itself and triggers [`PageChanged`].
+//!   itself and triggers [`PageChanged`]. A swipe in progress reports
+//!   how far it has gone ([`PageSwipe::travelled`]), to follow it.
 //! - [`Dropdown`]: one of a list of options, picked from a popup it opens
 //!   over the rest of the UI and places by itself (see
 //!   [`DropdownPlacement`]); touch, mouse and keyboard. It spawns the popup
