@@ -1,6 +1,8 @@
 //! [`Dropdown`]: one of a list of options, picked from a popup it opens.
 
+use accesskit::{NodeId, Role};
 use bevy::{
+    a11y::AccessibilityNode,
     ecs::system::SystemParam,
     input::{ButtonState, keyboard::KeyboardInput},
     input_focus::{AcquireFocus, FocusCause, FocusedInput, InputFocus, InputFocusVisible},
@@ -52,7 +54,12 @@ pub const DROPDOWN_Z: i32 = 100;
 /// `ValueChange` sets `selected` (or refuses the change), and
 /// [`dropdown_self_update`] is one that always accepts. The selected
 /// option of an open popup has [`SelectedOption`], moved in place when
-/// `selected` changes. Options a look adds to or takes from the open
+/// `selected` changes.
+///
+/// To assistive technology (through its `AccessibilityNode`, as Bevy's
+/// headless widgets do it) the dropdown is a combo box, expanded while
+/// open and then controlling its popup's [`DropdownList`], a list box;
+/// each option is a list box option, the selected one selected. Options a look adds to or takes from the open
 /// popup are taken in, focus going to the selected one if its own option
 /// went; despawning the popup while `open` stays set builds it again.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -132,9 +139,10 @@ pub struct DropdownPopup;
 
 /// The column of options in a [`DropdownPopup`]: the [`DropdownOption`]s
 /// are its children. It should never shrink, so its height is the popup's
-/// whole height.
+/// whole height. To assistive technology it is a list box.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
+#[require(AccessibilityNode(accesskit::Node::new(Role::ListBox)))]
 pub struct DropdownList;
 
 /// An option in an open [`Dropdown`]'s popup, by its index: a Bevy
@@ -771,6 +779,100 @@ type Frames<'w, 's> = Query<
     (With<DropdownPopup>, Without<PopupOf>),
 >;
 
+/// The dropdowns, as assistive technology sees them.
+type Described<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Dropdown,
+        Option<&'static DropdownPopups>,
+        Option<&'static mut AccessibilityNode>,
+    ),
+    Without<DropdownOption>,
+>;
+
+/// The options of open popups, as assistive technology sees them.
+type DescribedOptions<'w, 's> = Query<
+    'w,
+    's,
+    (Option<&'static mut AccessibilityNode>, Has<SelectedOption>),
+    (With<DropdownOption>, Without<Dropdown>),
+>;
+
+/// Tells assistive technology what each dropdown is: a combo box, expanded
+/// or collapsed, controlling its open popup's list box, whose options are
+/// list box options, the selected one selected. A dropdown on a Bevy
+/// `Button`, and options that are buttons, have their role changed from a
+/// button's; anything else is given one.
+fn describe_dropdowns(
+    mut dropdowns: Described,
+    children: Query<&Children>,
+    lists: Query<(), With<DropdownList>>,
+    mut options: DescribedOptions,
+    mut commands: Commands,
+) {
+    for (entity, dropdown, popups, accessible) in &mut dropdowns {
+        let layers = popups.map_or(&[][..], |popups| &popups.0[..]);
+        let list = layers
+            .iter()
+            .flat_map(|&layer| children.iter_descendants(layer))
+            .find(|&e| lists.contains(e));
+        let controls: Vec<NodeId> = list
+            .map(|list| NodeId(list.to_bits()))
+            .into_iter()
+            .collect();
+        match accessible {
+            Some(mut node) => {
+                if node.role() != Role::ComboBox {
+                    node.set_role(Role::ComboBox);
+                }
+                if node.is_expanded() != Some(dropdown.open) {
+                    node.set_expanded(dropdown.open);
+                }
+                if node.controls() != controls.as_slice() {
+                    if controls.is_empty() {
+                        node.clear_controls();
+                    } else {
+                        node.set_controls(controls);
+                    }
+                }
+            }
+            None => {
+                let mut node = accesskit::Node::new(Role::ComboBox);
+                node.set_expanded(dropdown.open);
+                if !controls.is_empty() {
+                    node.set_controls(controls);
+                }
+                commands.entity(entity).insert(AccessibilityNode(node));
+            }
+        }
+        for row in layers
+            .iter()
+            .flat_map(|&layer| children.iter_descendants(layer))
+        {
+            let Ok((accessible, selected)) = options.get_mut(row) else {
+                continue;
+            };
+            match accessible {
+                Some(mut node) => {
+                    if node.role() != Role::ListBoxOption {
+                        node.set_role(Role::ListBoxOption);
+                    }
+                    if node.is_selected() != Some(selected) {
+                        node.set_selected(selected);
+                    }
+                }
+                None => {
+                    let mut node = accesskit::Node::new(Role::ListBoxOption);
+                    node.set_selected(selected);
+                    commands.entity(row).insert(AccessibilityNode(node));
+                }
+            }
+        }
+    }
+}
+
 /// Places each open popup by its dropdown (see [`DropdownPlacement`])
 /// once both are laid out, and shows it once it is laid out where it goes
 /// and scrolled to its focused option: hidden until then, it never shows
@@ -913,7 +1015,8 @@ fn scroll_into_view(
 }
 
 /// The dropdowns' observers and systems: popups follow their state in
-/// `Update`, and are placed, then focused options scrolled into view,
+/// `Update`, where assistive technology is told of them too, and are
+/// placed, then focused options scrolled into view,
 /// after layout.
 pub(super) fn plugin(app: &mut App) {
     app.register_type::<Dropdown>()
@@ -928,7 +1031,12 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(open_with_arrows)
         .add_observer(pick_option)
         .add_observer(remove_popups)
-        .add_systems(Update, sync_popups.in_set(DropdownSystems))
+        .add_systems(
+            Update,
+            (sync_popups, describe_dropdowns)
+                .chain()
+                .in_set(DropdownSystems),
+        )
         .add_systems(
             PostUpdate,
             (place_popups, scroll_into_view)

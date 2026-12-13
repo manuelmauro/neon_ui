@@ -58,7 +58,8 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   inside the safe area (`DropdownPlacement`) and scrolls; touch, mouse
   and keyboard. It triggers `DropdownPopupSpawned` for a look to fill the
   popup with `DropdownOption` buttons, marks the selected one
-  `SelectedOption`, and is controlled, triggering `ValueChange<usize>`
+  `SelectedOption` (to screen readers it is a combo box, its popup a list
+  box of options, the selected one selected), and is controlled, triggering `ValueChange<usize>`
   (`dropdown_self_update` applies it). Esc closes an open popup and goes
   no further; a platform Back (Android's) doesn't go through focus, so a
   game's Back handler asks `OpenDropdowns` first:
