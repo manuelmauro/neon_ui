@@ -26,8 +26,12 @@ pub enum AfterFade {
 /// - The node and everything under it take no pointer from the moment the
 ///   fade begins ([`Pickable::IGNORE`]), so nothing hovers or presses a
 ///   node on its way out, nor one left faded with [`AfterFade::Stay`].
-/// - Inserting it again on a node already fading keeps the fade where it
-///   is: the new `seconds` and `then` apply from there on.
+/// - Inserting it again on a node already fading keeps the time it has
+///   faded for, not how far it got: the new `seconds` and `then` apply to
+///   that time, so the fade never starts over, but a longer `seconds`
+///   lightens the node (a second's fade half way, lengthened to two, is a
+///   quarter of the way), a shorter one darkens it, and one lengthened
+///   past its end, even after it ended, picks up from there.
 /// - Removing it puts the node back: its colours unfaded, and on the
 ///   pointer as it was.
 ///
