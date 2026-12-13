@@ -1,0 +1,21 @@
+---
+source: tests/carousel_motion.rs
+expression: snapshot
+---
+frame | input      |    pan | page | page 0              | page 1              | on screen
+    1 | move -8.0  |  0.000 |    0 | shown taps focused  | hidden              | 0%
+    2 | move -10.0 |  0.025 |    0 | shown taps focused  | shown               | 3%
+  ... 1 frame(s)
+    4 | move -10.0 |  0.075 |    0 | shown taps focused  | shown               | 8%
+    5 | move -10.0 |  0.100 |    0 | shown taps focused  | shown               | 10%
+    6 | lift       |  0.133 |    1 | shown               | shown taps focused  | 13%
+  ... 1 frame(s)
+    8 |            |  0.236 |    1 | shown               | shown taps focused  | 24%
+  ... 3 frame(s)
+   12 |            |  0.476 |    1 | shown               | shown taps focused  | 48%
+  ... 3 frame(s)
+   16 |            |  0.673 |    1 | shown               | shown taps focused  | 67%
+  ... 3 frame(s)
+   20 |            |  0.807 |    1 | shown               | shown taps focused  | 81%
+  ... 3 frame(s)
+   24 |            |  0.890 |    1 | shown               | shown taps focused  | 89%

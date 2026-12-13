@@ -1,0 +1,35 @@
+---
+source: tests/fade_motion.rs
+expression: snapshot
+---
+frame | input                  | outer a | inner a | inner pointer
+    1 | inner fade 0.5 s       |   1.000 |   0.997 | ignore
+    2 |                        |   1.000 |   0.987 | ignore
+    3 |                        |   1.000 |   0.972 | ignore
+    4 |                        |   1.000 |   0.951 | ignore
+    5 |                        |   1.000 |   0.926 | ignore
+    6 | outer fade 0.25 s      |   0.987 |   0.885 | ignore
+    7 |                        |   0.951 |   0.820 | ignore
+    8 |                        |   0.896 |   0.739 | ignore
+    9 |                        |   0.825 |   0.646 | ignore
+   10 |                        |   0.741 |   0.549 | ignore
+   11 |                        |   0.648 |   0.451 | ignore
+   12 | inner again, 1 s       |   0.550 |   0.493 | ignore
+   13 |                        |   0.450 |   0.396 | ignore
+   14 |                        |   0.352 |   0.303 | ignore
+   15 |                        |   0.259 |   0.219 | ignore
+   16 |                        |   0.175 |   0.145 | ignore
+   17 |                        |   0.104 |   0.084 | ignore
+   18 |                        |   0.049 |   0.038 | ignore
+   19 |                        |   0.013 |   0.010 | ignore
+   20 | outer taken away       |   1.000 |   0.741 | ignore
+   21 |                        |   1.000 |   0.718 | ignore
+   22 |                        |   1.000 |   0.695 | ignore
+   23 |                        |   1.000 |   0.672 | ignore
+   24 |                        |   1.000 |   0.648 | ignore
+   25 |                        |   1.000 |   0.624 | ignore
+   26 |                        |   1.000 |   0.599 | ignore
+   27 |                        |   1.000 |   0.575 | ignore
+   28 |                        |   1.000 |   0.550 | ignore
+   29 |                        |   1.000 |   0.525 | ignore
+   30 |                        |   1.000 |   0.500 | ignore
