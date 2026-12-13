@@ -1,0 +1,21 @@
+---
+source: tests/carousel_motion.rs
+expression: "trace(&mut app, carousel, &steps, 5)"
+---
+frame | input      | finger dp | swipe dp/s |    pan | pan pg/s | page | phase  | edge
+    1 | move -8.0  |      -8.0 |          0 |  0.000 |     0.00 |    0 | rest   | -
+    2 | move -4.0  |     -12.0 |       -240 |  0.000 |     0.00 |    0 | rest   | -
+  ... 2 frame(s)
+    5 | move -4.0  |     -24.0 |       -240 |  0.000 |     0.00 |    0 | rest   | -
+  ... 4 frame(s)
+   10 | move -4.0  |     -44.0 |       -240 |  0.000 |     0.00 |    0 | rest   | -
+  ... 4 frame(s)
+   15 | move -4.0  |     -64.0 |       -240 |  0.000 |     0.00 |    0 | rest   | -
+   16 | move -4.0  |     -68.0 |       -240 |  0.000 |     0.00 |    0 | rest   | -
+  ... 3 frame(s)
+   20 |            |     -68.0 |       -240 |  0.000 |     0.00 |    0 | rest   | -
+  ... 4 frame(s)
+   25 |            |     -68.0 |       -240 |  0.000 |     0.00 |    0 | rest   | -
+  ... 1 frame(s)
+   27 | lift       |       0.0 |          0 |  1.000 |    60.00 |    1 | rest   | -
+   28 |            |       0.0 |          0 |  1.000 |     0.00 |    1 | rest   | -
