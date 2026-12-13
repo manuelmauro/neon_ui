@@ -24,6 +24,9 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_window",
     "ui_picking",
 ] }
+# The screen-reader roles and states of the headless widgets, as
+# `bevy_ui_widgets` sets them: the version Bevy uses.
+accesskit = "0.24"
 
 # The safe area on iOS is read from winit's window.
 [target.'cfg(target_os = "ios")'.dependencies]

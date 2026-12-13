@@ -17,7 +17,8 @@
 //!   [`DropdownPlacement`]); touch, mouse and keyboard. It spawns the popup
 //!   and triggers [`DropdownPopupSpawned`] for a look to fill it with
 //!   [`DropdownOption`] buttons, marking the selected one with
-//!   [`SelectedOption`]. It is controlled: a pick triggers a
+//!   [`SelectedOption`]; to screen readers it is a combo box and its popup
+//!   a list box. It is controlled: a pick triggers a
 //!   `ValueChange<usize>`, which [`dropdown_self_update`] can apply. A
 //!   game's Back closes open popups first with [`OpenDropdowns`].
 //!

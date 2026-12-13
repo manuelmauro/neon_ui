@@ -677,3 +677,69 @@ fn back_can_close_the_open_popups_first() {
     app.world_mut().run_system(back).unwrap();
     assert_eq!(app.world().resource::<Closed>().0, [true, false]);
 }
+
+/// To assistive technology a dropdown is a combo box, collapsed, and
+/// expanded while open, then controlling its popup's list box; the
+/// options are list box options, the selected one selected, which follows
+/// a new selection.
+#[test]
+fn a_dropdown_tells_assistive_technology_what_it_is() {
+    use accesskit::{NodeId, Role};
+    use bevy::a11y::AccessibilityNode;
+
+    let mut app = app();
+    let (dropdown, _) = dropdown(&mut app, 1, 3);
+    app.update();
+    let node = |app: &App, entity: Entity| {
+        app.world()
+            .get::<AccessibilityNode>(entity)
+            .unwrap()
+            .0
+            .clone()
+    };
+    let closed = node(&app, dropdown);
+    assert_eq!(closed.role(), Role::ComboBox);
+    assert_eq!(closed.is_expanded(), Some(false));
+    assert!(closed.controls().is_empty());
+
+    trigger(&mut app, dropdown);
+    let world = app.world_mut();
+    let list = world
+        .query_filtered::<Entity, With<DropdownList>>()
+        .single(world)
+        .unwrap();
+    let open = node(&app, dropdown);
+    assert_eq!(open.role(), Role::ComboBox);
+    assert_eq!(open.is_expanded(), Some(true));
+    assert_eq!(open.controls(), [NodeId(list.to_bits())]);
+    assert_eq!(node(&app, list).role(), Role::ListBox);
+    let described = |app: &mut App| {
+        options(app)
+            .into_iter()
+            .map(|row| {
+                let row = node(app, row);
+                (row.role(), row.is_selected())
+            })
+            .collect::<Vec<_>>()
+    };
+    let option = |selected| (Role::ListBoxOption, Some(selected));
+    assert_eq!(
+        described(&mut app),
+        [option(false), option(true), option(false)]
+    );
+
+    app.world_mut()
+        .get_mut::<Dropdown>(dropdown)
+        .unwrap()
+        .selected = 2;
+    app.update();
+    assert_eq!(
+        described(&mut app),
+        [option(false), option(false), option(true)]
+    );
+
+    trigger(&mut app, dropdown);
+    let closed = node(&app, dropdown);
+    assert_eq!(closed.is_expanded(), Some(false));
+    assert!(closed.controls().is_empty());
+}

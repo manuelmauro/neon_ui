@@ -956,3 +956,28 @@ fn tab_in_the_popup_moves_on_to_the_next_control() {
     assert_eq!(popups(&mut app), 0);
     assert_eq!(focused(&app), Some(second));
 }
+
+/// A neon dropdown is a combo box to assistive technology, its options
+/// list box options, the chosen one selected (see tests/headless.rs).
+#[test]
+fn a_dropdown_is_a_combo_box_to_assistive_technology() {
+    use accesskit::Role;
+    use bevy::a11y::AccessibilityNode;
+
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    let role =
+        |app: &App, entity: Entity| app.world().get::<AccessibilityNode>(entity).unwrap().role();
+    assert_eq!(role(&app, dropdown), Role::ComboBox);
+    activate(&mut app, dropdown);
+    let rows = shown(&mut app);
+    for row in &rows {
+        assert_eq!(role(&app, row.1), Role::ListBoxOption);
+        let selected = app
+            .world()
+            .get::<AccessibilityNode>(row.1)
+            .unwrap()
+            .is_selected();
+        assert_eq!(selected, Some(row.0 == 2));
+    }
+}
