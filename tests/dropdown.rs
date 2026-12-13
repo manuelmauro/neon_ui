@@ -20,10 +20,8 @@ use bevy::{
 };
 use neon_ui::{
     NeonUiPlugin,
-    controls::{
-        ChoiceChanged, DROPDOWN_Z, DropdownChevron, DropdownLabel, DropdownOption, DropdownOptions,
-        DropdownPopup, NeonDropdown, PopupOf,
-    },
+    controls::{ChoiceChanged, DropdownChevron, DropdownLabel, DropdownOptions, NeonDropdown},
+    headless::{DROPDOWN_Z, DropdownOption, DropdownPopup, PopupOf},
     skin::{self, Skin},
     theme,
 };

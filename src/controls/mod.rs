@@ -15,7 +15,8 @@
 //! [`PageChanged`](crate::headless::PageChanged), and a [`NeonStepper`]
 //! `ValueChange<i64>`; their state is on the headless
 //! [`Pager`](crate::headless::Pager) and [`Stepper`](crate::headless::Stepper)
-//! they come with.
+//! they come with. A [`NeonDropdown`]'s behaviour is the headless
+//! [`Dropdown`](crate::headless::Dropdown)'s, whose popup it fills.
 
 use bevy::prelude::*;
 
@@ -30,8 +31,7 @@ pub use button::{NeonButton, NeonButtonProps, NeonTextButton, NeonTextButtonProp
 pub use checkbox::{CheckFrame, CheckMark, NeonCheckbox, NeonCheckboxProps};
 pub use choice::{ChoiceChanged, ChoiceOption, NeonChoice, NeonChoiceProps};
 pub use dropdown::{
-    DROPDOWN_Z, DropdownChevron, DropdownLabel, DropdownOption, DropdownOptions, DropdownPopup,
-    DropdownPopups, NeonDropdown, NeonDropdownProps, PopupOf,
+    DropdownChevron, DropdownLabel, DropdownOptions, NeonDropdown, NeonDropdownProps,
 };
 pub use pager::{NeonPager, NeonPagerProps, PagerLabel};
 pub use stepper::{NeonStepper, NeonStepperProps, StepperValue};
@@ -51,12 +51,6 @@ impl Plugin for ControlsPlugin {
             .register_type::<StepperValue>()
             .register_type::<NeonChoice>()
             .register_type::<ChoiceOption>()
-            .register_type::<NeonDropdown>()
-            .register_type::<DropdownOptions>()
-            .register_type::<DropdownLabel>()
-            .register_type::<DropdownChevron>()
-            .register_type::<DropdownPopup>()
-            .register_type::<DropdownOption>()
             .add_observer(choice::restyle_chosen)
             .add_observer(choice::restyle_unchosen)
             .add_systems(

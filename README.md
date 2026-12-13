@@ -43,14 +43,20 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   or stacked) and `NeonDropdown` (one of a list, as a button showing the
   chosen option that opens a popup of them all, placed under or over it
   inside the safe area and scrolling when taller than the room it has;
-  touch, mouse and keyboard). Both trigger `ChoiceChanged`, so one swaps
+  touch, mouse and keyboard; drawn over the headless `Dropdown`). Both trigger `ChoiceChanged`, so one swaps
   for the other.
 - `headless`: behaviour without a look, for widgets `bevy_ui_widgets`
   lacks. `Stepper` keeps a whole number within a range, stepped by
   `StepperKey` buttons; it is controlled, triggering `ValueChange<i64>`
   (`stepper_self_update` applies it), and disables a key at its end of the
   range. `Pager` turns a page within `0..pages` with `PagerStep` buttons
-  and triggers `PageChanged`. `HeadlessPlugin` adds them alone.
+  and triggers `PageChanged`. `Dropdown` picks one of a list from a popup
+  it spawns as a UI root over the rest, places under or over itself
+  inside the safe area (`DropdownPlacement`) and scrolls; touch, mouse
+  and keyboard. It triggers `DropdownPopupSpawned` for a look to fill the
+  popup with `DropdownOption` buttons, and is controlled, triggering
+  `ValueChange<usize>` (`dropdown_self_update` applies it). `HeadlessPlugin`
+  adds them alone.
 - `containers`: `screen_root`, `rule` (a divider), `NeonModal`,
   `NeonHeader` (a caption on the left, anything on the right) and
   `NeonCallout` (a row with a coloured stripe on its left, for cases or
