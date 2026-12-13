@@ -1,0 +1,10 @@
+---
+source: tests/controls_tree.rs
+expression: out
+---
+keyboard:
+NeonTextButton @ (21, 16) 48x48: [Button], tab 0, focused, ring
+  Text "PLAY" @ (27, 31) 38x20
+pointer:
+NeonTextButton @ (16, 16) 48x48: [Button], tab 0, focused
+  Text "PLAY" @ (22, 31) 38x20

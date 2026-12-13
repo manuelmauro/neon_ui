@@ -1,0 +1,29 @@
+---
+source: tests/dropdown_tree.rs
+expression: out
+---
+closed:
+NeonDropdown @ (20, 40) 200x48: [ComboBox collapsed], tab 0
+  Label Text "OPTION 1" @ (34, 56) 153x17
+  Chevron @ (199, 59) 8x8
+
+open:
+NeonDropdown @ (20, 40) 200x48: [ComboBox expanded], tab 0
+  Label Text "OPTION 1" @ (34, 56) 153x17
+  Chevron @ (199, 59) 8x8
+PopupLayer @ (0, 0) 400x300
+  Node @ (0, 0) 400x300: no pointer
+    Popup @ (20, 92) 200x200
+      List @ (25, 97) 190x204: [ListBox]
+        Option 0 @ (25, 97) 190x48: [ListBoxOption], tab 0
+          Text "OPTION 0" @ (39, 113) 163x17
+          Node @ (25, 97) 0x0: display none
+        Option 1 @ (25, 149) 190x48: [ListBoxOption selected], tab 0, focused, selected
+          Text "OPTION 1" @ (39, 165) 143x17
+          Node @ (194, 169) 8x8
+        Option 2 @ (25, 201) 190x48: [ListBoxOption], tab 0
+          Text "OPTION 2" @ (39, 217) 163x17
+          Node @ (25, 201) 0x0: display none
+        Option 3 @ (25, 253) 190x48: [ListBoxOption], tab 0
+          Text "OPTION 3" @ (39, 269) 163x17
+          Node @ (25, 253) 0x0: display none

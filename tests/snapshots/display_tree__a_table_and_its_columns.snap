@@ -1,0 +1,58 @@
+---
+source: tests/display_tree.rs
+expression: out
+---
+NeonTable @ (20, 20) 360x152
+  Row @ (20, 20) 360x27
+    Node @ (20, 20) 108x27
+      Text "N" @ (70, 25) 9x17
+    Node @ (128, 20) 252x27
+      Text "PLAYER" @ (232, 25) 45x17
+  Row @ (20, 47) 360x27: fill #9d7bff14
+    Node @ (20, 47) 108x27
+      Text "1" @ (72, 52) 5x17
+    Node @ (128, 47) 252x27
+      Text "ADA" @ (242, 52) 24x17
+  Row @ (20, 74) 360x44
+    Node @ (20, 74) 108x44
+      Text "A LONG FIRST CELL HERE" @ (24, 79) 100x34
+    Node @ (128, 83) 252x27
+      Text "GRACE" @ (235, 88) 39x17
+  Row @ (20, 118) 360x27
+    Node @ (20, 118) 108x27
+      Text "\u{a0}" @ (72, 123) 4x17
+    Node @ (128, 118) 252x27
+      Text "\u{a0}" @ (252, 123) 4x17
+  Row @ (20, 145) 360x27
+    Node @ (20, 145) 108x27
+      Text "\u{a0}" @ (72, 150) 4x17
+    Node @ (128, 145) 252x27
+      Text "\u{a0}" @ (252, 150) 4x17
+
+empty:
+NeonTable @ (20, 20) 360x135
+  Row @ (20, 20) 360x27
+    Node @ (20, 20) 108x27
+      Text "N" @ (70, 25) 9x17
+    Node @ (128, 20) 252x27
+      Text "PLAYER" @ (232, 25) 45x17
+  Row @ (20, 47) 360x27
+    Node @ (20, 47) 108x27
+      Text "—" @ (70, 52) 9x17
+    Node @ (128, 47) 252x27
+      Text "no games" @ (225, 52) 59x17
+  Row @ (20, 74) 360x27
+    Node @ (20, 74) 108x27
+      Text "\u{a0}" @ (72, 79) 4x17
+    Node @ (128, 74) 252x27
+      Text "\u{a0}" @ (252, 79) 4x17
+  Row @ (20, 101) 360x27
+    Node @ (20, 101) 108x27
+      Text "\u{a0}" @ (72, 106) 4x17
+    Node @ (128, 101) 252x27
+      Text "\u{a0}" @ (252, 106) 4x17
+  Row @ (20, 128) 360x27
+    Node @ (20, 128) 108x27
+      Text "\u{a0}" @ (72, 133) 4x17
+    Node @ (128, 128) 252x27
+      Text "\u{a0}" @ (252, 133) 4x17

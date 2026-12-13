@@ -1,0 +1,10 @@
+---
+source: tests/chart_geometry.rs
+expression: out
+---
+node left -34.7 right auto top 78.5 w 222.3 h 3.0 turned -46.8°
+node left 150.0 right auto top -1.5 w 153.0 h 3.0
+node left 296.0 right auto top -4.0 w 8.0 h 8.0
+text "0" left -24.0 right auto top 152.0 w auto h auto
+text "5" left -24.0 right auto top 72.0 w auto h auto
+text "10" left -24.0 right auto top -8.0 w auto h auto
