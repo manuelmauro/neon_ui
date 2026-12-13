@@ -11,8 +11,9 @@
 //!   `ValueChange<i64>`, which [`stepper_self_update`] can apply.
 //! - [`Pager`]: a page among `pages`, turned by [`PagerStep`] buttons
 //!   inside it or a swipe on a [`PageSwipe`] area around it; it moves
-//!   itself and triggers [`PageChanged`]. A swipe in progress reports
-//!   how far it has gone ([`PageSwipe::travelled`]), to follow it.
+//!   itself and triggers [`PageChanged`]. A swipe turns it once far
+//!   enough ([`SwipeThreshold`]) or flicked; in progress, it reports how
+//!   far it has gone ([`PageSwipe::travelled`]), to follow it.
 //! - [`Dropdown`]: one of a list of options, picked from a popup it opens
 //!   over the rest of the UI and places by itself (see
 //!   [`DropdownPlacement`]); touch, mouse and keyboard. It spawns the popup
@@ -38,7 +39,9 @@ pub use dropdown::{
     DropdownPopupSpawned, DropdownPopups, DropdownSystems, OpenDropdowns, PopupOf, SelectedOption,
     dropdown_self_update,
 };
-pub use pager::{PageChanged, PageSwipe, Pager, PagerStep, SWIPE_DISTANCE};
+pub use pager::{
+    FLICK_VELOCITY, PageChanged, PageSwipe, Pager, PagerStep, SWIPE_DISTANCE, SwipeThreshold,
+};
 pub use stepper::{Stepper, StepperKey, stepper_self_update};
 
 /// The observers and systems of the headless parts. Part of
@@ -54,6 +57,7 @@ impl Plugin for HeadlessPlugin {
             .register_type::<PagerStep>()
             .add_observer(stepper::step_stepper)
             .register_type::<PageSwipe>()
+            .register_type::<SwipeThreshold>()
             .add_observer(pager::turn_pager)
             .add_observer(pager::swipe_pages)
             .add_message::<bevy::picking::events::PointerDragEnd>()

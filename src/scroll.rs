@@ -1059,6 +1059,56 @@ mod tests {
         assert_eq!(page(&app, outer), 0, "nothing to turn: the outer");
     }
 
+    /// A swipe on an area with a threshold turns once it has gone that
+    /// far, or once flicked however short; a short, slow one turns
+    /// nothing, and neither does one held still before it is let go of.
+    #[test]
+    fn a_swipe_turns_far_enough_or_flicked() {
+        use crate::headless::{PageSwipe, Pager, SwipeThreshold};
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+
+        let mut app = app();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            1.0 / 60.0,
+        )));
+        app.world_mut().commands().spawn_scene(bsn! {
+            PageSwipe
+            SwipeThreshold(200.0)
+            Pager { pages: 3 }
+            Node
+            Children [ @NeonTextButton { @label: "ROW" } ]
+        });
+        app.update();
+        let world = app.world_mut();
+        let pager = world
+            .query_filtered::<Entity, With<Pager>>()
+            .single(world)
+            .unwrap();
+        let button = world
+            .query_filtered::<Entity, With<Button>>()
+            .single(world)
+            .unwrap();
+        // `dx` dp a frame, `frames` times, then held still `held` frames.
+        let swipe = |app: &mut App, dx: f32, frames: usize, held: usize| {
+            for _ in 0..frames {
+                drag_by(app, button, Vec2::new(dx, 0.0));
+            }
+            for _ in 0..held {
+                app.update();
+            }
+            end_drag_on(app, button);
+            page(app, pager)
+        };
+        // 2 dp a frame is 120 dp/s: slow.
+        assert_eq!(swipe(&mut app, -2.0, 30, 0), 0, "60 dp: short of 200");
+        assert_eq!(swipe(&mut app, -2.0, 110, 0), 1, "220 dp: far enough");
+        // 10 dp a frame is 600 dp/s: a flick.
+        assert_eq!(swipe(&mut app, -10.0, 3, 0), 2, "30 dp, flicked");
+        assert_eq!(swipe(&mut app, 10.0, 3, 30), 2, "flicked, but held");
+        assert_eq!(swipe(&mut app, 10.0, 3, 0), 1, "flicked back");
+    }
+
     fn page(app: &App, pager: Entity) -> usize {
         app.world()
             .get::<crate::headless::Pager>(pager)
