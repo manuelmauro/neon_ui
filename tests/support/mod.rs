@@ -192,6 +192,38 @@ pub fn rect(app: &App, entity: Entity) -> Rect {
     Rect::from_center_size(at.translation * scale, node.size() * scale)
 }
 
+/// Asserts every side-by-side option of each choice holds its label, and
+/// the options of a choice are as wide as each other.
+pub fn options_hold_their_labels(app: &mut App) {
+    let options: Vec<(Entity, Entity)> = app
+        .world_mut()
+        .query_filtered::<(Entity, &ChildOf), With<neon_ui::controls::ChoiceOption>>()
+        .iter(app.world())
+        .map(|(option, parent)| (option, parent.parent()))
+        .collect();
+    for &(option, choice) in &options {
+        let outer = rect(app, option);
+        for &label in app.world().get::<Children>(option).into_iter().flatten() {
+            if app.world().get::<Text>(label).is_none() {
+                continue;
+            }
+            let inner = rect(app, label);
+            assert!(
+                inner.min.x >= outer.min.x - 0.5 && inner.max.x <= outer.max.x + 0.5,
+                "a label {inner:?} spills out of its option {outer:?}"
+            );
+        }
+        let first = options.iter().find(|(_, c)| *c == choice).unwrap().0;
+        let width = rect(app, first).width();
+        let stacked = rect(app, first).min.x == outer.min.x && first != option;
+        assert!(
+            stacked || (outer.width() - width).abs() <= 1.0,
+            "options of a choice {width} and {} wide",
+            outer.width()
+        );
+    }
+}
+
 /// A touch, for the pointer events the tests trigger.
 pub fn pointer() -> Pointer {
     let location = Location {

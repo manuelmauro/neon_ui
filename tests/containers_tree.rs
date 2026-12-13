@@ -115,6 +115,7 @@ fn settings_narrow_and_wide() {
         for _ in 0..3 {
             app.update();
         }
+        support::options_hold_their_labels(&mut app);
         let setting = support::one::<NeonSetting>(&mut app);
         out.push_str(if wide { "\nwide:\n" } else { "narrow:\n" });
         out.push_str(&support::tree(&app, setting, &describe));

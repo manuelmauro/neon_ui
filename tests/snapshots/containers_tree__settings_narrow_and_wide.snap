@@ -3,18 +3,18 @@ source: tests/containers_tree.rs
 expression: out
 ---
 narrow:
-NeonSetting @ (16, 16) 368x64
-  Node @ (16, 29) 166x39
-    Text "Pace" @ (16, 29) 166x20
-    Text "How fast the letters come." @ (16, 51) 166x17
-  Node @ (194, 24) 190x48
-    NeonChoice @ (194, 24) 190x48: [RadioGroup], tab 0
-      ChoiceOption 0 @ (194, 24) 61x48: [RadioButton "SLOW"]
-        Text "SLOW" @ (206, 40) 38x17
-      ChoiceOption 1 @ (259, 24) 61x48: [RadioButton "NORMAL"], checked
-        Text "NORMAL" @ (262, 40) 55x17
-      ChoiceOption 2 @ (324, 24) 61x48: [RadioButton "FAST"]
-        Text "FAST" @ (338, 40) 33x17
+NeonSetting @ (16, 16) 368x72
+  Node @ (16, 24) 126x56
+    Text "Pace" @ (16, 24) 126x20
+    Text "How fast the letters come." @ (16, 46) 126x34
+  Node @ (154, 28) 230x48
+    NeonChoice @ (154, 28) 230x48: [RadioGroup], tab 0
+      ChoiceOption 0 @ (154, 28) 74x48: [RadioButton "SLOW"]
+        Text "SLOW" @ (173, 44) 38x17
+      ChoiceOption 1 @ (232, 28) 74x48: [RadioButton "NORMAL"], checked
+        Text "NORMAL" @ (242, 44) 55x17
+      ChoiceOption 2 @ (310, 28) 74x48: [RadioButton "FAST"]
+        Text "FAST" @ (332, 44) 33x17
 
 wide:
 NeonSetting @ (16, 16) 368x111
