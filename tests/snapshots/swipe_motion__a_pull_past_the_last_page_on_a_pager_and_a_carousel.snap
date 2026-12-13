@@ -52,5 +52,5 @@ frame | input      | finger dp | swipe dp/s | way   | page |    pan | edge
    40 |            |       0.0 |          0 | -     |    2 |  2.003 | -
   ... 3 frame(s)
    44 |            |       0.0 |          0 | -     |    2 |  2.002 | -
-  ... 3 frame(s)
-   48 |            |       0.0 |          0 | -     |    2 |  2.000 | -
+  ... 2 frame(s)
+   47 |            |       0.0 |          0 | -     |    2 |  2.000 | -

@@ -12,7 +12,12 @@ use super::pager::{FLICK_VELOCITY, PageSwipe, Pager, pager_of};
 use crate::overscroll::{Edge, Overscroll};
 
 /// How quickly a carousel's pan settles on a page, per second: a
-/// critically damped spring, there in about a third of a second.
+/// critically damped spring. Let go still, the pan is 95% of the way there
+/// in about 0.4 s, within a dp or two of the page in about 0.6 s, and
+/// settled (see [`Carousel::settled`]) in 0.6 to 0.8 s on a phone-wide
+/// carousel, the more so the further it had to go. Let go of a slow flick, it speeds up
+/// from the finger's speed before it slows (to about 2.5 times it, for a
+/// short flick), never passing the page.
 pub const PAN_RATE: f32 = 11.0;
 
 /// How much of each frame's speed the pan's velocity takes while dragged.
@@ -26,10 +31,15 @@ pub const EDGE_GIVE: f32 = 0.2;
 /// that the page follows.
 const EDGE_STIFFNESS: f32 = 0.5;
 
-/// Within this of a page, in pages, and this slow, in pages a second, the
-/// pan has arrived.
-const ARRIVED: f32 = 1e-3;
-const STILL: f32 = 5e-2;
+/// Within this of a page, in dp, and this slow, in dp a second (half a dp a
+/// frame at 60 fps), the pan has arrived: the step that ends the spring
+/// skips less than half a dp of it.
+const ARRIVED: f32 = 0.5;
+const STILL: f32 = 30.0;
+
+/// The same, in pages, for a carousel not laid out yet (no width).
+const ARRIVED_PAGES: f32 = 1e-3;
+const STILL_PAGES: f32 = 5e-2;
 
 /// Pages in a row, one window of them on show, that a sideways swipe pans
 /// through: the page under the finger follows it one to one, the next one
@@ -131,7 +141,8 @@ impl Carousel {
         self.grabbed.is_some()
     }
 
-    /// Whether the pan is still, on a page.
+    /// Whether the pan is still, on a page: the spring has come within half
+    /// a dp of it, slower than half a dp a frame, and stepped onto it.
     pub fn settled(&self) -> bool {
         self.grabbed.is_none() && self.velocity == 0.0 && self.pan.fract() == 0.0
     }
@@ -151,7 +162,7 @@ impl Carousel {
     fn step(&mut self, target: f32, dragged: Option<f32>, width: f32, dt: f32, last: f32) -> f32 {
         let Some(dx) = dragged else {
             self.grabbed = None;
-            self.ease(target, dt);
+            self.ease(target, dt, width);
             return 0.0;
         };
         // Taken where it is, wherever that is: still, or springing.
@@ -166,8 +177,9 @@ impl Carousel {
     }
 
     /// Springs toward `target`, critically damped, from the speed the
-    /// finger left it at, but never past `target`.
-    fn ease(&mut self, target: f32, dt: f32) {
+    /// finger left it at, but never past `target`, across pages `width` dp
+    /// wide.
+    fn ease(&mut self, target: f32, dt: f32, width: f32) {
         let x = self.pan - target;
         // No faster toward the target than lands on it without overshoot.
         let v = if x > 0.0 {
@@ -179,7 +191,12 @@ impl Carousel {
         let decay = (-PAN_RATE * dt).exp();
         let x = (x + c * dt) * decay;
         let v = (v - PAN_RATE * c * dt) * decay;
-        if x.abs() < ARRIVED && v.abs() < STILL {
+        let (arrived, still) = if width >= 1.0 {
+            (ARRIVED / width, STILL / width)
+        } else {
+            (ARRIVED_PAGES, STILL_PAGES)
+        };
+        if x.abs() < arrived && v.abs() < still {
             self.pan = target;
             self.velocity = 0.0;
         } else {
@@ -742,6 +759,42 @@ mod tests {
         back.let_go(400.0, WIDTH, 1.0);
         back.step(0.0, None, WIDTH, DT, 1.0);
         assert!(back.pan() <= 0.0 && back.pan() > pulled, "from past an end");
+    }
+
+    /// Let go anywhere between two pages, still or flicked, the pan settles
+    /// on the page within 0.85 s, and its last step onto it, which ends the
+    /// spring, is under a dp: no jump shows as it comes to rest.
+    #[test]
+    fn let_go_the_pan_settles_soon_without_a_jump() {
+        for (from, velocity) in [
+            (0.05, 0.0),
+            (0.4, 0.0),
+            (0.6, 0.0),
+            (0.95, 0.0),
+            (0.13, 1.5),
+        ] {
+            for target in [0.0, 1.0] {
+                let mut pan = Carousel {
+                    pan: from,
+                    velocity,
+                    ..default()
+                };
+                let mut frames = 0;
+                let mut before = pan.pan();
+                while !pan.settled() {
+                    before = pan.pan();
+                    pan.step(target, None, WIDTH, DT, 1.0);
+                    frames += 1;
+                    assert!(frames < 100, "never settles from {from} to {target}");
+                }
+                assert!(
+                    frames as f32 * DT <= 0.85,
+                    "from {from} to {target}: {frames} frames"
+                );
+                let last = (pan.pan() - before).abs() * WIDTH;
+                assert!(last < 1.0, "from {from} to {target}: last step {last} dp");
+            }
+        }
     }
 
     /// Taken while it springs, the pan stops where it is and follows the

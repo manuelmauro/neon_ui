@@ -38,6 +38,6 @@ frame | input      | finger dp | swipe dp/s |    pan | pan pg/s | page | phase  
    70 |            |       0.0 |          0 |  1.004 |    -0.04 |    1 | spring | -
   ... 4 frame(s)
    75 |            |       0.0 |          0 |  1.002 |    -0.02 |    1 | spring | -
-  ... 2 frame(s)
-   78 |            |       0.0 |          0 |  1.000 |    -0.07 |    1 | rest   | -
-   79 |            |       0.0 |          0 |  1.000 |     0.00 |    1 | rest   | -
+  ... 1 frame(s)
+   77 |            |       0.0 |          0 |  1.000 |    -0.08 |    1 | rest   | -
+   78 |            |       0.0 |          0 |  1.000 |     0.00 |    1 | rest   | -
