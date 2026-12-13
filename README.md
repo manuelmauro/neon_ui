@@ -44,7 +44,10 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   chosen option that opens a popup of them all, placed under or over it
   inside the safe area and scrolling when taller than the room it has;
   touch, mouse and keyboard; drawn over the headless `Dropdown`). Both trigger `ChoiceChanged`, so one swaps
-  for the other.
+  for the other, and an observer may refuse the choice by setting
+  `selected` back. A dropdown's `DropdownOptions` may be replaced while
+  it is open; a choice left past their end moves to the last option and
+  triggers `ChoiceChanged`.
 - `headless`: behaviour without a look, for widgets `bevy_ui_widgets`
   lacks. `Stepper` keeps a whole number within a range, stepped by
   `StepperKey` buttons; it is controlled, triggering `ValueChange<i64>`
@@ -54,9 +57,13 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   it spawns as a UI root over the rest, places under or over itself
   inside the safe area (`DropdownPlacement`) and scrolls; touch, mouse
   and keyboard. It triggers `DropdownPopupSpawned` for a look to fill the
-  popup with `DropdownOption` buttons, and is controlled, triggering
-  `ValueChange<usize>` (`dropdown_self_update` applies it). `HeadlessPlugin`
-  adds them alone.
+  popup with `DropdownOption` buttons, marks the selected one
+  `SelectedOption`, and is controlled, triggering `ValueChange<usize>`
+  (`dropdown_self_update` applies it). Esc closes an open popup and goes
+  no further; a platform Back (Android's) doesn't go through focus, so a
+  game's Back handler asks `OpenDropdowns` first:
+  `if dropdowns.close_all() { return; }`. `HeadlessPlugin` adds them
+  alone.
 - `containers`: `screen_root`, `rule` (a divider), `NeonModal`,
   `NeonHeader` (a caption on the left, anything on the right) and
   `NeonCallout` (a row with a coloured stripe on its left, for cases or

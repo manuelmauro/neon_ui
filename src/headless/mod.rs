@@ -16,8 +16,10 @@
 //!   over the rest of the UI and places by itself (see
 //!   [`DropdownPlacement`]); touch, mouse and keyboard. It spawns the popup
 //!   and triggers [`DropdownPopupSpawned`] for a look to fill it with
-//!   [`DropdownOption`] buttons. It is controlled: a pick triggers a
-//!   `ValueChange<usize>`, which [`dropdown_self_update`] can apply.
+//!   [`DropdownOption`] buttons, marking the selected one with
+//!   [`SelectedOption`]. It is controlled: a pick triggers a
+//!   `ValueChange<usize>`, which [`dropdown_self_update`] can apply. A
+//!   game's Back closes open popups first with [`OpenDropdowns`].
 //!
 //! The keys, steps, dropdowns and options are Bevy
 //! [`Button`](bevy::ui_widgets::Button)s, or anything else that triggers
@@ -31,7 +33,8 @@ mod stepper;
 
 pub use dropdown::{
     DROPDOWN_Z, Dropdown, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
-    DropdownPopupSpawned, DropdownPopups, DropdownSystems, PopupOf, dropdown_self_update,
+    DropdownPopupSpawned, DropdownPopups, DropdownSystems, OpenDropdowns, PopupOf, SelectedOption,
+    dropdown_self_update,
 };
 pub use pager::{PageChanged, PageSwipe, Pager, PagerStep, SWIPE_DISTANCE};
 pub use stepper::{Stepper, StepperKey, stepper_self_update};

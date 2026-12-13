@@ -21,7 +21,7 @@ use bevy::{
 use neon_ui::{
     NeonUiPlugin,
     controls::{ChoiceChanged, DropdownChevron, DropdownLabel, DropdownOptions, NeonDropdown},
-    headless::{DROPDOWN_Z, DropdownOption, DropdownPopup, PopupOf},
+    headless::{DROPDOWN_Z, Dropdown, DropdownOption, DropdownPopup, PopupOf},
     skin::{self, Skin},
     theme,
 };
@@ -98,6 +98,23 @@ fn label(app: &mut App) -> String {
         .unwrap()
         .0
         .clone()
+}
+
+/// The options of the open popup whose mark shows.
+fn marked(app: &mut App) -> Vec<usize> {
+    let world = app.world_mut();
+    let mut nodes = world.query::<&Node>();
+    let mut options = world.query::<(&DropdownOption, &Children)>();
+    let mut marked: Vec<_> = options
+        .iter(world)
+        .filter(|(_, children)| {
+            let mark = nodes.get(world, *children.last().unwrap()).unwrap();
+            mark.display != Display::None
+        })
+        .map(|(option, _)| option.0)
+        .collect();
+    marked.sort_unstable();
+    marked
 }
 
 /// The options shown in the open popup, by index: each one's entity,
@@ -186,6 +203,7 @@ fn a_dropdown_shows_its_choice_and_opens_on_a_tap() {
         .map(|row| row.0)
         .collect();
     assert_eq!(lit, [2]);
+    assert_eq!(marked(&mut app), [2]);
     assert_eq!(focused(&app), Some(rows[2].1));
 
     let world = app.world_mut();
@@ -377,6 +395,17 @@ fn a_locked_dropdown_stays_closed() {
         .set(dropdown, bevy::input_focus::FocusCause::Navigated);
     key(&mut app, window, KeyCode::ArrowDown, Key::ArrowDown);
     assert!(!state(&app, dropdown).open);
+    // Its choice set from code meanwhile, it stays locked.
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .selected = 1;
+    app.update();
+    assert!(
+        app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>()
+    );
 
     app.world_mut()
         .get_mut::<NeonDropdown>(dropdown)
@@ -494,7 +523,8 @@ fn lay_out(app: &mut App, entity: Entity, center: Vec2, size: Vec2, edges: (f32,
 
 /// An open popup is placed under its dropdown, as wide as it, and shows
 /// only once laid out there; the chosen option, out of view in a short
-/// popup, is scrolled into it.
+/// popup, is scrolled into it first. (Under real layout, see
+/// tests/dropdown_layout.rs.)
 #[test]
 fn a_popup_is_placed_by_its_dropdown_and_shows_its_choice() {
     let mut app = app();
@@ -566,13 +596,416 @@ fn a_popup_is_placed_by_its_dropdown_and_shows_its_choice() {
         Some(&Visibility::Hidden),
         "placed, not yet laid out there"
     );
-    // The third option's bottom, 157 + 2 × 52 + 48 = 309, is under the
-    // view's, 212 - 5 = 207.
+    assert_eq!(app.world().get::<ScrollPosition>(frame).unwrap().y, 0.0);
+
+    // Laid out there (by hand, as before: 60 dp tall), it scrolls, and
+    // stays hidden until the scroll is laid out too. The third option's
+    // bottom, 157 + 2 × 52 + 48 = 309, is under the view's, 212 - 5 = 207.
+    app.update();
     assert_eq!(app.world().get::<ScrollPosition>(frame).unwrap().y, 102.0);
+    assert_eq!(
+        app.world().get::<Visibility>(frame),
+        Some(&Visibility::Hidden)
+    );
 
     app.update();
     assert_eq!(
         app.world().get::<Visibility>(frame),
         Some(&Visibility::Inherited)
     );
+}
+
+/// A game that refuses a pick in its `ChoiceChanged` observer, setting
+/// `selected` back as it would on a `NeonChoice`, keeps its refusal; one
+/// that opens the dropdown again there has it open.
+#[test]
+fn a_refused_pick_stays_refused_and_a_reopen_stays_open() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    app.world_mut().entity_mut(dropdown).observe(
+        |changed: On<ChoiceChanged>, mut dropdowns: Query<&mut NeonDropdown>| {
+            dropdowns.get_mut(changed.entity).unwrap().selected = 2;
+        },
+    );
+    activate(&mut app, dropdown);
+    let first = shown(&mut app)[0].1;
+    activate(&mut app, first);
+    app.update();
+    assert_eq!(app.world().resource::<Chosen>().0, [0], "told");
+    assert_eq!(state(&app, dropdown).selected, 2, "refused");
+    assert_eq!(app.world().get::<Dropdown>(dropdown).unwrap().selected, 2);
+    assert_eq!(label(&mut app), "日本語");
+
+    let mut app = self::app();
+    let (dropdown, _) = languages(&mut app);
+    app.world_mut().entity_mut(dropdown).observe(
+        |changed: On<ChoiceChanged>, mut dropdowns: Query<&mut NeonDropdown>| {
+            dropdowns.get_mut(changed.entity).unwrap().open = true;
+        },
+    );
+    activate(&mut app, dropdown);
+    let first = shown(&mut app)[0].1;
+    activate(&mut app, first);
+    app.update();
+    assert_eq!(state(&app, dropdown).selected, 0);
+    assert!(state(&app, dropdown).open, "opened again");
+    assert!(app.world().get::<Dropdown>(dropdown).unwrap().open);
+    assert_eq!(popups(&mut app), 1);
+}
+
+/// An `InteractionDisabled` the game adds itself stays: at spawn, and on a
+/// live dropdown whose choice is then set from code. Only the one
+/// `disabled` added goes when it is cleared.
+#[test]
+fn a_dropdown_keeps_a_lock_it_did_not_add() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonDropdown { @options: vec!["A".into(), "B".into()] }
+        InteractionDisabled
+    });
+    app.update();
+    app.update();
+    let world = app.world_mut();
+    let dropdown = world
+        .query_filtered::<Entity, With<NeonDropdown>>()
+        .single(world)
+        .unwrap();
+    assert!(
+        app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>()
+    );
+    activate(&mut app, dropdown);
+    assert!(!state(&app, dropdown).open, "locked");
+
+    let mut app = self::app();
+    let (dropdown, _) = languages(&mut app);
+    app.world_mut()
+        .entity_mut(dropdown)
+        .insert(InteractionDisabled);
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .selected = 1;
+    app.update();
+    app.update();
+    assert!(
+        app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>()
+    );
+    // Locked and unlocked by `disabled` meanwhile, it is still the game's.
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .disabled = true;
+    app.update();
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .disabled = false;
+    app.update();
+    assert!(
+        app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>()
+    );
+}
+
+/// Options replaced by fewer, leaving the choice past their end, move it to
+/// the last one, shown on the button, and the game is told, as of a pick.
+#[test]
+fn fewer_options_move_the_choice_to_the_last() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    app.world_mut()
+        .entity_mut(dropdown)
+        .insert(DropdownOptions(vec!["A".into(), "B".into()]));
+    app.update();
+    app.update();
+    assert_eq!(state(&app, dropdown).selected, 1);
+    assert_eq!(app.world().get::<Dropdown>(dropdown).unwrap().selected, 1);
+    assert_eq!(label(&mut app), "B");
+    assert_eq!(app.world().resource::<Chosen>().0, [1]);
+
+    // Opened, the last option is lit and focused.
+    activate(&mut app, dropdown);
+    let rows = shown(&mut app);
+    assert_eq!(rows[1].3, skin::TOGGLE_ON);
+    assert_eq!(focused(&app), Some(rows[1].1));
+}
+
+/// A second pick in the popup a first pick closed, before it goes, is
+/// ignored.
+#[test]
+fn a_closed_popup_takes_no_second_pick() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    activate(&mut app, dropdown);
+    let rows = shown(&mut app);
+    app.world_mut().trigger(Activate { entity: rows[0].1 });
+    app.world_mut().trigger(Activate { entity: rows[1].1 });
+    app.update();
+    assert_eq!(app.world().resource::<Chosen>().0, [0]);
+    assert_eq!(state(&app, dropdown).selected, 0);
+}
+
+/// An open popup follows new options and a choice set from code in
+/// place: the same frame, still shown and scrolled where it was, its rows
+/// relabelled and lit anew.
+#[test]
+fn an_open_popup_follows_changes_in_place() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    activate(&mut app, dropdown);
+    let world = app.world_mut();
+    let frame = world
+        .query_filtered::<Entity, With<DropdownPopup>>()
+        .single(world)
+        .unwrap();
+    *world.get_mut::<Visibility>(frame).unwrap() = Visibility::Inherited;
+    world.get_mut::<ScrollPosition>(frame).unwrap().y = 30.0;
+
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .selected = 0;
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(
+        world
+            .query_filtered::<Entity, With<DropdownPopup>>()
+            .single(world)
+            .unwrap(),
+        frame,
+        "the same frame"
+    );
+    let lit: Vec<_> = shown(&mut app)
+        .iter()
+        .filter(|row| row.3 == skin::TOGGLE_ON)
+        .map(|row| row.0)
+        .collect();
+    assert_eq!(lit, [0]);
+    assert_eq!(marked(&mut app), [0]);
+
+    app.world_mut()
+        .entity_mut(dropdown)
+        .insert(DropdownOptions(vec![
+            "COME IL DISPOSITIVO".into(),
+            "INGLESE".into(),
+            "日本語".into(),
+            "ITALIANO".into(),
+        ]));
+    app.update();
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(
+        world
+            .query_filtered::<Entity, With<DropdownPopup>>()
+            .single(world)
+            .unwrap(),
+        frame,
+        "the same frame"
+    );
+    assert_eq!(
+        app.world().get::<Visibility>(frame),
+        Some(&Visibility::Inherited)
+    );
+    assert_eq!(app.world().get::<ScrollPosition>(frame).unwrap().y, 30.0);
+    let rows = shown(&mut app);
+    let labels: Vec<_> = rows.iter().map(|row| row.2.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["COME IL DISPOSITIVO", "INGLESE", "日本語", "ITALIANO"]
+    );
+    let lit: Vec<_> = rows
+        .iter()
+        .filter(|row| row.3 == skin::TOGGLE_ON)
+        .map(|row| row.0)
+        .collect();
+    assert_eq!(lit, [0]);
+    assert_eq!(marked(&mut app), [0]);
+}
+
+/// A dropdown hidden while open, by an ancestor's `Display::None` or
+/// `Visibility::Hidden`, closes its popup: it neither lingers over what
+/// shows instead nor swallows the next press.
+#[test]
+fn a_hidden_dropdown_closes_its_popup() {
+    let hides: [fn(&mut EntityWorldMut); 2] = [
+        |node: &mut EntityWorldMut| node.get_mut::<Node>().unwrap().display = Display::None,
+        |node: &mut EntityWorldMut| {
+            node.insert(Visibility::Hidden);
+        },
+    ];
+    for hide in hides {
+        let mut app = app();
+        app.world_mut().commands().spawn_scene(bsn! {
+            Node
+            Children [
+                @NeonDropdown { @options: vec!["A".into(), "B".into()] }
+            ]
+        });
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let dropdown = world
+            .query_filtered::<Entity, With<NeonDropdown>>()
+            .single(world)
+            .unwrap();
+        let panel = world.get::<ChildOf>(dropdown).unwrap().parent();
+        activate(&mut app, dropdown);
+        assert_eq!(popups(&mut app), 1);
+        // Shown itself, it stays open.
+        app.world_mut().entity_mut(panel).insert(Visibility::Hidden);
+        app.world_mut()
+            .entity_mut(dropdown)
+            .insert(Visibility::Visible);
+        app.update();
+        app.update();
+        assert!(state(&app, dropdown).open);
+        assert!(app.world().get::<Dropdown>(dropdown).unwrap().open);
+        app.world_mut()
+            .entity_mut(panel)
+            .insert(Visibility::Inherited);
+        app.world_mut()
+            .entity_mut(dropdown)
+            .insert(Visibility::Inherited);
+
+        hide(&mut app.world_mut().entity_mut(panel));
+        app.update();
+        app.update();
+        assert!(!state(&app, dropdown).open);
+        assert_eq!(popups(&mut app), 0);
+    }
+}
+
+/// A popup whose dropdown is laid out to nothing hides, and so takes no
+/// presses, until the dropdown has a size again.
+#[test]
+fn a_popup_hides_while_its_dropdown_has_no_size() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    activate(&mut app, dropdown);
+    let world = app.world_mut();
+    let frame = world
+        .query_filtered::<Entity, With<DropdownPopup>>()
+        .single(world)
+        .unwrap();
+    let area = world.get::<ChildOf>(frame).unwrap().parent();
+    let layer = world.get::<ChildOf>(area).unwrap().parent();
+    let list = world.get::<Children>(frame).unwrap()[0];
+    lay_out(
+        &mut app,
+        area,
+        Vec2::new(200.0, 400.0),
+        Vec2::new(400.0, 800.0),
+        (0.0, 0.0),
+    );
+    lay_out(
+        &mut app,
+        dropdown,
+        Vec2::new(120.0, 124.0),
+        Vec2::new(200.0, 48.0),
+        (1.0, 8.0),
+    );
+    lay_out(
+        &mut app,
+        list,
+        Vec2::new(120.0, 300.0),
+        Vec2::new(190.0, 152.0),
+        (0.0, 0.0),
+    );
+    lay_out(
+        &mut app,
+        frame,
+        Vec2::new(120.0, 238.0),
+        Vec2::new(200.0, 162.0),
+        (1.0, 4.0),
+    );
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(
+        app.world().get::<Visibility>(layer),
+        Some(&Visibility::Inherited)
+    );
+    let placed = app.world().get::<Node>(frame).unwrap().top;
+    lay_out(&mut app, dropdown, Vec2::ZERO, Vec2::ZERO, (0.0, 0.0));
+    app.update();
+    assert_eq!(
+        app.world().get::<Visibility>(layer),
+        Some(&Visibility::Hidden)
+    );
+    assert_eq!(
+        app.world().get::<Node>(frame).unwrap().top,
+        placed,
+        "left where it was"
+    );
+    lay_out(
+        &mut app,
+        dropdown,
+        Vec2::new(120.0, 124.0),
+        Vec2::new(200.0, 48.0),
+        (1.0, 8.0),
+    );
+    app.update();
+    assert_eq!(
+        app.world().get::<Visibility>(layer),
+        Some(&Visibility::Inherited)
+    );
+}
+
+/// Tab in an open popup closes it and moves on from the dropdown to the
+/// next control, as tab navigation would from the dropdown itself.
+#[test]
+fn tab_in_the_popup_moves_on_to_the_next_control() {
+    use bevy::input_focus::tab_navigation::{TabGroup, TabNavigationPlugin};
+    use bevy::window::PrimaryWindow;
+
+    let mut app = app();
+    app.add_plugins(TabNavigationPlugin);
+    let window = app
+        .world_mut()
+        .spawn((Window::default(), PrimaryWindow))
+        .id();
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node
+        TabGroup
+        Children [
+            @NeonDropdown { @options: vec!["A".into(), "B".into()] }
+            Name::new("first")
+            --
+            @NeonDropdown { @options: vec!["C".into(), "D".into()] }
+            Name::new("second")
+        ]
+    });
+    app.update();
+    app.update();
+    let world = app.world_mut();
+    let named = |world: &mut World, name: &str| {
+        world
+            .query::<(Entity, &Name)>()
+            .iter(world)
+            .find(|(_, n)| n.as_str() == name)
+            .unwrap()
+            .0
+    };
+    let first = named(world, "first");
+    let second = named(world, "second");
+    // Tab navigation skips what isn't shown; no visibility runs here.
+    for control in [first, second] {
+        world
+            .entity_mut(control)
+            .insert(InheritedVisibility::VISIBLE);
+    }
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(first, bevy::input_focus::FocusCause::Navigated);
+    key(&mut app, window, KeyCode::ArrowDown, Key::ArrowDown);
+    assert!(state(&app, first).open);
+    key(&mut app, window, KeyCode::Tab, Key::Tab);
+    assert!(!state(&app, first).open);
+    assert_eq!(popups(&mut app), 0);
+    assert_eq!(focused(&app), Some(second));
 }
