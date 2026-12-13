@@ -78,9 +78,11 @@ const STILL_PAGES: f32 = 5e-2;
 ///   key, Back. The pan springs there as after a swipe; as a pager set
 ///   from code, it triggers nothing. [`PagerStep`](super::PagerStep)
 ///   buttons inside it turn it, and trigger `PageChanged`.
-/// - **Focus**: a [`CarouselFocus`] on a page takes the focus when that
-///   page is committed, and as it is spawned on the committed page. A
-///   commit to a page without one takes the focus off a page going away.
+/// - **Focus**: a [`CarouselFocus`] on a page takes the focus once that
+///   page is committed and the pan is half way to it (more than half of
+///   it on show), and as it is spawned on the committed page. Until then
+///   the focus stays where it was. A commit to a page without one takes
+///   the focus off a page going away, as the pan passes half way.
 /// - **Reduced motion**: with [`ReducedMotion`] on, nothing follows the
 ///   finger and the pages cut, and a swipe commits as a pager's does
 ///   (far enough, see [`SwipeThreshold`](super::SwipeThreshold), or
@@ -116,7 +118,8 @@ pub struct Carousel {
     /// Where the pan was when the finger took it, plus the drag that took
     /// it there: the pan is this, less the drag (before the edges resist).
     grabbed: Option<f32>,
-    /// The page committed as of the last frame, for the focus to follow.
+    /// The committed page the focus last went with, for the focus to
+    /// follow the next once the pan is half way to it.
     committed: Option<usize>,
 }
 
@@ -275,7 +278,8 @@ pub struct CarouselPage(pub usize);
 
 /// What takes the focus on a page of a [`Carousel`]: as it is spawned, if
 /// its page is committed (as [`AutoFocus`](bevy::input_focus::AutoFocus)
-/// does), and whenever its page is committed.
+/// does), and whenever its page is committed, once the pan is half way to
+/// it.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct CarouselFocus;
@@ -460,8 +464,9 @@ fn on_committed_pages(
         .all(|(index, carousel)| pagers.get(carousel).is_ok_and(|pager| pager.page == index))
 }
 
-/// Gives the focus to the [`CarouselFocus`] of a page just committed, or
-/// takes it off a page going away; and to one spawned on a committed page.
+/// Gives the focus to the [`CarouselFocus`] of a page committed once the
+/// pan is half way to it, or takes it off a page going away; and to one
+/// spawned on a committed page.
 fn focus_committed(
     mut carousels: Query<(Entity, &mut Carousel)>,
     (pagers, pages, parents): (Query<&Pager>, Query<&CarouselPage>, Query<&ChildOf>),
@@ -480,6 +485,12 @@ fn focus_committed(
             continue;
         }
         let first = carousel.committed.is_none();
+        // The focus goes with a page once it is the nearest the pan, more
+        // than half on show: not while it is still mostly off the
+        // carousel. Cut, or spawned, the pan is on it already.
+        if !first && (carousel.pan - pager.page as f32).abs() > 0.5 {
+            continue;
+        }
         carousel.committed = Some(pager.page);
         if first {
             // Spawned: its targets are new too, and focused below.
