@@ -4,7 +4,7 @@
 use bevy::{
     picking::events::{PointerCancel, PointerDrag, PointerDragEnd},
     prelude::*,
-    ui::UiScale,
+    ui::{InteractionDisabled, UiScale},
     ui_widgets::Activate,
 };
 
@@ -47,7 +47,9 @@ impl Pager {
     }
 }
 
-/// Which way a [`Pager`]'s step turns the page.
+/// Which way a [`Pager`]'s step turns the page. A step that has nowhere to
+/// turn (back on the first page, on on the last) is disabled
+/// (`InteractionDisabled`), and enabled again once it has.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub enum PagerStep {
@@ -72,6 +74,35 @@ fn turn(entity: Entity, step: PagerStep, pagers: &mut Query<&mut Pager>, command
     if page != pager.page {
         pager.page = page;
         commands.trigger(PageChanged { entity, page });
+    }
+}
+
+/// Disables each step of a new or changed pager that has nowhere to turn,
+/// and enables the others, as a stepper's keys at the ends of its range;
+/// and a step spawned into a pager (a page built again) as it comes.
+pub(super) fn disable_pager_steps(
+    steps: Query<(Entity, Ref<PagerStep>, Has<InteractionDisabled>)>,
+    parents: Query<&ChildOf>,
+    pagers: Query<Ref<Pager>>,
+    mut commands: Commands,
+) {
+    for (entity, step, disabled) in &steps {
+        // The pager the step turns: the nearest around it.
+        let Some(pager) = parents
+            .iter_ancestors(entity)
+            .find_map(|ancestor| pagers.get(ancestor).ok())
+        else {
+            continue;
+        };
+        if !pager.is_changed() && !step.is_added() {
+            continue;
+        }
+        let nowhere = pager.turned(*step) == pager.page;
+        if nowhere && !disabled {
+            commands.entity(entity).try_insert(InteractionDisabled);
+        } else if !nowhere && disabled {
+            commands.entity(entity).try_remove::<InteractionDisabled>();
+        }
     }
 }
 

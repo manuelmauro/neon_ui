@@ -81,7 +81,10 @@ impl Plugin for HeadlessPlugin {
                     .chain()
                     .after(bevy::picking::PickingSystems::Last),
             )
-            .add_systems(Update, stepper::disable_stepper_keys);
+            .add_systems(
+                Update,
+                (stepper::disable_stepper_keys, pager::disable_pager_steps),
+            );
         dropdown::plugin(app);
         carousel::plugin(app);
     }

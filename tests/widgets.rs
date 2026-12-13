@@ -366,6 +366,45 @@ fn a_pager_turns_within_its_pages() {
     assert_eq!(app.world().get::<Text>(label).unwrap().0, "2 / 2");
 }
 
+/// The steps that are disabled, as a stepper's keys at its ends.
+fn disabled_steps(app: &mut App) -> Vec<PagerStep> {
+    app.world_mut()
+        .query_filtered::<&PagerStep, With<InteractionDisabled>>()
+        .iter(app.world())
+        .copied()
+        .collect()
+}
+
+/// A pager's step with nowhere to turn is disabled: back on the first
+/// page, on on the last, both with a single page.
+#[test]
+fn a_pagers_steps_are_off_at_its_ends() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonPager
+        Pager { pages: 3 }
+    });
+    app.update();
+    app.update();
+    assert_eq!(disabled_steps(&mut app), vec![PagerStep::Previous]);
+    let pager = find::<NeonPager>(&mut app);
+    app.world_mut().get_mut::<Pager>(pager).unwrap().page = 1;
+    app.update();
+    app.update();
+    assert_eq!(disabled_steps(&mut app), vec![]);
+    app.world_mut().get_mut::<Pager>(pager).unwrap().page = 2;
+    app.update();
+    app.update();
+    assert_eq!(disabled_steps(&mut app), vec![PagerStep::Next]);
+    app.world_mut().get_mut::<Pager>(pager).unwrap().pages = 1;
+    app.world_mut().get_mut::<Pager>(pager).unwrap().page = 0;
+    app.update();
+    app.update();
+    let mut both = disabled_steps(&mut app);
+    both.sort_by_key(|step| *step as u8);
+    assert_eq!(both, vec![PagerStep::Previous, PagerStep::Next]);
+}
+
 fn rows(app: &mut App) -> usize {
     app.world_mut()
         .query_filtered::<(), With<TableRow>>()
