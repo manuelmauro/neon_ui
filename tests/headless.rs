@@ -647,6 +647,8 @@ fn a_new_selection_shows_in_the_open_popup() {
     assert_eq!(options(&mut app), rows);
     assert_eq!(marked(&mut app), [2]);
     assert_eq!(focused(&app), Some(rows[0]));
+    app.update();
+    assert_eq!(marked(&mut app), [2], "and stays");
     assert_eq!(app.world().resource::<Dropped>().filled, [0], "filled once");
 }
 
@@ -676,6 +678,40 @@ fn back_can_close_the_open_popups_first() {
     assert_eq!(focused(&app), Some(dropdown));
     app.world_mut().run_system(back).unwrap();
     assert_eq!(app.world().resource::<Closed>().0, [true, false]);
+}
+
+/// A press on an option focuses it; one on the popup off the options, with
+/// focus outside it, puts focus on the selected option, or on the first
+/// with none such.
+#[test]
+fn a_press_in_a_popup_puts_focus_on_an_option() {
+    let (mut app, dropdown, _) = pointer_focus_app();
+    trigger(&mut app, dropdown);
+    let rows = options(&mut app);
+    pointer_press(&mut app, rows[0]);
+    assert_eq!(focused(&app), Some(rows[0]));
+
+    let world = app.world_mut();
+    let frame = world
+        .query_filtered::<Entity, With<DropdownPopup>>()
+        .single(world)
+        .unwrap();
+    pointer_press(&mut app, frame);
+    assert_eq!(focused(&app), Some(rows[0]), "kept where it was");
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(dropdown, FocusCause::Navigated);
+    pointer_press(&mut app, frame);
+    assert_eq!(focused(&app), Some(rows[1]), "the selected one");
+
+    app.world_mut()
+        .get_mut::<Dropdown>(dropdown)
+        .unwrap()
+        .selected = 7;
+    app.world_mut().resource_mut::<InputFocus>().clear();
+    pointer_press(&mut app, frame);
+    assert_eq!(focused(&app), Some(rows[0]), "the first");
+    assert!(dropdown_state(&app, dropdown).open);
 }
 
 /// To assistive technology a dropdown is a combo box, collapsed, and

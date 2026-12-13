@@ -380,15 +380,15 @@ fn keep_focus_in_popup(
     }
 }
 
-/// The option `index` of the popup `layer`, or its first one if it has no
-/// such option.
+/// The option `index` of the popup `layer`, or its first one (as laid
+/// out) if it has no such option.
 fn row_for(
     layer: Entity,
     index: usize,
     children: &Query<&Children>,
     index_of: impl Fn(Entity) -> Option<usize>,
 ) -> Option<Entity> {
-    let mut first: Option<(usize, Entity)> = None;
+    let mut first = None;
     for e in children.iter_descendants(layer) {
         let Some(option) = index_of(e) else {
             continue;
@@ -396,11 +396,9 @@ fn row_for(
         if option == index {
             return Some(e);
         }
-        if first.is_none_or(|(i, _)| option < i) {
-            first = Some((option, e));
-        }
+        first.get_or_insert(e);
     }
-    first.map(|(_, e)| e)
+    first
 }
 
 /// An entity that loses its [`Dropdown`] loses its popup too.

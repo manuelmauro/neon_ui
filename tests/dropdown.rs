@@ -100,6 +100,23 @@ fn label(app: &mut App) -> String {
         .clone()
 }
 
+/// The options of the open popup whose mark shows.
+fn marked(app: &mut App) -> Vec<usize> {
+    let world = app.world_mut();
+    let mut nodes = world.query::<&Node>();
+    let mut options = world.query::<(&DropdownOption, &Children)>();
+    let mut marked: Vec<_> = options
+        .iter(world)
+        .filter(|(_, children)| {
+            let mark = nodes.get(world, *children.last().unwrap()).unwrap();
+            mark.display != Display::None
+        })
+        .map(|(option, _)| option.0)
+        .collect();
+    marked.sort_unstable();
+    marked
+}
+
 /// The options shown in the open popup, by index: each one's entity,
 /// label and skin.
 fn shown(app: &mut App) -> Vec<(usize, Entity, String, Skin)> {
@@ -186,6 +203,7 @@ fn a_dropdown_shows_its_choice_and_opens_on_a_tap() {
         .map(|row| row.0)
         .collect();
     assert_eq!(lit, [2]);
+    assert_eq!(marked(&mut app), [2]);
     assert_eq!(focused(&app), Some(rows[2].1));
 
     let world = app.world_mut();
@@ -377,6 +395,17 @@ fn a_locked_dropdown_stays_closed() {
         .set(dropdown, bevy::input_focus::FocusCause::Navigated);
     key(&mut app, window, KeyCode::ArrowDown, Key::ArrowDown);
     assert!(!state(&app, dropdown).open);
+    // Its choice set from code meanwhile, it stays locked.
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .selected = 1;
+    app.update();
+    assert!(
+        app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>()
+    );
 
     app.world_mut()
         .get_mut::<NeonDropdown>(dropdown)
@@ -757,6 +786,7 @@ fn an_open_popup_follows_changes_in_place() {
         .map(|row| row.0)
         .collect();
     assert_eq!(lit, [0]);
+    assert_eq!(marked(&mut app), [0]);
 
     app.world_mut()
         .entity_mut(dropdown)
@@ -794,6 +824,7 @@ fn an_open_popup_follows_changes_in_place() {
         .map(|row| row.0)
         .collect();
     assert_eq!(lit, [0]);
+    assert_eq!(marked(&mut app), [0]);
 }
 
 /// A dropdown hidden while open, by an ancestor's `Display::None` or
@@ -825,6 +856,22 @@ fn a_hidden_dropdown_closes_its_popup() {
         let panel = world.get::<ChildOf>(dropdown).unwrap().parent();
         activate(&mut app, dropdown);
         assert_eq!(popups(&mut app), 1);
+        // Shown itself, it stays open.
+        app.world_mut().entity_mut(panel).insert(Visibility::Hidden);
+        app.world_mut()
+            .entity_mut(dropdown)
+            .insert(Visibility::Visible);
+        app.update();
+        app.update();
+        assert!(state(&app, dropdown).open);
+        assert!(app.world().get::<Dropdown>(dropdown).unwrap().open);
+        app.world_mut()
+            .entity_mut(panel)
+            .insert(Visibility::Inherited);
+        app.world_mut()
+            .entity_mut(dropdown)
+            .insert(Visibility::Inherited);
+
         hide(&mut app.world_mut().entity_mut(panel));
         app.update();
         app.update();
@@ -883,11 +930,17 @@ fn a_popup_hides_while_its_dropdown_has_no_size() {
         app.world().get::<Visibility>(layer),
         Some(&Visibility::Inherited)
     );
+    let placed = app.world().get::<Node>(frame).unwrap().top;
     lay_out(&mut app, dropdown, Vec2::ZERO, Vec2::ZERO, (0.0, 0.0));
     app.update();
     assert_eq!(
         app.world().get::<Visibility>(layer),
         Some(&Visibility::Hidden)
+    );
+    assert_eq!(
+        app.world().get::<Node>(frame).unwrap().top,
+        placed,
+        "left where it was"
     );
     lay_out(
         &mut app,
