@@ -27,6 +27,7 @@
 //!   to, and a bounded fallback scale for very narrow windows.
 //! - [`tokens`]: the mobile-first spacing, touch targets and type scale,
 //!   and the player's [`TextScale`](tokens::TextScale).
+//! - [`a11y`]: names controls to screen readers by what they say.
 //! - [`color`]: compositing and WCAG contrast, for palettes and their tests.
 //!
 //! A kit adds [`HeadlessUiPlugin`] (it may be added more than once: each
@@ -35,6 +36,7 @@
 
 use bevy::prelude::*;
 
+pub mod a11y;
 pub mod anim;
 pub mod children;
 pub mod color;
@@ -72,6 +74,7 @@ impl Plugin for HeadlessUiPlugin {
             .register_type::<paint::OwnTextColor>()
             .register_type::<paint::InkIcon>()
             .register_type::<paint::InkMark>()
+            .register_type::<a11y::Names>()
             .add_systems(
                 PreUpdate,
                 tokens::apply_text_scale.run_if(resource_changed::<tokens::TextScale>),
@@ -100,6 +103,7 @@ impl Plugin for HeadlessUiPlugin {
                         .chain()
                         .in_set(InteractionSystems::States),
                     paint::paint_newcomers.in_set(InteractionSystems::Newcomers),
+                    a11y::name_controls.in_set(a11y::NamingSystems),
                 ),
             )
             .add_plugins((
