@@ -1,0 +1,42 @@
+---
+source: tests/carousel_motion.rs
+expression: "trace(&mut app, carousel, &steps, 5)"
+---
+frame | input      | finger dp | swipe dp/s |    pan | pan pg/s | page | phase  | edge
+    1 | move 8.0   |       8.0 |          0 |  0.000 |     0.00 |    0 | drag   | -
+    2 | move 5.0   |      13.0 |        300 | -0.006 |    -0.37 |    0 | drag   | L5.0
+  ... 2 frame(s)
+    5 | move 5.0   |      28.0 |        300 | -0.024 |    -0.34 |    0 | drag   | L20.0
+  ... 4 frame(s)
+   10 | move 5.0   |      53.0 |        300 | -0.049 |    -0.29 |    0 | drag   | L45.0
+  ... 4 frame(s)
+   15 | move 5.0   |      78.0 |        300 | -0.071 |    -0.25 |    0 | drag   | L70.0
+  ... 4 frame(s)
+   20 | move 5.0   |     103.0 |        300 | -0.090 |    -0.21 |    0 | drag   | L95.0
+  ... 4 frame(s)
+   25 | move 5.0   |     128.0 |        300 | -0.106 |    -0.18 |    0 | drag   | L120.0
+  ... 4 frame(s)
+   30 | move 5.0   |     153.0 |        300 | -0.119 |    -0.15 |    0 | drag   | L145.0
+  ... 4 frame(s)
+   35 | move 5.0   |     178.0 |        300 | -0.131 |    -0.13 |    0 | drag   | L170.0
+  ... 4 frame(s)
+   40 | move 5.0   |     203.0 |        300 | -0.141 |    -0.11 |    0 | drag   | L195.0
+   41 | move 5.0   |     208.0 |        300 | -0.143 |    -0.11 |    0 | drag   | L200.0
+   42 | lift       |       0.0 |          0 | -0.141 |     0.13 |    0 | spring | -
+  ... 2 frame(s)
+   45 |            |       0.0 |          0 | -0.119 |     0.53 |    0 | spring | -
+  ... 4 frame(s)
+   50 |            |       0.0 |          0 | -0.073 |     0.51 |    0 | spring | -
+  ... 4 frame(s)
+   55 |            |       0.0 |          0 | -0.039 |     0.33 |    0 | spring | -
+  ... 4 frame(s)
+   60 |            |       0.0 |          0 | -0.020 |     0.18 |    0 | spring | -
+  ... 4 frame(s)
+   65 |            |       0.0 |          0 | -0.009 |     0.09 |    0 | spring | -
+  ... 4 frame(s)
+   70 |            |       0.0 |          0 | -0.004 |     0.04 |    0 | spring | -
+  ... 4 frame(s)
+   75 |            |       0.0 |          0 | -0.002 |     0.02 |    0 | spring | -
+  ... 4 frame(s)
+   80 |            |       0.0 |          0 |  0.000 |     0.06 |    0 | rest   | -
+   81 |            |       0.0 |          0 |  0.000 |     0.00 |    0 | rest   | -

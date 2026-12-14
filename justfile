@@ -15,9 +15,15 @@ fmt:
 clippy:
     cargo clippy --all-targets -- -D warnings
 
-# Run the tests
+# Run the tests. A snapshot that doesn't match fails, and nothing is
+# written: `just snapshots` to see and take the change.
 test:
-    cargo test
+    INSTA_UPDATE=no cargo test
+
+# Run the tests, and review each changed snapshot (`tests/snapshots/`):
+# needs `cargo install cargo-insta`
+snapshots:
+    cargo insta test --review
 
 # Everything CI checks
 ci: fmt-check clippy test

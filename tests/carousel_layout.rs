@@ -1,12 +1,13 @@
 //! The carousel under Bevy's real UI layout, in a window: where its pages
 //! end up, and how tall it is, are what layout makes of them.
 
-use std::time::Duration;
+use std::{fmt::Write, time::Duration};
 
 use bevy::{
     camera::{CameraPlugin, RenderTargetInfo},
     input::InputPlugin,
-    input_focus::InputFocusPlugin,
+    input_focus::{InputFocus, InputFocusPlugin, tab_navigation::TabGroup},
+    picking::Pickable,
     prelude::*,
     scene::ScenePlugin,
     time::TimeUpdateStrategy,
@@ -15,7 +16,7 @@ use bevy::{
 };
 use neon_ui::{
     NeonUiPlugin,
-    headless::{Carousel, CarouselPage, PageSwipe, Pager},
+    headless::{Carousel, CarouselFocus, CarouselPage, CarouselShield, PageSwipe, Pager},
 };
 
 /// An app laying out its UI in a 400 × 300 dp window at scale 2.
@@ -148,4 +149,92 @@ fn the_pages_lie_side_by_side_along_the_pan() {
     }
     let frame_now = rect(&app, carousel);
     assert_eq!(frame_now, frame, "the carousel itself stays put");
+}
+
+/// The carousel's tree, one entity a line, indented by depth: what it is,
+/// where layout put it, and what the carousel made of it (shown, taking
+/// taps, in the tab order). No entity ids, so it reads the same each run.
+fn tree(app: &App, carousel: Entity) -> String {
+    fn walk(app: &App, entity: Entity, depth: usize, out: &mut String) {
+        let world = app.world();
+        let e = world.entity(entity);
+        let what = if let Some(pager) = e.get::<Pager>() {
+            format!("Carousel page {} of {}", pager.page, pager.pages)
+        } else if let Some(page) = e.get::<CarouselPage>() {
+            format!("CarouselPage({})", page.0)
+        } else if e.contains::<CarouselShield>() {
+            "CarouselShield".to_owned()
+        } else {
+            "Node".to_owned()
+        };
+        let at = rect(app, entity);
+        let mut notes = Vec::new();
+        if e.get::<Visibility>() == Some(&Visibility::Hidden) {
+            notes.push("hidden");
+        }
+        if e.contains::<CarouselShield>() {
+            notes.push(match e.get::<Pickable>() {
+                Some(&Pickable::IGNORE) => "lets taps through",
+                _ => "takes taps",
+            });
+        }
+        if e.contains::<CarouselPage>() && e.get::<TabGroup>().is_some_and(|tabs| tabs.modal) {
+            notes.push("out of the tab order");
+        }
+        if e.contains::<CarouselFocus>() {
+            notes.push("focus target");
+        }
+        if world.resource::<InputFocus>().get() == Some(entity) {
+            notes.push("focused");
+        }
+        writeln!(
+            out,
+            "{:indent$}{what} @ ({}, {}) {}x{}{}{}",
+            "",
+            at.min.x.round(),
+            at.min.y.round(),
+            at.width().round(),
+            at.height().round(),
+            if notes.is_empty() { "" } else { ": " },
+            notes.join(", "),
+            indent = depth * 2,
+        )
+        .unwrap();
+        for &child in e.get::<Children>().into_iter().flatten() {
+            walk(app, child, depth + 1, out);
+        }
+    }
+    let mut out = String::new();
+    walk(app, carousel, 0, &mut out);
+    out
+}
+
+/// The carousel's tree at rest on its first page, and on its way to the
+/// second: where each page lies, which shows, and which takes input.
+#[test]
+fn the_tree_at_rest_and_panning() {
+    let mut app = app();
+    let (carousel, pages) = carousel(&mut app);
+    let world = app.world();
+    let content = world
+        .get::<Children>(pages[1])
+        .unwrap()
+        .iter()
+        .find(|&kid| !world.entity(kid).contains::<CarouselShield>())
+        .unwrap();
+    app.world_mut().entity_mut(content).insert(CarouselFocus);
+    app.update();
+    let mut both = format!("at rest:\n{}", tree(&app, carousel));
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
+    for _ in 0..6 {
+        app.update();
+    }
+    let pan = app.world().get::<Carousel>(carousel).unwrap().pan();
+    write!(
+        both,
+        "\n6 frames toward page 1, pan {pan:.3}:\n{}",
+        tree(&app, carousel)
+    )
+    .unwrap();
+    insta::assert_snapshot!(both);
 }

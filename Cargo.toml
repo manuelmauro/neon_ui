@@ -31,3 +31,6 @@ accesskit = "0.24"
 # The safe area on iOS is read from winit's window.
 [target.'cfg(target_os = "ios")'.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["bevy_winit"] }
+
+[dev-dependencies]
+insta = "1.49.0"
