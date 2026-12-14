@@ -47,9 +47,8 @@ behaviour in bevy_ui_widgets, look in the kit.
 
 ## Decision
 
-The repository is a Cargo workspace of `headless_ui` and `neon_ui`;
-pastel_ui lives in its own repository and depends on `headless_ui` from
-here by git revision:
+The repository, renamed `ui_kits` from `neon_ui`, is a Cargo workspace of
+three crates and a showcase:
 
 - **headless_ui** holds everything that doesn't depend on a look: the
   headless widgets (now including `Choice`), `scroll`, `overscroll`,
@@ -73,7 +72,14 @@ here by git revision:
   same control conventions (state on the headless part, patched:
   `Choice { selected: 1 }`, `Pager { pages: 4 }`), so a game thinks of
   them alike.
-- The crates' tests run headless with only their own Bevy features.
+- The kits' tests run headless with only the kits' own Bevy features; the
+  showcase, which needs rendering, is left out of the workspace's default
+  members.
+- The core stays in this repository, with both kits, while its interface
+  still changes: one pull request changes the core and both kits, guarded
+  by all of their tests. It moves to a repository of its own once that
+  interface settles, a third kit or a game uses it directly, or it is
+  published.
 
 ## Consequences
 
@@ -96,5 +102,5 @@ here by git revision:
   little duplication in each kit's easing system.
 - A game should add one kit's plugin group: both add Bevy's tab navigation
   and cursor icon plugins, which Bevy refuses twice.
-- The repository keeps its name, neon_ui, though it now holds more than
-  one kit; renaming it is left for when the API settles.
+- The repository is renamed `ui_kits`; GitHub redirects the old URL, so
+  games' dependencies on `github.com/manuelmauro/neon_ui` keep resolving.

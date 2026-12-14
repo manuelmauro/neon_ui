@@ -1,8 +1,7 @@
 # headless_ui
 
 Behaviour without a look, shared by the Bevy UI kits built on it
-([`neon_ui`](../neon_ui),
-[`pastel_ui`](https://github.com/manuelmauro/pastel_ui)). It knows no
+([`neon_ui`](../neon_ui), [`pastel_ui`](../pastel_ui)). It knows no
 palette, skin or face; see `src/lib.rs` for the modules, and
 [the ADR](../../docs/adr/shared-headless-core.md) for where the line runs.
 

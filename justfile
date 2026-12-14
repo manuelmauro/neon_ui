@@ -1,3 +1,7 @@
+# The kits' crates, for the recipes that name them: the showcase needs a
+# window and rendering, so it is left out
+kits := "-p headless_ui -p neon_ui -p pastel_ui"
+
 # List available recipes
 default:
     @just --list
@@ -10,15 +14,17 @@ fmt-check:
 fmt:
     cargo fmt --all
 
-# Run clippy on every crate: they build with only their own Bevy features,
-# so they must not lean on ones a game turns on
+# Run clippy on the kits, then on the showcase: the kits build with only
+# their own Bevy features (the default members leave the showcase out), so
+# they must not lean on ones a game turns on
 clippy:
-    cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy --all-targets -- -D warnings
+    cargo clippy -p showcase -- -D warnings
 
-# Run the tests of every crate. A snapshot that doesn't match fails, and nothing is
+# Run the kits' tests. A snapshot that doesn't match fails, and nothing is
 # written: `just snapshots` to see and take the change.
 test:
-    INSTA_UPDATE=no cargo test --workspace
+    INSTA_UPDATE=no cargo test
 
 # Run the tests, and review each changed snapshot (`tests/snapshots/`):
 # needs `cargo install cargo-insta`
@@ -33,8 +39,24 @@ ci: fmt-check clippy test
 mutants-diff:
     @mkdir -p target
     git diff origin/main... > target/mutants.diff
-    cargo mutants --workspace --in-diff target/mutants.diff
+    cargo mutants {{kits}} --in-diff target/mutants.diff
 
 # The full mutation sweep: every survivor is a behaviour no test pins
 mutants:
-    cargo mutants --workspace
+    cargo mutants {{kits}}
+
+# Look at a kit's showcase screen (pastel or neon; needs a window)
+showcase kit="pastel":
+    cargo run -p showcase -- {{kit}}
+
+# Build the showcase for the web into target/web (needs wasm-bindgen-cli,
+# the version in Cargo.lock)
+web:
+    cargo build -p showcase --target wasm32-unknown-unknown
+    wasm-bindgen --target web --no-typescript --out-dir target/web --out-name showcase target/wasm32-unknown-unknown/debug/showcase.wasm
+    cp web/index.html target/web/
+
+# Screenshot a kit's showcase in headless Chrome, at 2× on a phone-width
+# page tall enough for the whole screen: `just screenshot neon`
+screenshot kit="pastel" out="target/web/showcase.png" height="1080": web
+    scripts/screenshot.sh {{kit}} {{out}} {{height}}

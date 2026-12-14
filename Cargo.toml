@@ -1,30 +1,36 @@
-# A UI kit for Bevy games over a headless core other kits share:
+# UI kits for Bevy games over one headless core:
 #
 # - `headless_ui`: behaviour without a look (scrolling, swipes, pagers,
 #   carousels, dropdowns, steppers, fades, focus, safe area, interaction
 #   states, the mobile-first tokens). Knows nothing of any palette.
 # - `neon_ui`: neon over deep space.
-#
-# pastel_ui (github.com/manuelmauro/pastel_ui) is another kit over
-# `headless_ui`, depending on it from here by git revision.
+# - `pastel_ui`: pastel paper, calligraphy and patterns.
+# - `showcase`: the same screen in each kit, to look at.
 #
 # Games depend on a kit by git revision and Cargo finds it by name in this
 # workspace: `neon_ui = { git = "...", rev = "..." }` keeps working.
 [workspace]
 resolver = "3"
-members = ["crates/headless_ui", "crates/neon_ui"]
+members = ["crates/headless_ui", "crates/neon_ui", "crates/pastel_ui", "crates/showcase"]
+# The showcase turns all of Bevy's features on (a window, rendering), and
+# Cargo adds features up across what it builds together: leave it out of
+# plain `cargo test` and `cargo clippy`, so the kits are checked with their
+# own features alone. Build it with `-p showcase`.
+default-members = ["crates/headless_ui", "crates/neon_ui", "crates/pastel_ui"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/manuelmauro/neon_ui"
+repository = "https://github.com/manuelmauro/ui_kits"
 # Not on crates.io yet: games depend on the kits by git revision until
 # their API settles.
 publish = false
 
 [workspace.dependencies]
 headless_ui = { path = "crates/headless_ui" }
+neon_ui = { path = "crates/neon_ui" }
+pastel_ui = { path = "crates/pastel_ui" }
 # Only what the kits themselves use, so they never turn features on for a
 # game (Cargo features add up across a build). Rendering is the game's
 # choice.
