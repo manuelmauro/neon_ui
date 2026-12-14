@@ -12,7 +12,7 @@ use bevy::{
 use neon_ui::{
     NeonUiPlugin,
     containers::{self, NeonCallout, NeonHeader, NeonModal, NeonSetting},
-    controls::{ChoiceOption, NeonChoice, NeonTextButton},
+    controls::{Choice, ChoiceOption, NeonChoice, NeonTextButton},
     theme,
 };
 use support::Line;
@@ -99,7 +99,7 @@ fn settings_narrow_and_wide() {
         let mut app = app();
         let control = bsn_list! {
             @NeonChoice { @options: vec!["SLOW".into(), "NORMAL".into(), "FAST".into()] }
-            NeonChoice { selected: 1 }
+            Choice { selected: 1 }
         };
         app.world_mut().commands().spawn_scene(bsn! {
             Node { width: percent(100), flex_direction: FlexDirection::Column, padding: UiRect::all(px(16)) }

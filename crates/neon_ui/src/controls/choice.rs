@@ -5,10 +5,12 @@ use bevy::{
     input_focus::tab_navigation::TabIndex,
     picking::{cursor::EntityCursor, hover::Hovered},
     prelude::*,
-    ui::{Checked, InteractionDisabled},
-    ui_widgets::{RadioButton, RadioGroup, ValueChange},
+    ui::Checked,
+    ui_widgets::RadioButton,
     window::SystemCursorIcon,
 };
+
+pub use headless_ui::headless::{Choice, ChoiceChanged, ChoiceOption};
 
 use super::Names;
 use crate::{
@@ -26,28 +28,24 @@ use crate::{
 /// each other, and never narrower than the widest label needs: a choice
 /// given no width is as wide as that makes it.
 ///
+/// Its state is the headless [`Choice`] it comes with, which you patch.
 /// Tapping an option chooses it and triggers a [`ChoiceChanged`] on the
 /// choice; arrow keys move the choice while it has focus. Setting
-/// [`NeonChoice::selected`] from code moves the light but triggers
-/// nothing.
+/// [`Choice::selected`] from code moves the light but triggers nothing;
+/// a [`Choice::disabled`] choice is locked, its options dimmed, the chosen
+/// one still lit.
 ///
 /// ```ignore
 /// bsn! {
 ///     @NeonChoice { @options: vec!["OFF".into(), "ON".into()] }
-///     NeonChoice { selected: 1 }
+///     Choice { selected: 1 }
 ///     on(|changed: On<ChoiceChanged>| info!("chose {}", changed.index))
 /// }
 /// ```
 #[derive(SceneComponent, Clone, Debug, Default, PartialEq, Reflect)]
 #[scene(NeonChoiceProps)]
 #[reflect(Component, Clone, Default)]
-pub struct NeonChoice {
-    /// The index of the chosen option.
-    pub selected: usize,
-    /// Whether the choice is locked: its options take no taps or keys,
-    /// and show dimmed, the chosen one still lit.
-    pub disabled: bool,
-}
+pub struct NeonChoice;
 
 /// Props of a [`NeonChoice`].
 #[derive(Default)]
@@ -61,21 +59,6 @@ pub struct NeonChoiceProps {
     /// Whether the options stack, each a full-width row with its details on
     /// the right, rather than sit side by side.
     pub stacked: bool,
-}
-
-/// An option of a [`NeonChoice`], by its index.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
-#[reflect(Component, Clone, Default)]
-pub struct ChoiceOption(pub usize);
-
-/// The player chose another option of a [`NeonChoice`] or a
-/// [`NeonDropdown`](super::NeonDropdown).
-#[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ChoiceChanged {
-    /// The choice or dropdown.
-    pub entity: Entity,
-    /// The option chosen.
-    pub index: usize,
 }
 
 impl NeonChoice {
@@ -132,11 +115,10 @@ impl NeonChoice {
             .collect();
         bsn! {
             NeonChoice
-            RadioGroup
+            Choice
             // The group takes focus, and arrow keys move the choice.
             TabIndex(0)
             FocusIndicator
-            on(choose)
             // Side by side, options are columns of a grid, as wide as each
             // other and as the widest label needs: they share a width given
             // to the choice, and size it when none is.
@@ -150,52 +132,6 @@ impl NeonChoice {
                 align_items: AlignItems::Stretch,
             }
             Children [ {options} ]
-        }
-    }
-}
-
-/// Chooses the option the group reports, and tells the game.
-fn choose(
-    change: On<ValueChange<Entity>>,
-    mut choices: Query<&mut NeonChoice>,
-    options: Query<&ChoiceOption>,
-    mut commands: Commands,
-) {
-    let (Ok(mut choice), Ok(option)) = (choices.get_mut(change.source), options.get(change.value))
-    else {
-        return;
-    };
-    if !choice.disabled && choice.selected != option.0 {
-        choice.selected = option.0;
-        commands.trigger(ChoiceChanged {
-            entity: change.source,
-            index: option.0,
-        });
-    }
-}
-
-/// Lights the chosen option of every new or changed choice.
-pub(super) fn light_choices(
-    choices: Query<(&NeonChoice, &Children), Changed<NeonChoice>>,
-    options: Query<(&ChoiceOption, Has<Checked>, Has<InteractionDisabled>)>,
-    mut commands: Commands,
-) {
-    for (choice, children) in &choices {
-        for &child in children {
-            let Ok((option, checked, disabled)) = options.get(child) else {
-                continue;
-            };
-            let chosen = option.0 == choice.selected;
-            if chosen && !checked {
-                commands.entity(child).insert(Checked);
-            } else if !chosen && checked {
-                commands.entity(child).remove::<Checked>();
-            }
-            if choice.disabled && !disabled {
-                commands.entity(child).insert(InteractionDisabled);
-            } else if !choice.disabled && disabled {
-                commands.entity(child).remove::<InteractionDisabled>();
-            }
         }
     }
 }

@@ -1163,13 +1163,13 @@ fn chosen_options(app: &mut App) -> Vec<usize> {
 #[test]
 fn a_choice_lights_and_reports_the_chosen_option() {
     use bevy::ui_widgets::{RadioGroup, ValueChange};
-    use neon_ui::controls::{ChoiceChanged, ChoiceOption, NeonChoice};
+    use neon_ui::controls::{Choice, ChoiceChanged, ChoiceOption, NeonChoice};
 
     let mut app = app();
     app.init_resource::<Chosen>();
     app.world_mut().commands().spawn_scene(bsn! {
         @NeonChoice { @options: vec!["100%".into(), "130%".into(), "160%".into()] }
-        NeonChoice { selected: 1 }
+        Choice { selected: 1 }
         on(|changed: On<ChoiceChanged>, mut chosen: ResMut<Chosen>| chosen.0.push(changed.index))
     });
     app.update();
@@ -1201,14 +1201,11 @@ fn a_choice_lights_and_reports_the_chosen_option() {
     };
     pick(&mut app, third);
     assert_eq!(chosen_options(&mut app), [2]);
-    assert_eq!(app.world().get::<NeonChoice>(group).unwrap().selected, 2);
+    assert_eq!(app.world().get::<Choice>(group).unwrap().selected, 2);
     pick(&mut app, third);
     assert_eq!(app.world().resource::<Chosen>().0, [2], "told once");
 
-    app.world_mut()
-        .get_mut::<NeonChoice>(group)
-        .unwrap()
-        .selected = 0;
+    app.world_mut().get_mut::<Choice>(group).unwrap().selected = 0;
     app.update();
     assert_eq!(chosen_options(&mut app), [0]);
     assert_eq!(
@@ -1294,12 +1291,12 @@ fn a_disabled_choice_keeps_its_choice() {
         ui::{Checked, InteractionDisabled},
         ui_widgets::{RadioGroup, ValueChange},
     };
-    use neon_ui::controls::{ChoiceOption, NeonChoice};
+    use neon_ui::controls::{Choice, ChoiceOption, NeonChoice};
 
     let mut app = app();
     app.world_mut().commands().spawn_scene(bsn! {
         @NeonChoice { @options: vec!["A".into(), "B".into()] }
-        NeonChoice { selected: 1, disabled: true }
+        Choice { selected: 1, disabled: true }
     });
     app.update();
     app.update();
@@ -1328,12 +1325,9 @@ fn a_disabled_choice_keeps_its_choice() {
         is_final: true,
     });
     app.update();
-    assert_eq!(app.world().get::<NeonChoice>(group).unwrap().selected, 1);
+    assert_eq!(app.world().get::<Choice>(group).unwrap().selected, 1);
 
-    app.world_mut()
-        .get_mut::<NeonChoice>(group)
-        .unwrap()
-        .disabled = false;
+    app.world_mut().get_mut::<Choice>(group).unwrap().disabled = false;
     app.update();
     let world = app.world_mut();
     let mut disabled =

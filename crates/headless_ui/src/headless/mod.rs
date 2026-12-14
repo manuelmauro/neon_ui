@@ -22,6 +22,8 @@
 //!   and a [`CarouselFocus`] takes the focus once its page is committed and
 //!   the pan is half way to it.
 //!   With [`ReducedMotion`], which the game sets, it cuts instead.
+//! - [`Choice`]: one of a few options side by side, chosen by tapping
+//!   it, over Bevy's `RadioGroup`; it triggers [`ChoiceChanged`].
 //! - [`Dropdown`]: one of a list of options, picked from a popup it opens
 //!   over the rest of the UI and places by itself (see
 //!   [`DropdownPlacement`]); touch, mouse and keyboard. It spawns the popup
@@ -39,6 +41,7 @@
 use bevy::prelude::*;
 
 mod carousel;
+mod choice;
 mod dropdown;
 mod pager;
 mod stepper;
@@ -47,6 +50,7 @@ pub use carousel::{
     Carousel, CarouselFocus, CarouselPage, CarouselShield, CarouselSystems, EDGE_GIVE, PAN_RATE,
     ReducedMotion,
 };
+pub use choice::{Choice, ChoiceChanged, ChoiceOption};
 pub use dropdown::{
     DROPDOWN_Z, Dropdown, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
     DropdownPopupSpawned, DropdownPopups, DropdownSystems, OpenDropdowns, PopupOf, SelectedOption,
@@ -64,7 +68,10 @@ pub struct HeadlessPlugin;
 
 impl Plugin for HeadlessPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<Stepper>()
+        app.register_type::<Choice>()
+            .register_type::<ChoiceOption>()
+            .add_observer(choice::choose)
+            .register_type::<Stepper>()
             .register_type::<StepperKey>()
             .register_type::<Pager>()
             .register_type::<PagerStep>()
@@ -83,7 +90,11 @@ impl Plugin for HeadlessPlugin {
             )
             .add_systems(
                 Update,
-                (stepper::disable_stepper_keys, pager::disable_pager_steps),
+                (
+                    stepper::disable_stepper_keys,
+                    pager::disable_pager_steps,
+                    choice::check_choices,
+                ),
             );
         dropdown::plugin(app);
         carousel::plugin(app);

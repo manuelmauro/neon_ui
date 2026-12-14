@@ -15,8 +15,8 @@ use bevy::{
 use neon_ui::{
     NeonUiPlugin,
     controls::{
-        ChoiceOption, NeonButton, NeonCheckbox, NeonChoice, NeonPager, NeonStepper, NeonTextButton,
-        PagerLabel, StepperValue,
+        Choice, ChoiceOption, NeonButton, NeonCheckbox, NeonChoice, NeonPager, NeonStepper,
+        NeonTextButton, PagerLabel, StepperValue,
     },
     headless::{Pager, PagerStep, Stepper, StepperKey},
     skin,
@@ -133,7 +133,7 @@ fn choices() {
     let mut app = app();
     let mut out = tree_of(
         &mut app,
-        bsn! { @NeonChoice { @options: {options()} } NeonChoice { selected: 1 } },
+        bsn! { @NeonChoice { @options: {options()} } Choice { selected: 1 } },
     );
     support::options_hold_their_labels(&mut app);
     let mut app = self::app();
@@ -141,14 +141,14 @@ fn choices() {
         &mut app,
         bsn! {
             @NeonChoice { @options: {options()}, @stacked: true }
-            NeonChoice { selected: 1 }
+            Choice { selected: 1 }
             Node { width: px(300) }
         },
     ));
     let mut app = self::app();
     out.push_str(&tree_of(
         &mut app,
-        bsn! { @NeonChoice { @options: {options()} } NeonChoice { selected: 1, disabled: true } },
+        bsn! { @NeonChoice { @options: {options()} } Choice { selected: 1, disabled: true } },
     ));
     insta::assert_snapshot!(out);
 }

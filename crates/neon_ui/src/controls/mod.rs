@@ -35,7 +35,7 @@ mod stepper;
 
 pub use button::{NeonButton, NeonButtonProps, NeonTextButton, NeonTextButtonProps};
 pub use checkbox::{CheckFrame, CheckMark, NeonCheckbox, NeonCheckboxProps};
-pub use choice::{ChoiceChanged, ChoiceOption, NeonChoice, NeonChoiceProps};
+pub use choice::{Choice, ChoiceChanged, ChoiceOption, NeonChoice, NeonChoiceProps};
 pub use dropdown::{
     DropdownChevron, DropdownLabel, DropdownOptions, NeonDropdown, NeonDropdownProps,
 };
@@ -96,7 +96,6 @@ impl Plugin for ControlsPlugin {
             .register_type::<NeonStepper>()
             .register_type::<StepperValue>()
             .register_type::<NeonChoice>()
-            .register_type::<ChoiceOption>()
             .add_observer(choice::restyle_chosen)
             .add_observer(choice::restyle_unchosen)
             .add_systems(
@@ -104,7 +103,6 @@ impl Plugin for ControlsPlugin {
                 (
                     pager::label_pagers,
                     stepper::label_steppers,
-                    choice::light_choices,
                     // After the dropdowns relabel themselves.
                     name_controls.after(dropdown::DropdownLabelling),
                 ),
