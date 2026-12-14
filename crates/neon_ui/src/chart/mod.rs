@@ -22,10 +22,8 @@
 
 use bevy::prelude::*;
 
-use crate::{
-    children::ReplaceChildrenExt,
-    theme::{self, Palette, Tint, tinted},
-};
+use crate::theme::{self, Palette, Tint, tinted};
+use headless_ui::children::ReplaceChildrenExt;
 
 pub mod geometry;
 mod model;

@@ -167,7 +167,7 @@ impl Default for SwipeThreshold {
 /// pages. A flick back against the way it went turns nothing.
 ///
 /// A drag decides its way once it passes [`DRAG_SLOP`]: sideways, it is
-/// the swipe's, and a [`NeonScroll`](crate::scroll::NeonScroll) around
+/// the swipe's, and a [`Scroll`](crate::scroll::Scroll) around
 /// the area doesn't move; up or down, it is the scroll's. A swipe that
 /// starts on a button doesn't press it. Swiped past the first or last
 /// page, the area lights the edge it is pulled toward, by how far the

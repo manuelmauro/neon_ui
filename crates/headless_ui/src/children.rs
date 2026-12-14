@@ -1,9 +1,10 @@
-//! Replacing a widget's children without a frame in between.
+//! Replacing a widget's children without a frame in between, for kits
+//! whose widgets redraw their content (a chart, a table).
 
 use bevy::prelude::*;
 
 /// Commands to replace an entity's children with new scenes.
-pub(crate) trait ReplaceChildrenExt {
+pub trait ReplaceChildrenExt {
     /// Despawns the entity's children and spawns `scenes` in their place,
     /// in one command: the old children go and the new ones arrive in the
     /// same frame, so the widget is never drawn empty and never collapses

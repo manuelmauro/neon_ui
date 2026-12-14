@@ -67,7 +67,7 @@ pub fn fallback_scale(width: f32) -> f32 {
 }
 
 /// Keeps `UiScale` at the [`fallback_scale`] and [`WindowClass`] in step
-/// with the primary window. Part of [`crate::NeonUiPlugins`]; disable it
+/// with the primary window. Part of a kit's plugin group; disable it
 /// there if the game sets `UiScale` itself (and then keep `WindowClass`
 /// up to date too, if it reads it).
 pub struct ResponsivePlugin;

@@ -1,5 +1,6 @@
-//! Focus rings: an outline in the pointer's colour around what keyboard focus is on, shown
-//! after keyboard navigation and hidden again by the pointer.
+//! Focus rings: an outline around what keyboard focus is on, shown after
+//! keyboard navigation and hidden again by the pointer. The kit sets how it
+//! looks ([`FocusRing`]); neon draws it in the pointer's colour.
 
 use bevy::{
     input_focus::{InputFocus, InputFocusVisible},
@@ -8,8 +9,6 @@ use bevy::{
     ui::UiSystems,
     ui_widgets::MenuFocusSystem,
 };
-
-use crate::theme::Palette;
 
 /// Shows a focus ring on this entity while it, or something inside it, has
 /// keyboard focus. Put it on the part of a widget the ring should go around.
@@ -23,11 +22,44 @@ pub struct FocusIndicator;
 #[reflect(Component, Clone, Default)]
 pub struct FocusWithinIndicator;
 
+/// How focus rings look. A kit keeps it in step with its palette; insert
+/// your own to change it.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Resource, Clone, Default, PartialEq)]
+pub struct FocusRing {
+    pub width: Val,
+    /// How far out from the widget the ring is drawn.
+    pub offset: Val,
+    pub color: Color,
+}
+
+impl Default for FocusRing {
+    fn default() -> Self {
+        Self {
+            width: px(2),
+            offset: px(3),
+            color: Color::srgb(0.25, 0.55, 1.0),
+        }
+    }
+}
+
+impl FocusRing {
+    fn outline(&self) -> Outline {
+        Outline {
+            width: self.width,
+            offset: self.offset,
+            color: self.color,
+        }
+    }
+}
+
 pub(crate) struct FocusPlugin;
 
 impl Plugin for FocusPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<FocusIndicator>()
+        app.init_resource::<FocusRing>()
+            .register_type::<FocusRing>()
+            .register_type::<FocusIndicator>()
             .register_type::<FocusWithinIndicator>()
             .add_systems(
                 PostUpdate,
@@ -35,16 +67,6 @@ impl Plugin for FocusPlugin {
                     .after(MenuFocusSystem)
                     .in_set(UiSystems::Content),
             );
-    }
-}
-
-/// The ring: an outline in the pointer's colour, as keyboard focus looks
-/// like hover.
-fn ring(palette: &Palette) -> Outline {
-    Outline {
-        width: px(2),
-        offset: px(3),
-        color: palette.pointer,
     }
 }
 
@@ -63,9 +85,9 @@ fn update_focus_rings(
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     mut lit: Local<HashSet<Entity>>,
-    palette: Res<Palette>,
+    ring: Res<FocusRing>,
 ) {
-    if !focus.is_changed() && !focus_visible.is_changed() && !palette.is_changed() {
+    if !focus.is_changed() && !focus_visible.is_changed() && !ring.is_changed() {
         return;
     }
     lit.clear();
@@ -80,7 +102,7 @@ fn update_focus_rings(
     }
     for (entity, _, _) in &indicators {
         if lit.contains(&entity) {
-            commands.entity(entity).try_insert(ring(&palette));
+            commands.entity(entity).try_insert(ring.outline());
         } else {
             commands.entity(entity).try_remove::<Outline>();
         }

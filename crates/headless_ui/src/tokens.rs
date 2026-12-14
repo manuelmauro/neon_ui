@@ -1,83 +1,26 @@
-//! The faces the kit writes in ([`Fonts`]), its type scale, and text
-//! nodes in those faces.
+//! The mobile-first tokens every kit shares: spacing, touch targets and the
+//! type scale, all in real units (see `docs/adr/mobile-first-dp-layout.md`),
+//! and the player's [`TextScale`].
+//!
+//! Sizes are in dp: Bevy's logical pixels, which are Android's dp and iOS's
+//! and the web's pt. Type sizes are in rem, so they follow [`TextScale`].
 
-use std::borrow::Cow;
+use bevy::{prelude::*, text::LetterSpacing};
 
-use bevy::{
-    ecs::template::template,
-    prelude::*,
-    text::{FontSource, LetterSpacing},
-};
+/// Spacing on a 4 dp grid.
+pub const SP_XS: Val = Val::Px(4.0);
+pub const SP_SM: Val = Val::Px(8.0);
+pub const SP_MD: Val = Val::Px(12.0);
+pub const SP_LG: Val = Val::Px(16.0);
+pub const SP_XL: Val = Val::Px(24.0);
 
-use super::{Tint, tinted};
-
-/// Body face embedded by [`crate::NeonUiPlugin`]: the default
-/// [`Fonts::body`].
-pub const FONT: &str = "embedded://neon_ui/fonts/Rajdhani-SemiBold.ttf";
-/// Display face embedded by [`crate::NeonUiPlugin`], for titles and numbers
-/// that matter: the default [`Fonts::display`].
-pub const FONT_DISPLAY: &str = "embedded://neon_ui/fonts/Rajdhani-Bold.ttf";
-
-/// The faces the kit writes in. Insert your own before spawning to change
-/// them; each is an asset path.
-#[derive(Resource, Clone, Debug, PartialEq, Reflect)]
-#[reflect(Resource, Clone, Default)]
-pub struct Fonts {
-    /// Body text: [`text`], and the text of tables and charts.
-    pub body: Cow<'static, str>,
-    /// Display text: [`display`], [`caption`], buttons' labels and values.
-    pub display: Cow<'static, str>,
-}
-
-impl Default for Fonts {
-    fn default() -> Self {
-        Self {
-            body: Cow::Borrowed(FONT),
-            display: Cow::Borrowed(FONT_DISPLAY),
-        }
-    }
-}
-
-/// One of the [`Fonts`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Face {
-    Body,
-    Display,
-}
-
-impl Fonts {
-    /// The asset path of `face`.
-    pub fn path(&self, face: Face) -> &str {
-        match face {
-            Face::Body => &self.body,
-            Face::Display => &self.display,
-        }
-    }
-}
-
-/// A `TextFont` in `face` at `size`, its handle loaded as the scene spawns.
-pub fn font(face: Face, size: FontSize) -> impl Scene {
-    template(move |context| {
-        let world = context.entity.world();
-        let font = match (
-            world.get_resource::<Fonts>(),
-            world.get_resource::<AssetServer>(),
-        ) {
-            (Some(fonts), Some(server)) => {
-                FontSource::Handle(server.load(fonts.path(face).to_owned()))
-            }
-            (None, Some(server)) => {
-                FontSource::Handle(server.load(Fonts::default().path(face).to_owned()))
-            }
-            _ => FontSource::default(),
-        };
-        Ok(TextFont {
-            font,
-            font_size: size,
-            ..default()
-        })
-    })
-}
+/// The smallest touch target, in both directions: Android's 48 dp (iOS
+/// asks for 44 pt).
+pub const TARGET_MIN: f32 = 48.0;
+/// A comfortable target, for primary actions and those near an edge.
+pub const TARGET_COMFORT: f32 = 56.0;
+/// The least space between two adjacent targets.
+pub const TARGET_GAP: f32 = 8.0;
 
 /// The root font size, in sp at a [`TextScale`] of 1: body text. The type
 /// tokens are multiples of it ([`FontSize::Rem`]), so they all follow the
@@ -148,42 +91,9 @@ pub(crate) fn apply_text_scale(scale: Res<TextScale>, rem: Option<ResMut<bevy::t
     }
 }
 
-/// A text node in the body face.
-pub fn text(content: impl Into<String>, size: FontSize, color: impl Into<Tint>) -> impl Scene {
-    styled_text(
-        content.into(),
-        Face::Body,
-        size,
-        tracking(size, 0.02),
-        color.into(),
-    )
-}
-
-/// A text node in the display face, spaced out like a label on a console.
-pub fn display(content: impl Into<String>, size: FontSize, color: impl Into<Tint>) -> impl Scene {
-    styled_text(
-        content.into(),
-        Face::Display,
-        size,
-        tracking(size, 0.08),
-        color.into(),
-    )
-}
-
-/// A small spaced-out caption above a group of controls.
-pub fn caption(content: impl Into<String>) -> impl Scene {
-    styled_text(
-        content.into(),
-        Face::Display,
-        FONT_XS,
-        tracking(FONT_XS, 0.18),
-        Tint::TEXT_MUTED,
-    )
-}
-
 /// Letter spacing of `em` times the font size. Only pixel and rem sizes
 /// can be followed; viewport-relative sizes get no extra spacing.
-fn tracking(size: FontSize, em: f32) -> LetterSpacing {
+pub fn tracking(size: FontSize, em: f32) -> LetterSpacing {
     match size {
         FontSize::Px(px) => LetterSpacing::Px(px * em),
         FontSize::Rem(rem) => LetterSpacing::Rem(rem * em),
@@ -191,31 +101,14 @@ fn tracking(size: FontSize, em: f32) -> LetterSpacing {
     }
 }
 
-fn styled_text(
-    content: String,
-    face: Face,
-    size: FontSize,
-    spacing: LetterSpacing,
-    color: Tint,
-) -> impl Scene {
-    let font = font(face, size);
-    let color = tinted(color, TextColor);
-    bsn! {
-        Text(content)
-        @{font}
-        spacing
-        @{color}
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Display text is spaced out in proportion to its size, in the unit
-    /// the size is given in; a size relative to the viewport gets none.
+    /// Spacing follows the font size, in the unit the size is given in; a
+    /// size relative to the viewport gets none.
     #[test]
-    fn display_spacing_follows_the_font_size() {
+    fn tracking_follows_the_font_size() {
         assert_eq!(
             tracking(FontSize::Px(20.0), 0.08),
             LetterSpacing::Px(20.0 * 0.08)

@@ -1,0 +1,19 @@
+[package]
+name = "headless_ui"
+description = "Behaviour without a look for Bevy UI kits: scrolling, swipes, pagers, carousels, dropdowns, steppers, fades, focus, safe area and interaction states"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy.workspace = true
+accesskit.workspace = true
+
+# The safe area on iOS is read from winit's window.
+[target.'cfg(target_os = "ios")'.dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["bevy_winit"] }
+
+[dev-dependencies]
+insta.workspace = true

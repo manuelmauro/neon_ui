@@ -2,9 +2,9 @@
 //! [`bevy::ui_widgets`] lacks.
 //!
 //! These parts follow `bevy_ui_widgets`' conventions and know nothing of
-//! the kit's palette, skins or typography (nothing here may use
-//! [`theme`](crate::theme) or [`skin`](crate::skin)): any look can be put
-//! on them, and the [`controls`](crate::controls) put the neon one.
+//! any kit's palette, skins or typography: any look can be put on them,
+//! and each kit's controls put its own (neon_ui's `NeonStepper`,
+//! pastel_ui's `PastelStepper` are the same [`Stepper`] underneath).
 //!
 //! - [`Stepper`]: a whole number kept within a range, stepped by
 //!   [`StepperKey`] buttons inside it. It is controlled: a key triggers a
@@ -58,8 +58,8 @@ pub use pager::{
 pub use stepper::{Stepper, StepperKey, stepper_self_update};
 
 /// The observers and systems of the headless parts. Part of
-/// [`NeonUiPlugin`](crate::NeonUiPlugin); a game that wants only the
-/// behaviour adds this alone.
+/// [`HeadlessUiPlugin`](crate::HeadlessUiPlugin); a game that wants only
+/// these parts adds this alone.
 pub struct HeadlessPlugin;
 
 impl Plugin for HeadlessPlugin {

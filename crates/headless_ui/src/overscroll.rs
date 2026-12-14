@@ -1,7 +1,7 @@
 //! The glow at the end of a list: the feedback that a drag reached as far
 //! as there is to go, as Android's edge effect gives it.
 //!
-//! A [`NeonScroll`](crate::scroll::NeonScroll) dragged past its top or
+//! A [`Scroll`](crate::scroll::Scroll) dragged past its top or
 //! bottom, or a [`PageSwipe`](crate::headless::PageSwipe) swiped past its
 //! first or last page (a [`Carousel`](crate::headless::Carousel)'s too),
 //! lights the edge it was pulled toward, by how far the finger went past
@@ -15,8 +15,6 @@ use bevy::{
     ui::{UiGlobalTransform, UiSystems},
 };
 
-use crate::theme::Palette;
-
 /// How deep the glow reaches into the area from its edge, in dp.
 pub const GLOW_DEPTH: f32 = 32.0;
 /// The pull, in dp, at which the glow is about two thirds lit.
@@ -27,6 +25,18 @@ const FADE_SECONDS: f32 = 0.35;
 const ABSORB_SECONDS: f32 = 0.04;
 /// Above the UI it lights, below modals.
 const GLOW_Z: i32 = 5;
+
+/// The colour edges glow in. A kit keeps it in step with its palette;
+/// insert your own to change it.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Resource, Clone, Default, PartialEq)]
+pub struct OverscrollGlow(pub Color);
+
+impl Default for OverscrollGlow {
+    fn default() -> Self {
+        Self(Color::WHITE)
+    }
+}
 
 /// An edge of an area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
@@ -143,7 +153,9 @@ pub(crate) struct OverscrollPlugin;
 
 impl Plugin for OverscrollPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<Overscroll>()
+        app.init_resource::<OverscrollGlow>()
+            .register_type::<OverscrollGlow>()
+            .register_type::<Overscroll>()
             .add_observer(drop_glows)
             .add_systems(PostUpdate, glow_edges.after(UiSystems::Layout));
     }
@@ -157,7 +169,7 @@ struct EdgeGlow;
 /// size and place this frame.
 fn glow_edges(
     time: Res<Time>,
-    palette: Res<Palette>,
+    color: Res<OverscrollGlow>,
     mut areas: Query<(&mut Overscroll, &ComputedNode, &UiGlobalTransform)>,
     mut glows: Query<(&mut Node, &mut BackgroundGradient), With<EdgeGlow>>,
     mut commands: Commands,
@@ -185,7 +197,7 @@ fn glow_edges(
             let (Val::Px(width), Val::Px(height)) = (place.width, place.height) else {
                 continue;
             };
-            let gradient = glow_gradient(edge, palette.chrome, glow, width, height);
+            let gradient = glow_gradient(edge, color.0, glow, width, height);
             match overscroll.nodes[i].and_then(|e| glows.get_mut(e).ok()) {
                 Some((mut node, mut fill)) => {
                     *node = place;

@@ -2,10 +2,8 @@
 
 use bevy::prelude::*;
 
-use crate::{
-    children::ReplaceChildrenExt,
-    theme::{self, Tint, tinted},
-};
+use crate::theme::{self, Tint, tinted};
+use headless_ui::children::ReplaceChildrenExt;
 
 /// A column of a [`NeonTable`]: its title and its share of the row.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]

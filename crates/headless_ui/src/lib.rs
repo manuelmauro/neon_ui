@@ -1,0 +1,118 @@
+//! Behaviour without a look, shared by the Bevy UI kits built on it
+//! (`neon_ui`, `pastel_ui`): everything a kit does that doesn't depend on
+//! how it looks.
+//!
+//! Nothing here knows of a palette, a skin or a face. Where a piece must
+//! draw something (a focus ring, an overscroll glow), it draws it with a
+//! resource the kit keeps in step with its palette ([`focus::FocusRing`],
+//! [`overscroll::OverscrollGlow`]).
+//!
+//! - [`headless`]: steppers, pagers, page swipes, carousels and dropdowns,
+//!   for widgets Bevy's `bevy_ui_widgets` lacks.
+//! - [`interaction`]: [`interactive`](interaction::interactive) widgets and
+//!   the [`VisualState`](interaction::VisualState) a kit's look follows,
+//!   worked out from the mouse, the fingers, the keyboard and scrolls; the
+//!   fix for quick taps that would leave buttons stuck pressed.
+//! - [`paint`]: colours the text, icons and marks inside a widget with its
+//!   look's [`ContentInk`](paint::ContentInk).
+//! - [`scroll`]: [`Scroll`](scroll::Scroll), a column that scrolls by touch
+//!   drag and wheel, flings, and lets controls in it activate on a tap.
+//! - [`overscroll`]: the edge glow of a scroll or swipe pulled past its end.
+//! - [`anim`]: [`FadeOut`](anim::FadeOut), which fades a node and all under
+//!   it, whatever its look.
+//! - [`focus`]: focus rings for keyboard navigation.
+//! - [`safe_area`]: keeps screen roots clear of notches and rounded corners
+//!   on phones.
+//! - [`layout`]: the [`WindowClass`](layout::WindowClass) screens adapt
+//!   to, and a bounded fallback scale for very narrow windows.
+//! - [`tokens`]: the mobile-first spacing, touch targets and type scale,
+//!   and the player's [`TextScale`](tokens::TextScale).
+//! - [`color`]: compositing and WCAG contrast, for palettes and their tests.
+//!
+//! A kit adds [`HeadlessUiPlugin`] (it may be added more than once: each
+//! kit adds it, and it sets up once) and draws its looks in
+//! [`InteractionSystems::Looks`](interaction::InteractionSystems::Looks).
+
+use bevy::prelude::*;
+
+pub mod anim;
+pub mod children;
+pub mod color;
+pub mod focus;
+pub mod headless;
+pub mod interaction;
+pub mod layout;
+pub mod overscroll;
+pub mod paint;
+pub mod safe_area;
+pub mod scroll;
+pub mod tokens;
+
+pub use layout::ResponsivePlugin;
+
+/// Everything here but [`ResponsivePlugin`]: the headless widgets, scrolls,
+/// fades, focus rings, the safe area, interaction states and content
+/// painting. Kits add it; a game that wants only the behaviour adds it
+/// alone. Added more than once, it sets up once.
+pub struct HeadlessUiPlugin;
+
+impl Plugin for HeadlessUiPlugin {
+    fn build(&self, app: &mut App) {
+        // While a plugin builds it isn't counted as added yet, so this
+        // finds only an earlier one.
+        if app.is_plugin_added::<HeadlessUiPlugin>() {
+            return;
+        }
+        use interaction::{InteractionSystems, VisualState};
+        app.init_resource::<tokens::TextScale>()
+            .register_type::<tokens::TextScale>()
+            .register_type::<VisualState>()
+            .register_type::<interaction::Interactive>()
+            .register_type::<paint::ContentInk>()
+            .register_type::<paint::OwnTextColor>()
+            .register_type::<paint::InkIcon>()
+            .register_type::<paint::InkMark>()
+            .add_systems(
+                PreUpdate,
+                tokens::apply_text_scale.run_if(resource_changed::<tokens::TextScale>),
+            )
+            .add_observer(interaction::track_touch_presses)
+            .add_observer(interaction::show_disabled_cursor)
+            .add_observer(interaction::show_enabled_cursor)
+            .configure_sets(
+                Update,
+                (
+                    InteractionSystems::States,
+                    InteractionSystems::Looks,
+                    InteractionSystems::Newcomers,
+                )
+                    .chain()
+                    .before(anim::FadeSystems),
+            )
+            .add_systems(
+                Update,
+                (
+                    (
+                        scroll::activate_missed_taps,
+                        interaction::release_touch_presses,
+                        interaction::update_visual_states,
+                    )
+                        .chain()
+                        .in_set(InteractionSystems::States),
+                    paint::paint_newcomers.in_set(InteractionSystems::Newcomers),
+                ),
+            )
+            .add_plugins((
+                anim::AnimPlugin,
+                headless::HeadlessPlugin,
+                focus::FocusPlugin,
+                safe_area::SafeAreaPlugin,
+                scroll::ScrollPlugin,
+                overscroll::OverscrollPlugin,
+            ));
+    }
+
+    fn is_unique(&self) -> bool {
+        false
+    }
+}

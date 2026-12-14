@@ -1,17 +1,31 @@
-[package]
-name = "neon_ui"
+# Two UI kits for Bevy games over one headless core:
+#
+# - `headless_ui`: behaviour without a look (scrolling, swipes, pagers,
+#   carousels, dropdowns, steppers, fades, focus, safe area, interaction
+#   states, the mobile-first tokens). Knows nothing of any palette.
+# - `neon_ui`: neon over deep space.
+# - `pastel_ui`: pastel paper, calligraphy and patterns.
+#
+# Games depend on a kit by git revision and Cargo finds it by name in this
+# workspace: `neon_ui = { git = "...", rev = "..." }` keeps working.
+[workspace]
+resolver = "3"
+members = ["crates/headless_ui", "crates/neon_ui"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "Neon-over-deep-space UI kit for Bevy games: theme, skinned widgets, safe area and UI scaling"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/manuelmauro/neon_ui"
-# Not on crates.io yet: games depend on it by git revision until its API
-# settles.
+# Not on crates.io yet: games depend on the kits by git revision until
+# their API settles.
 publish = false
 
-[dependencies]
-# Only what the kit itself uses, so it never turns features on for a game
-# (Cargo features add up across a build). Rendering is the game's choice.
+[workspace.dependencies]
+headless_ui = { path = "crates/headless_ui" }
+# Only what the kits themselves use, so they never turn features on for a
+# game (Cargo features add up across a build). Rendering is the game's
+# choice.
 bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_asset",
     "bevy_log",
@@ -27,10 +41,4 @@ bevy = { version = "0.20.1", default-features = false, features = [
 # The screen-reader roles and states of the headless widgets, as
 # `bevy_ui_widgets` sets them: the version Bevy uses.
 accesskit = "0.24"
-
-# The safe area on iOS is read from winit's window.
-[target.'cfg(target_os = "ios")'.dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["bevy_winit"] }
-
-[dev-dependencies]
 insta = "1.49.0"

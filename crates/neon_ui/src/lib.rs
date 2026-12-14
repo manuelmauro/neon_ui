@@ -44,19 +44,15 @@ use bevy::{
     picking::cursor::CursorIconPlugin,
     prelude::*,
 };
-pub use layout::ResponsivePlugin;
+pub use headless_ui::{
+    ResponsivePlugin, anim, export_android_safe_area, focus, headless, layout, overscroll,
+    safe_area,
+};
 
-pub mod anim;
 pub mod chart;
-mod children;
 pub mod containers;
 pub mod controls;
 pub mod display;
-pub mod focus;
-pub mod headless;
-pub mod layout;
-pub mod overscroll;
-pub mod safe_area;
 pub mod scroll;
 pub mod skin;
 pub mod theme;
@@ -99,18 +95,14 @@ impl Plugin for NeonUiPlugin {
         embedded_asset!(app, "fonts/Rajdhani-SemiBold.ttf");
         embedded_asset!(app, "fonts/Rajdhani-Bold.ttf");
         app.add_plugins((
+            headless_ui::HeadlessUiPlugin,
             theme::ThemePlugin,
             skin::SkinPlugin,
-            anim::AnimPlugin,
-            headless::HeadlessPlugin,
             controls::ControlsPlugin,
             containers::ContainersPlugin,
             chart::ChartPlugin,
             display::DisplayPlugin,
-            focus::FocusPlugin,
-            safe_area::SafeAreaPlugin,
             scroll::ScrollPlugin,
-            overscroll::OverscrollPlugin,
         ));
     }
 }

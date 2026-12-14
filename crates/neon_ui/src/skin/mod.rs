@@ -15,19 +15,20 @@
 
 use bevy::prelude::*;
 
-use crate::anim::FadeSystems;
+use headless_ui::interaction::{InteractionSystems, VisualState};
 
 mod animate;
 mod look;
-mod paint;
-mod pointer;
 mod presets;
 
 pub use animate::{SkinEasing, SkinState, skinned};
 pub use look::{FillGradient, GLOW_RADIUS, Look, STRIPE_BORDER, Shade};
-pub use paint::{OwnTextColor, SkinIcon, SkinStripe};
-pub(crate) use pointer::TouchPress;
-pub use pointer::{Interactive, interactive};
+// What a skin paints inside its widget, and the interactive parts every
+// widget shares, are the shared ones; a stripe is neon's name for a mark.
+pub use headless_ui::{
+    interaction::{Interactive, interactive},
+    paint::{InkIcon as SkinIcon, InkMark as SkinStripe, OwnTextColor},
+};
 pub use presets::{
     DISABLED, KEY, KEY_QUIET, ROW, ROW_ACCENT, ROW_INERT, ROW_SELECTED, TOGGLE_OFF, TOGGLE_ON,
 };
@@ -70,20 +71,19 @@ impl Skin {
         }
     }
 
-    fn pick(&self, disabled: bool, pressed: bool, hovered: bool) -> Look {
-        if disabled {
-            self.disabled
-        } else if pressed {
-            self.press
-        } else if hovered {
-            self.hover
-        } else {
-            self.idle
+    /// The look for `state`.
+    pub const fn look(&self, state: VisualState) -> Look {
+        match state {
+            VisualState::Idle => self.idle,
+            VisualState::Hovered => self.hover,
+            VisualState::Pressed => self.press,
+            VisualState::Disabled => self.disabled,
         }
     }
 }
 
-/// Registers skin easing, the disabled cursor and the fix for quick taps.
+/// Registers skin easing; the shared core works out the states skins
+/// follow.
 pub(crate) struct SkinPlugin;
 
 impl Plugin for SkinPlugin {
@@ -92,23 +92,9 @@ impl Plugin for SkinPlugin {
             .register_type::<SkinEasing>()
             .register_type::<Skin>()
             .register_type::<SkinState>()
-            .register_type::<OwnTextColor>()
-            .register_type::<SkinIcon>()
-            .register_type::<SkinStripe>()
-            .register_type::<Interactive>()
-            .add_observer(pointer::track_touch_presses)
-            .add_observer(pointer::show_disabled_cursor)
-            .add_observer(pointer::show_enabled_cursor)
             .add_systems(
                 Update,
-                (
-                    crate::scroll::activate_missed_taps,
-                    pointer::release_touch_presses,
-                    animate::animate_skins,
-                    paint::paint_newcomers,
-                )
-                    .chain()
-                    .before(FadeSystems),
+                animate::animate_skins.in_set(InteractionSystems::Looks),
             );
     }
 }
@@ -118,23 +104,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn disabled_beats_pressed_beats_hovered_beats_idle() {
-        assert_eq!(ROW.pick(true, true, true), ROW.disabled);
-        assert_eq!(ROW.pick(false, true, true), ROW.press);
-        assert_eq!(ROW.pick(false, true, false), ROW.press);
-        assert_eq!(ROW.pick(false, false, true), ROW.hover);
-        assert_eq!(ROW.pick(false, false, false), ROW.idle);
+    fn each_state_has_its_look() {
+        assert_eq!(ROW.look(VisualState::Disabled), ROW.disabled);
+        assert_eq!(ROW.look(VisualState::Pressed), ROW.press);
+        assert_eq!(ROW.look(VisualState::Hovered), ROW.hover);
+        assert_eq!(ROW.look(VisualState::Idle), ROW.idle);
     }
 
     #[test]
     fn a_still_skin_looks_the_same_whatever_the_pointer_does() {
-        for (disabled, pressed, hovered) in [
-            (false, false, false),
-            (false, false, true),
-            (false, true, true),
-            (true, false, false),
+        for state in [
+            VisualState::Idle,
+            VisualState::Hovered,
+            VisualState::Pressed,
+            VisualState::Disabled,
         ] {
-            assert_eq!(ROW_INERT.pick(disabled, pressed, hovered), ROW_INERT.idle);
+            assert_eq!(ROW_INERT.look(state), ROW_INERT.idle);
         }
     }
 }

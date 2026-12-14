@@ -1,6 +1,6 @@
-//! [`NeonScroll`]: a column that scrolls by touch drag and by mouse wheel,
+//! [`Scroll`]: a column that scrolls by touch drag and by mouse wheel,
 //! for content that may not fit: long screens, and any screen at a large
-//! [`TextScale`](crate::theme::TextScale).
+//! [`TextScale`](crate::tokens::TextScale).
 //!
 //! On a touch screen a drag that starts on a control must scroll, not
 //! press it. The kit's controls activate on a tap anyway (see
@@ -32,8 +32,8 @@ use bevy::{
 };
 
 use crate::{
+    interaction::TouchPress,
     overscroll::{Edge, Overscroll},
-    skin::TouchPress,
 };
 
 /// How far, in dp, a finger moves before a press becomes a scroll.
@@ -60,22 +60,22 @@ const STOP: f32 = 10.0;
 ///
 /// ```ignore
 /// bsn! {
-///     @NeonScroll
+///     @Scroll
 ///     Node { flex_grow: 1., min_height: px(0) }
 ///     Children [ /* rows */ ]
 /// }
 /// ```
 #[derive(SceneComponent, Clone, Default, Reflect)]
-#[scene(NeonScrollProps)]
+#[scene(ScrollProps)]
 #[reflect(Component, Clone, Default)]
-pub struct NeonScroll;
+pub struct Scroll;
 
-/// Props of a [`NeonScroll`]; it has none of its own.
+/// Props of a [`Scroll`]; it has none of its own.
 #[derive(Default)]
-pub struct NeonScrollProps {}
+pub struct ScrollProps {}
 
-impl NeonScroll {
-    fn scene(_: NeonScrollProps) -> impl Scene {
+impl Scroll {
+    fn scene(_: ScrollProps) -> impl Scene {
         bsn! {
             ScrollArea
             ScrollDrag
@@ -90,7 +90,7 @@ impl NeonScroll {
     }
 }
 
-/// How far the current drag on a [`NeonScroll`] has gone, and whether it
+/// How far the current drag on a [`Scroll`] has gone, and whether it
 /// has become a scroll.
 #[derive(Component, Clone, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
@@ -157,7 +157,7 @@ fn scroll_range(node: &ComputedNode) -> f32 {
 /// the control shows as pressed only while the pointer is on it. As both
 /// Android and iOS do it, and every kit control does, unless it is given
 /// `ActivateOnPress`: for controls whose moment matters, such as a game's
-/// answer, outside a [`NeonScroll`].
+/// answer, outside a [`Scroll`].
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct TapToActivate;
@@ -479,7 +479,7 @@ fn fling_step(speed: f32, seconds: f32) -> (f32, f32) {
 pub(crate) fn tap_inside_scrolls(
     added: Query<Entity, Added<ActivateOnPress>>,
     parents: Query<&ChildOf>,
-    scrolls: Query<(), With<NeonScroll>>,
+    scrolls: Query<(), With<Scroll>>,
     mut commands: Commands,
 ) {
     for entity in &added {
@@ -550,7 +550,7 @@ pub(crate) struct ScrollPlugin;
 
 impl Plugin for ScrollPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<NeonScroll>()
+        app.register_type::<Scroll>()
             .register_type::<ScrollDrag>()
             .register_type::<TapToActivate>()
             .register_type::<HeldByScroll>()
@@ -580,7 +580,18 @@ mod tests {
     use bevy::picking::events::PointerClick;
 
     use super::*;
-    use crate::{NeonUiPlugin, controls::NeonTextButton};
+    use crate::{HeadlessUiPlugin, interaction::interactive};
+
+    /// A button as a kit makes one, without a look: it activates on a tap.
+    fn plain_button(label: &'static str) -> impl Scene {
+        bsn! {
+            @interactive()
+            Button
+            TapToActivate
+            Node { min_width: px(48), min_height: px(48) }
+            Children [ Text(label) ]
+        }
+    }
 
     #[derive(Resource, Default)]
     struct Activated(usize);
@@ -598,7 +609,7 @@ mod tests {
             bevy::ui_widgets::ButtonPlugin,
             bevy::ui_widgets::CheckboxPlugin,
             bevy::ui_widgets::RadioGroupPlugin,
-            NeonUiPlugin,
+            HeadlessUiPlugin,
         ))
         .init_resource::<UiScale>()
         .init_resource::<Activated>()
@@ -610,8 +621,8 @@ mod tests {
 
     fn button(app: &mut App) -> Entity {
         app.world_mut().commands().spawn_scene(bsn! {
-            @NeonScroll
-            Children [ @NeonTextButton { @label: "OK" } ]
+            @Scroll
+            Children [ @plain_button("OK") ]
         });
         app.update();
         app.update();
@@ -636,13 +647,13 @@ mod tests {
     fn free_button(app: &mut App, on_press: bool) -> Entity {
         if on_press {
             app.world_mut().commands().spawn_scene(bsn! {
-                @NeonTextButton { @label: "GO" }
+                @plain_button("GO")
                 ActivateOnPress
             });
         } else {
             app.world_mut()
                 .commands()
-                .spawn_scene(bsn! { @NeonTextButton { @label: "GO" } });
+                .spawn_scene(bsn! { @plain_button("GO") });
         }
         app.update();
         app.update();
@@ -774,8 +785,6 @@ mod tests {
     /// A missed tap on a checkbox in a scroll toggles it.
     #[test]
     fn a_missed_tap_toggles_a_checkbox() {
-        use crate::controls::NeonCheckbox;
-
         #[derive(Resource, Default)]
         struct Changed(Vec<bool>);
 
@@ -786,8 +795,8 @@ mod tests {
             },
         );
         app.world_mut().commands().spawn_scene(bsn! {
-            @NeonScroll
-            Children [ @NeonCheckbox { @label: "SOUND" } ]
+            @Scroll
+            Children [ @interactive() Checkbox TapToActivate ]
         });
         app.update();
         app.update();
@@ -807,31 +816,40 @@ mod tests {
         assert_eq!(app.world().resource::<Changed>().0, [true, false]);
     }
 
-    /// A missed tap on an option of a choice in a scroll chooses it.
+    /// A missed tap on a radio button in a scroll checks it, and tells its
+    /// group which one is checked.
     #[test]
     fn a_missed_tap_chooses_an_option() {
-        use crate::controls::{ChoiceOption, NeonChoice};
+        #[derive(Resource, Default)]
+        struct Chosen(Vec<Entity>);
 
         let mut app = app();
+        app.init_resource::<Chosen>().add_observer(
+            |change: On<ValueChange<Entity>>, mut chosen: ResMut<Chosen>| {
+                chosen.0.push(change.value);
+            },
+        );
         app.world_mut().commands().spawn_scene(bsn! {
-            @NeonScroll
-            Children [ @NeonChoice { @options: vec!["A".into(), "B".into()] } ]
+            @Scroll
+            Children [
+                RadioGroup
+                Children [
+                    @interactive() RadioButton TapToActivate Checked
+                    --
+                    @interactive() RadioButton TapToActivate
+                ]
+            ]
         });
         app.update();
         app.update();
         let world = app.world_mut();
         let second = world
-            .query::<(Entity, &ChoiceOption)>()
-            .iter(world)
-            .find(|(_, option)| option.0 == 1)
-            .unwrap()
-            .0;
-        assert!(!world.entity(second).contains::<ActivateOnPress>());
+            .query_filtered::<Entity, (With<RadioButton>, Without<Checked>)>()
+            .single(world)
+            .unwrap();
         world.entity_mut(second).insert((Pressed, TouchPress(5)));
         end_touch(&mut app, 5);
-        let world = app.world_mut();
-        let choice = world.query::<&NeonChoice>().single(world).unwrap();
-        assert_eq!(choice.selected, 1);
+        assert_eq!(app.world().resource::<Chosen>().0, [second]);
     }
 
     fn touch() -> bevy::picking::events::Pointer {
@@ -892,21 +910,21 @@ mod tests {
     fn paged(app: &mut App) -> (Entity, Entity, Entity) {
         use crate::headless::{PageSwipe, Pager};
         app.world_mut().commands().spawn_scene(bsn! {
-            @NeonScroll
+            @Scroll
             Children [
                 PageSwipe
                 Node
                 Children [
                     Pager { page: 1, pages: 3 }
                     --
-                    @NeonTextButton { @label: "ROW" }
+                    @plain_button("ROW")
                 ]
             ]
         });
         app.update();
         let world = app.world_mut();
         let scroll = world
-            .query_filtered::<Entity, With<NeonScroll>>()
+            .query_filtered::<Entity, With<Scroll>>()
             .single(world)
             .unwrap();
         let pager = world
@@ -936,14 +954,14 @@ mod tests {
             Pager { pages: 2 }
             Node
             Children [
-                @NeonScroll
-                Children [ @NeonTextButton { @label: "ROW" } ]
+                @Scroll
+                Children [ @plain_button("ROW") ]
             ]
         });
         app.update();
         let world = app.world_mut();
         let scroll = world
-            .query_filtered::<Entity, With<NeonScroll>>()
+            .query_filtered::<Entity, With<Scroll>>()
             .single(world)
             .unwrap();
         let pager = world
@@ -997,13 +1015,13 @@ mod tests {
                 Children [
                     Pager { pages: 2 }
                     --
-                    @NeonTextButton { @label: "PAGED" }
+                    @plain_button("PAGED")
                 ]
                 --
                 Single
                 PageSwipe
                 Node
-                Children [ @NeonTextButton { @label: "SINGLE" } ]
+                Children [ @plain_button("SINGLE") ]
             ]
         });
         app.update();
@@ -1077,7 +1095,7 @@ mod tests {
             SwipeThreshold(200.0)
             Pager { pages: 3 }
             Node
-            Children [ @NeonTextButton { @label: "ROW" } ]
+            Children [ @plain_button("ROW") ]
         });
         app.update();
         let world = app.world_mut();
@@ -1215,7 +1233,7 @@ mod tests {
         let button = button(app);
         let scroll = app
             .world_mut()
-            .query_filtered::<Entity, With<NeonScroll>>()
+            .query_filtered::<Entity, With<Scroll>>()
             .single(app.world())
             .unwrap();
         let mut node = app.world_mut().get_mut::<ComputedNode>(scroll).unwrap();
@@ -1313,22 +1331,20 @@ mod tests {
     /// The control a scroll holds off keeps its enabled look.
     #[test]
     fn a_held_control_looks_enabled() {
+        use crate::interaction::VisualState;
+
         let mut app = app();
         let button = button(&mut app);
+        app.world_mut()
+            .entity_mut(button)
+            .insert(VisualState::default());
         hold(app.world_mut().entity_mut(button));
-        for _ in 0..30 {
-            app.update();
-        }
-        // The disabled look's frame is fainter than the idle one's.
-        let idle = crate::theme::Palette::NEON.edge;
-        let border = app.world().get::<BorderColor>(button).unwrap();
-        assert_eq!(border.right, idle);
+        app.update();
+        let state = |app: &App| *app.world().get::<VisualState>(button).unwrap();
+        assert_eq!(state(&app), VisualState::Idle);
         app.world_mut().entity_mut(button).remove::<HeldByScroll>();
-        for _ in 0..30 {
-            app.update();
-        }
-        let border = app.world().get::<BorderColor>(button).unwrap();
-        assert_ne!(border.right, idle, "disabled for real");
+        app.update();
+        assert_eq!(state(&app), VisualState::Disabled, "disabled for real");
     }
 
     /// A fling slows the same at any frame rate, and goes as far as its

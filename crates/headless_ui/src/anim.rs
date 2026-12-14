@@ -93,7 +93,7 @@ struct Faded {
 
 /// A colour being faded: what it would be without the fade, and what the
 /// fade last wrote. A colour found different from what the fade wrote was
-/// written by someone else, such as a [`Skin`](crate::skin::Skin) easing
+/// written by someone else, such as a kit's look easing
 /// to another look: that is the colour faded from then on, so the fade
 /// fades whatever the node would show, and nothing paints it back.
 #[derive(Debug)]
@@ -129,7 +129,7 @@ impl<T: Clone + PartialEq> Track<T> {
 pub struct FadeSystems;
 
 /// The animations alone, for a test that wants no more of the kit. Part of
-/// [`NeonUiPlugin`](crate::NeonUiPlugin), and safe to add with it, before
+/// [`HeadlessUiPlugin`](crate::HeadlessUiPlugin), and safe to add with it, before
 /// or after: added more than once, it sets the fades up once.
 pub struct AnimPlugin;
 
