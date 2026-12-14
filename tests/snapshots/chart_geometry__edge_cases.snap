@@ -1,0 +1,23 @@
+---
+source: tests/chart_geometry.rs
+expression: "format!(\"out of range:\\n{}\\nflat scales:\\n{}\\nreversed scales:\\n{}\",\ndrawing(&chart), drawing(&flat), drawing(&reversed))"
+---
+out of range:
+label "0" Left y 160.0 #968ec8ff
+label "2" Left y 120.0 #968ec8ff
+label "10" Left y 0.0 #968ec8ff
+marker (0.0, 80.0) side 8.0 #9d7bffff
+marker (150.0, 160.0) side 8.0 #9d7bffff
+marker (300.0, 0.0) side 8.0 #9d7bffff
+marker (150.0, NaN) side 8.0 #9d7bffff
+
+flat scales:
+label "3" Left y 80.0 #968ec8ff
+segment (150.0, 80.0) -> (150.0, 80.0) w 2.0 #9d7bffff
+
+reversed scales:
+label "0" Left y 0.0 #968ec8ff
+label "5" Left y 80.0 #968ec8ff
+label "10" Left y 160.0 #968ec8ff
+marker (300.0, 0.0) side 8.0 #9d7bffff
+marker (0.0, 160.0) side 8.0 #9d7bffff

@@ -1,0 +1,21 @@
+---
+source: tests/scroll_motion.rs
+expression: "trace(&mut app, parts, &steps, 4)"
+---
+frame | input      | scroll dp |   dp/s | phase  | glow      | button
+    1 | move -20.0 |      20.0 |   1200 | drag   | -         | held
+  ... 2 frame(s)
+    4 | move -20.0 |      80.0 |   1200 | drag   | -         | held
+  ... 1 frame(s)
+    6 | move -20.0 |     120.0 |   1200 | drag   | -         | held
+    7 | lift       |     139.7 |   1180 | fling  | -         | -
+    8 |            |     158.7 |   1142 | fling  | -         | -
+  ... 3 frame(s)
+   12 |            |     228.8 |    999 | fling  | -         | -
+  ... 3 frame(s)
+   16 | press      |     275.5 |      0 | -      | -         | held
+  ... 3 frame(s)
+   20 |            |     275.5 |      0 | -      | -         | held
+   21 | release    |     275.5 |      0 | -      | -         | -
+  ... 1 frame(s)
+   23 |            |     275.5 |      0 | -      | -         | -

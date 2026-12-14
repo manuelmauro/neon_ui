@@ -1,0 +1,10 @@
+---
+source: tests/display_tree.rs
+expression: out
+---
+NeonStat @ (20, 20) 360x43
+  Text "3/24" @ (175, 20) 50x27
+  Text "ROUND" @ (178, 49) 45x15
+NeonStat @ (20, 20) 360x43
+  Text "3/24" @ (175, 37) 50x27
+  Text "ROUND" @ (178, 20) 45x15

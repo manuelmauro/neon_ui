@@ -1,0 +1,21 @@
+---
+source: tests/chart_geometry.rs
+expression: drawing(&chart)
+---
+label "1" Left y 160.0 #968ec8ff
+label "2" Left y 120.0 #968ec8ff
+label "3" Left y 80.0 #968ec8ff
+label "4" Left y 40.0 #968ec8ff
+label "5" Left y 0.0 #968ec8ff
+label "0.0" Right y 160.0 #968ec8ff
+label "0.5" Right y 106.7 #968ec8ff
+label "1.0" Right y 53.3 #968ec8ff
+label "1.5" Right y 0.0 #968ec8ff
+segment (0.0, 120.0) -> (75.0, 120.0) w 2.0 #9d7bffff
+segment (75.0, 120.0) -> (150.0, 120.0) w 2.0 #9d7bffff
+segment (150.0, 120.0) -> (150.0, 80.0) w 2.0 #9d7bffff
+segment (150.0, 80.0) -> (300.0, 80.0) w 2.0 #9d7bffff
+segment (300.0, 80.0) -> (300.0, 160.0) w 2.0 #9d7bffff
+segment (0.0, 133.3) -> (150.0, 133.3) w 2.0 #ff4fc4ff
+segment (150.0, 133.3) -> (150.0, 26.7) w 2.0 #ff4fc4ff
+segment (150.0, 26.7) -> (225.0, 26.7) w 2.0 #ff4fc4ff

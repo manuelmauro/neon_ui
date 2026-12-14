@@ -1,0 +1,20 @@
+---
+source: tests/swipe_motion.rs
+expression: "trace(&mut app, area, &steps, 4)"
+---
+frame | input      | finger dp | swipe dp/s | way   | page |    pan | edge
+    1 | move -8.0  |      -8.0 |          0 | side  |    0 |      - | -
+    2 | move -5.8  |     -13.8 |       -347 | side  |    0 |      - | -
+  ... 1 frame(s)
+    4 | move -5.8  |     -25.3 |       -347 | side  |    0 |      - | -
+  ... 3 frame(s)
+    8 | move -5.8  |     -48.4 |       -347 | side  |    0 |      - | -
+  ... 1 frame(s)
+   10 | move -5.8  |     -60.0 |       -347 | side  |    0 |      - | -
+  ... 1 frame(s)
+   12 |            |     -60.0 |       -347 | side  |    0 |      - | -
+  ... 3 frame(s)
+   16 |            |     -60.0 |       -347 | side  |    0 |      - | -
+  ... 2 frame(s)
+   19 | lift       |       0.0 |          0 | -     |    1 |      - | -
+   20 |            |       0.0 |          0 | -     |    1 |      - | -

@@ -5,47 +5,32 @@
 //!
 //! Review a changed trace with `just snapshots` (needs `cargo-insta`).
 
-use std::{fmt::Write, time::Duration};
+mod support;
 
 use bevy::{
-    camera::NormalizedRenderTarget,
-    input::InputPlugin,
-    input_focus::InputFocusPlugin,
-    picking::{
-        events::{PointerDrag, PointerDragEnd},
-        pointer::{Location, PointerButton, PointerId},
-    },
+    input_focus::{FocusCause, InputFocus},
+    picking::Pickable,
     prelude::*,
-    time::TimeUpdateStrategy,
-    ui::UiScale,
 };
 use neon_ui::{
-    headless::{Carousel, CarouselPage, HeadlessPlugin, PageSwipe, Pager, ReducedMotion},
+    headless::{
+        Carousel, CarouselFocus, CarouselPage, CarouselShield, HeadlessPlugin, PageSwipe, Pager,
+        ReducedMotion,
+    },
     overscroll::{Edge, Overscroll},
     scroll::DRAG_SLOP,
 };
+use support::{Align::*, Column, DT, Row, fixed};
 
 /// The carousel's width, in dp.
 const WIDTH: f32 = 400.0;
-
-/// One frame, in seconds: the app's time steps by exactly this.
-const DT: f32 = 1.0 / 60.0;
 
 /// Frames a spring may take to settle before the trace gives up.
 const SETTLE_LIMIT: usize = 120;
 
 fn app() -> App {
-    let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        InputPlugin,
-        InputFocusPlugin,
-        HeadlessPlugin,
-    ))
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
-        DT,
-    )))
-    .init_resource::<UiScale>();
+    let mut app = support::headless_app();
+    app.add_plugins(HeadlessPlugin);
     app
 }
 
@@ -67,17 +52,6 @@ fn carousel(app: &mut App, page: usize, pages: usize) -> Entity {
     node.inverse_scale_factor = 1.0;
     app.update();
     carousel
-}
-
-fn pointer() -> Pointer {
-    let location = Location {
-        target: NormalizedRenderTarget::None {
-            width: 400,
-            height: 800,
-        },
-        position: Vec2::ZERO,
-    };
-    Pointer::new(PointerId::Touch(1), location)
 }
 
 /// A step of a gesture, one or more frames.
@@ -103,43 +77,17 @@ fn take(dx: f32) -> Step {
     }
 }
 
-/// What a frame did, and what came of it.
-struct Row {
-    frame: usize,
-    input: String,
-    finger: f32,
-    swipe_vx: f32,
-    pan: f32,
-    pan_v: f32,
-    page: usize,
-    phase: &'static str,
-    edge: String,
-}
-
-impl Row {
-    /// What a sampled-out row may not hide: a change of phase, of page, or
-    /// of which edge is lit is always written.
-    fn discrete(&self) -> (&str, usize, Option<char>) {
-        (
-            self.phase,
-            self.page,
-            self.edge.chars().next().filter(|&c| c != '-'),
-        )
-    }
-}
-
-/// `x` to `places` decimals, without a "-0".
-fn fixed(x: f32, places: usize) -> String {
-    let s = format!("{x:.places$}");
-    if s.trim_start_matches('-')
-        .chars()
-        .all(|c| c == '0' || c == '.')
-    {
-        s.trim_start_matches('-').to_owned()
-    } else {
-        s
-    }
-}
+const COLUMNS: [Column; 9] = [
+    Column("frame", 5, Right),
+    Column("input", 10, Left),
+    Column("finger dp", 9, Right),
+    Column("swipe dp/s", 10, Right),
+    Column("pan", 6, Right),
+    Column("pan pg/s", 8, Right),
+    Column("page", 4, Right),
+    Column("phase", 6, Left),
+    Column("edge", 0, Left),
+];
 
 /// Runs `steps` on `carousel` and writes a row each `every` frames, and
 /// on every frame with input or a change of phase, page or edge.
@@ -155,28 +103,39 @@ fn trace(app: &mut App, carousel: Entity, steps: &[Step], every: usize) -> Strin
         let swipe = world.get::<PageSwipe>(carousel).unwrap();
         let over = world.get::<Overscroll>(carousel).unwrap();
         let (left, right) = (over.pulled(Edge::Left), over.pulled(Edge::Right));
+        let page = world.get::<Pager>(carousel).unwrap().page;
+        let phase = if c.dragging() {
+            "drag"
+        } else if c.settled() {
+            "rest"
+        } else {
+            "spring"
+        };
+        let edge = if left > 0.0 {
+            format!("L{}", fixed(left, 1))
+        } else if right > 0.0 {
+            format!("R{}", fixed(right, 1))
+        } else {
+            "-".to_owned()
+        };
+        // A change of phase, of page, or of which edge is lit is always
+        // written.
+        let key = format!("{phase} {page} {}", &edge[..1]);
         rows.push(Row {
             frame,
+            cells: vec![
+                frame.to_string(),
+                input.clone(),
+                fixed(swipe.travelled().x, 1),
+                fixed(swipe.velocity().x, 0),
+                fixed(c.pan(), 3),
+                fixed((c.pan() - before) / DT, 2),
+                page.to_string(),
+                phase.to_owned(),
+                edge,
+            ],
+            key,
             input,
-            finger: swipe.travelled().x,
-            swipe_vx: swipe.velocity().x,
-            pan: c.pan(),
-            pan_v: (c.pan() - before) / DT,
-            page: world.get::<Pager>(carousel).unwrap().page,
-            phase: if c.dragging() {
-                "drag"
-            } else if c.settled() {
-                "rest"
-            } else {
-                "spring"
-            },
-            edge: if left > 0.0 {
-                format!("L{}", fixed(left, 1))
-            } else if right > 0.0 {
-                format!("R{}", fixed(right, 1))
-            } else {
-                "-".to_owned()
-            },
         });
     };
     for &step in steps {
@@ -184,13 +143,7 @@ fn trace(app: &mut App, carousel: Entity, steps: &[Step], every: usize) -> Strin
             Slide { dx, frames } => {
                 let each = dx / frames as f32;
                 for _ in 0..frames {
-                    app.world_mut().trigger(PointerDrag {
-                        entity: carousel,
-                        pointer: pointer(),
-                        button: PointerButton::Primary,
-                        distance: Vec2::ZERO,
-                        delta: Vec2::new(each, 0.0),
-                    });
+                    support::drag(app, carousel, Vec2::new(each, 0.0));
                     record(app, format!("move {}", fixed(each, 1)), &mut rows);
                 }
             }
@@ -200,14 +153,7 @@ fn trace(app: &mut App, carousel: Entity, steps: &[Step], every: usize) -> Strin
                 }
             }
             Lift => {
-                let end = PointerDragEnd {
-                    entity: carousel,
-                    pointer: pointer(),
-                    button: PointerButton::Primary,
-                    distance: Vec2::ZERO,
-                };
-                app.world_mut().trigger(end.clone());
-                app.world_mut().write_message(end);
+                support::end_drag(app, carousel);
                 record(app, "lift".to_owned(), &mut rows);
             }
             Settle => {
@@ -223,50 +169,7 @@ fn trace(app: &mut App, carousel: Entity, steps: &[Step], every: usize) -> Strin
             }
         }
     }
-    table(&rows, every)
-}
-
-fn table(rows: &[Row], every: usize) -> String {
-    let mut out = String::new();
-    writeln!(
-        out,
-        "frame | input      | finger dp | swipe dp/s |    pan | pan pg/s | page | phase  | edge"
-    )
-    .unwrap();
-    let mut skipped = 0;
-    for (i, row) in rows.iter().enumerate() {
-        let changed = i == 0 || rows[i - 1].discrete() != row.discrete();
-        let last = i + 1 == rows.len();
-        // A move's input is the same each frame of a slide: only its first
-        // and last are events.
-        let event = !row.input.is_empty()
-            && (i == 0
-                || rows[i - 1].input != row.input
-                || rows.get(i + 1).is_none_or(|next| next.input != row.input));
-        if !(changed || last || event || row.frame % every == 0) {
-            skipped += 1;
-            continue;
-        }
-        if skipped > 0 {
-            writeln!(out, "  ... {skipped} frame(s)").unwrap();
-            skipped = 0;
-        }
-        writeln!(
-            out,
-            "{:>5} | {:<10} | {:>9} | {:>10} | {:>6} | {:>8} | {:>4} | {:<6} | {}",
-            row.frame,
-            row.input,
-            fixed(row.finger, 1),
-            fixed(row.swipe_vx, 0),
-            fixed(row.pan, 3),
-            fixed(row.pan_v, 2),
-            row.page,
-            row.phase,
-            row.edge,
-        )
-        .unwrap();
-    }
-    out
+    support::table(&COLUMNS, &rows, every)
 }
 
 /// A slow drag (360 dp/s, under a flick) past half a page, held, and let
@@ -407,4 +310,139 @@ fn reduced_motion_cuts() {
         Settle,
     ];
     insta::assert_snapshot!(trace(&mut app, carousel, &steps, 5));
+}
+
+/// What each page of `carousel` shows as: on screen or hidden, taking
+/// taps or shielded, and whether its focus target has the focus.
+fn pages_column(app: &mut App, carousel: Entity) -> Vec<String> {
+    let world = app.world_mut();
+    let focused = world.resource::<InputFocus>().get();
+    let mut pages: Vec<(usize, String)> = world
+        .query::<(&CarouselPage, &ChildOf, &Visibility, &Children)>()
+        .iter(world)
+        .filter(|(_, parent, ..)| parent.parent() == carousel)
+        .map(|(page, _, visibility, kids)| {
+            let shown = if *visibility == Visibility::Hidden {
+                "hidden"
+            } else {
+                "shown"
+            };
+            let shielded = kids.iter().any(|kid| {
+                world.get::<CarouselShield>(kid).is_some()
+                    && world.get::<Pickable>(kid) != Some(&Pickable::IGNORE)
+            });
+            let focus = kids.iter().any(|kid| Some(kid) == focused);
+            let state = format!(
+                "{shown}{}{}",
+                if shielded { "" } else { " taps" },
+                if focus { " focused" } else { "" }
+            );
+            (page.0, state)
+        })
+        .collect();
+    pages.sort();
+    pages.into_iter().map(|(_, state)| state).collect()
+}
+
+const FOCUS_COLUMNS: [Column; 7] = [
+    Column("frame", 5, Right),
+    Column("input", 10, Left),
+    Column("pan", 6, Right),
+    Column("page", 4, Right),
+    Column("page 0", 19, Left),
+    Column("page 1", 19, Left),
+    Column("on screen", 0, Left),
+];
+
+/// A carousel of 3 pages, each with a focus target, the first focused.
+fn focus_carousel(app: &mut App) -> Entity {
+    let carousel = carousel(app, 0, 3);
+    let world = app.world_mut();
+    let pages: Vec<(Entity, usize)> = world
+        .query::<(Entity, &CarouselPage)>()
+        .iter(world)
+        .map(|(entity, page)| (entity, page.0))
+        .collect();
+    for (page, index) in pages {
+        let target = world.spawn((CarouselFocus, ChildOf(page))).id();
+        if index == 0 {
+            world
+                .resource_mut::<InputFocus>()
+                .set(target, FocusCause::Auto);
+        }
+    }
+    app.update();
+    carousel
+}
+
+/// Runs `frames` frames, the input of a frame applied before it runs, and
+/// writes where the pan is, how each of the first two pages takes input,
+/// and how much of page 1 is on screen.
+fn focus_trace(
+    app: &mut App,
+    carousel: Entity,
+    frames: usize,
+    input: &dyn Fn(usize, &mut App) -> Option<String>,
+) -> String {
+    let mut rows = Vec::new();
+    for frame in 1..=frames {
+        let what = input(frame, app).unwrap_or_default();
+        app.update();
+        let pan = app.world().get::<Carousel>(carousel).unwrap().pan();
+        let page = app.world().get::<Pager>(carousel).unwrap().page;
+        let states = pages_column(app, carousel);
+        let key = format!("{page} {} {}", states[0], states[1]);
+        rows.push(Row {
+            frame,
+            cells: vec![
+                frame.to_string(),
+                what.clone(),
+                fixed(pan, 3),
+                page.to_string(),
+                states[0].clone(),
+                states[1].clone(),
+                format!("{}%", fixed(100.0 * pan.clamp(0.0, 1.0), 0)),
+            ],
+            key,
+            input: what,
+        });
+    }
+    support::table(&FOCUS_COLUMNS, &rows, 4)
+}
+
+/// The page set from code: the pages and the focus as the pan springs
+/// from page 0 to page 1.
+#[test]
+fn a_page_set_from_code_takes_the_focus_along() {
+    let mut app = app();
+    let carousel = focus_carousel(&mut app);
+    let snapshot = focus_trace(&mut app, carousel, 24, &|frame, app| {
+        (frame == 1).then(|| {
+            app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
+            "page = 1".to_owned()
+        })
+    });
+    insta::assert_snapshot!(snapshot);
+}
+
+/// A short flick: the pages and the focus as the flick commits and the
+/// pan springs on.
+#[test]
+fn a_flick_takes_the_focus_along() {
+    let mut app = app();
+    let carousel = focus_carousel(&mut app);
+    let snapshot = focus_trace(&mut app, carousel, 24, &|frame, app| {
+        let dx = match frame {
+            1 => -DRAG_SLOP,
+            2..=5 => -10.0,
+            6 => {
+                support::end_drag(app, carousel);
+                return Some("lift".to_owned());
+            }
+            _ => return None,
+        };
+        support::drag(app, carousel, Vec2::new(dx, 0.0));
+        Some(format!("move {}", fixed(dx, 1)))
+    });
+    insta::assert_snapshot!(snapshot);
 }

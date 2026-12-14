@@ -1,0 +1,25 @@
+---
+source: tests/controls_tree.rs
+expression: out
+---
+NeonChoice @ (16, 16) 152x48: [RadioGroup], tab 0
+  ChoiceOption 0 @ (16, 16) 48x48: [RadioButton]
+    Text "EASY" @ (24, 32) 34x17
+  ChoiceOption 1 @ (68, 16) 48x48: [RadioButton], checked
+    Text "NORMAL" @ (65, 32) 55x17
+  ChoiceOption 2 @ (120, 16) 48x48: [RadioButton]
+    Text "HARD" @ (127, 32) 36x17
+NeonChoice @ (16, 16) 300x152: [RadioGroup], tab 0
+  ChoiceOption 0 @ (16, 16) 300x48: [RadioButton]
+    Text "EASY" @ (30, 32) 34x17
+  ChoiceOption 1 @ (16, 68) 300x48: [RadioButton], checked
+    Text "NORMAL" @ (30, 84) 55x17
+  ChoiceOption 2 @ (16, 120) 300x48: [RadioButton]
+    Text "HARD" @ (30, 136) 36x17
+NeonChoice @ (16, 16) 152x48: [RadioGroup], tab 0
+  ChoiceOption 0 @ (16, 16) 48x48: [RadioButton], disabled
+    Text "EASY" @ (24, 32) 34x17
+  ChoiceOption 1 @ (68, 16) 48x48: [RadioButton], disabled, checked
+    Text "NORMAL" @ (65, 32) 55x17
+  ChoiceOption 2 @ (120, 16) 48x48: [RadioButton], disabled
+    Text "HARD" @ (127, 32) 36x17

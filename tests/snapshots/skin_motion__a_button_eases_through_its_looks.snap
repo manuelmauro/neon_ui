@@ -1,0 +1,67 @@
+---
+source: tests/skin_motion.rs
+expression: "trace(&mut app, button, &script, 5)"
+---
+frame | input     | phase  | fill      | edge      | text      | glow      | blur | nudge
+    1 | hover     | easing | #0f1624ff | #88a7ecc3 | #88a7ecff | #88a7ec26 | 12.0 | 1.65
+  ... 3 frame(s)
+    5 |           | easing | #0b2424ff | #67edccf3 | #67edccff | #67edcc63 | 12.0 | 4.32
+  ... 4 frame(s)
+   10 |           | easing | #0a2824ff | #5ffdc5fd | #5ffdc5ff | #5ffdc571 | 12.0 | 4.91
+  ... 4 frame(s)
+   15 |           | easing | #0a2824ff | #5effc4ff | #5effc4ff | #5effc472 | 12.0 | 4.99
+  ... 2 frame(s)
+   18 |           | still  | #0a2824ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+  ... 1 frame(s)
+   20 |           | still  | #0a2824ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+   21 | press     | easing | #0c322bff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+  ... 3 frame(s)
+   25 |           | easing | #0f4235ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+  ... 4 frame(s)
+   30 |           | easing | #104638ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+   31 |           | still  | #104638ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+  ... 3 frame(s)
+   35 |           | still  | #104638ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+  ... 4 frame(s)
+   40 |           | still  | #104638ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+   41 | let go    | easing | #0e3c31ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+  ... 3 frame(s)
+   45 |           | easing | #0b2c27ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+  ... 3 frame(s)
+   49 |           | still  | #0a2824ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+   50 |           | still  | #0a2824ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+  ... 4 frame(s)
+   55 |           | still  | #0a2824ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+  ... 4 frame(s)
+   60 |           | still  | #0a2824ff | #5effc4ff | #5effc4ff | #5effc473 | 12.0 | 5.00
+   61 | hover off | easing | #0c1f24ff | #73d3d7e2 | #73d3d7ff | #73d3d74d | 12.0 | 3.35
+  ... 3 frame(s)
+   65 |           | easing | #101124ff | #948df7b2 | #948df7ff | #948df710 | 12.0 | 0.68
+  ... 4 frame(s)
+   70 |           | easing | #110d24ff | #9c7dfea7 | #9c7dfeff | #9c7dfe02 | 12.0 | 0.09
+  ... 4 frame(s)
+   75 |           | easing | #110d24ff | #9d7bffa6 | #9d7bffff | #9d7bff00 | 12.0 | 0.00
+   76 |           | still  | #110d24ff | #9d7bffa6 | #9d7bffff | #9d7bff00 | 12.0 | 0.00
+  ... 3 frame(s)
+   80 |           | still  | #110d24ff | #9d7bffa6 | #9d7bffff | #9d7bff00 | 12.0 | 0.00
+   81 | disable   | easing | #110d24ff | #9d7bff7b | #937ae5ff | #9d7bff00 | 12.0 | 0.00
+  ... 3 frame(s)
+   85 |           | easing | #110d24ff | #9d7bff35 | #8479baff | #9d7bff00 | 12.0 | 0.00
+  ... 4 frame(s)
+   90 |           | easing | #110d24ff | #9d7bff26 | #8179b0ff | #9d7bff00 | 12.0 | 0.00
+  ... 4 frame(s)
+   95 |           | easing | #110d24ff | #9d7bff24 | #8079afff | #9d7bff00 | 12.0 | 0.00
+   96 |           | still  | #110d24ff | #9d7bff24 | #8079afff | #9d7bff00 | 12.0 | 0.00
+  ... 3 frame(s)
+  100 |           | still  | #110d24ff | #9d7bff24 | #8079afff | #9d7bff00 | 12.0 | 0.00
+  101 | enable    | easing | #110d24ff | #9d7bff4f | #8a7ac9ff | #9d7bff00 | 12.0 | 0.00
+  ... 3 frame(s)
+  105 |           | easing | #110d24ff | #9d7bff94 | #997bf4ff | #9d7bff00 | 12.0 | 0.00
+  ... 4 frame(s)
+  110 |           | easing | #110d24ff | #9d7bffa3 | #9c7bfeff | #9d7bff00 | 12.0 | 0.00
+  ... 4 frame(s)
+  115 |           | easing | #110d24ff | #9d7bffa5 | #9d7bffff | #9d7bff00 | 12.0 | 0.00
+  ... 1 frame(s)
+  117 |           | still  | #110d24ff | #9d7bffa6 | #9d7bffff | #9d7bff00 | 12.0 | 0.00
+  ... 2 frame(s)
+  120 |           | still  | #110d24ff | #9d7bffa6 | #9d7bffff | #9d7bff00 | 12.0 | 0.00

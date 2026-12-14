@@ -1,0 +1,21 @@
+---
+source: tests/chart_geometry.rs
+expression: drawing(&chart)
+---
+label "0%" Left y 160.0 #968ec8ff
+label "50%" Left y 80.0 #968ec8ff
+label "100%" Left y 0.0 #968ec8ff
+segment (0.0, 160.0) -> (300.0, 160.0) w 1.0 #9d7bff24
+segment (0.0, 80.0) -> (300.0, 80.0) w 1.0 #9d7bff24
+segment (0.0, 0.0) -> (300.0, 0.0) w 1.0 #9d7bff24
+segment (0.0, 96.0) -> (60.0, 72.0) w 2.0 #5effc4ff glow #5effc48c 6
+segment (60.0, 72.0) -> (120.0, 80.0) w 2.0 #5effc4ff glow #5effc48c 6
+segment (120.0, 80.0) -> (180.0, 48.0) w 2.0 #5effc4ff glow #5effc48c 6
+segment (180.0, 48.0) -> (240.0, 56.0) w 2.0 #5effc4ff glow #5effc48c 6
+segment (240.0, 56.0) -> (300.0, 32.0) w 2.0 #5effc4ff glow #5effc48c 6
+marker (0.0, 96.0) side 8.0 #5effc4ff
+marker (60.0, 72.0) side 8.0 #5effc4ff
+marker (120.0, 80.0) side 8.0 #5effc4ff
+marker (180.0, 48.0) side 8.0 #5effc4ff
+marker (240.0, 56.0) side 8.0 #5effc4ff
+marker (300.0, 32.0) side 12.0 #5effc4ff

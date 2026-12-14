@@ -1,0 +1,23 @@
+---
+source: tests/fade_motion.rs
+expression: snapshot
+---
+frame | input                  | outer a | inner a | inner pointer
+    1 | fade 0.25 s, despawn   |   0.987 |   0.987 | ignore
+    2 |                        |   0.951 |   0.951 | ignore
+    3 |                        |   0.896 |   0.896 | ignore
+    4 |                        |   0.825 |   0.825 | ignore
+    5 |                        |   0.741 |   0.741 | ignore
+    6 |                        |   0.648 |   0.648 | ignore
+    7 |                        |   0.550 |   0.550 | ignore
+    8 |                        |   0.450 |   0.450 | ignore
+    9 |                        |   0.352 |   0.352 | ignore
+   10 |                        |   0.259 |   0.259 | ignore
+   11 |                        |   0.175 |   0.175 | ignore
+   12 |                        |   0.104 |   0.104 | ignore
+   13 |                        |   0.049 |   0.049 | ignore
+   14 |                        |   0.013 |   0.013 | ignore
+   15 |                        |    gone |    gone | gone
+   16 |                        |    gone |    gone | gone
+   17 |                        |    gone |    gone | gone
+   18 |                        |    gone |    gone | gone
