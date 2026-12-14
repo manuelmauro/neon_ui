@@ -1,10 +1,12 @@
-# Two UI kits for Bevy games over one headless core:
+# A UI kit for Bevy games over a headless core other kits share:
 #
 # - `headless_ui`: behaviour without a look (scrolling, swipes, pagers,
 #   carousels, dropdowns, steppers, fades, focus, safe area, interaction
 #   states, the mobile-first tokens). Knows nothing of any palette.
 # - `neon_ui`: neon over deep space.
-# - `pastel_ui`: pastel paper, calligraphy and patterns.
+#
+# pastel_ui (github.com/manuelmauro/pastel_ui) is another kit over
+# `headless_ui`, depending on it from here by git revision.
 #
 # Games depend on a kit by git revision and Cargo finds it by name in this
 # workspace: `neon_ui = { git = "...", rev = "..." }` keeps working.

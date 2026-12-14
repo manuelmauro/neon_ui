@@ -40,7 +40,7 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   (previous and next buttons around "page / pages") and `NeonStepper` (a
   whole number between − and + keys), the last two drawn over the
   headless parts below; `NeonChoice` (one of a few options, side by side
-  or stacked) and `NeonDropdown` (one of a list, as a button showing the
+  or stacked, over the headless `Choice`) and `NeonDropdown` (one of a list, as a button showing the
   chosen option that opens a popup of them all, placed under or over it
   inside the safe area and scrolling when taller than the room it has;
   touch, mouse and keyboard; drawn over the headless `Dropdown`). Both trigger `ChoiceChanged`, so one swaps
@@ -49,7 +49,10 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   it is open; a choice left past their end moves to the last option and
   triggers `ChoiceChanged`.
 - `headless`: behaviour without a look, for widgets `bevy_ui_widgets`
-  lacks. `Stepper` keeps a whole number within a range, stepped by
+  lacks, shared with every kit on the `headless_ui` crate (as are `anim`,
+  `focus`, `layout`, `overscroll`, `safe_area` and `scroll`, re-exported
+  here). `Choice` keeps which of a few options is chosen, checking its
+  `ChoiceOption` radio buttons, and triggers `ChoiceChanged`. `Stepper` keeps a whole number within a range, stepped by
   `StepperKey` buttons; it is controlled, triggering `ValueChange<i64>`
   (`stepper_self_update` applies it), and disables a key at its end of the
   range. `Pager` turns a page within `0..pages` with `PagerStep` buttons
@@ -146,10 +149,11 @@ on them, and sliding off cancels. Add `ActivateOnPress` to a control whose
 moment matters (a game's answer) to have it activate as the finger lands.
 Buttons trigger `Activate`.
 Checkboxes are controlled: they trigger `ValueChange<bool>`, and your
-observer inserts or removes `Checked`. A stepper's and a pager's state is
-on the headless part they come with, which you patch:
+observer inserts or removes `Checked`. A stepper's, a pager's and a
+choice's state is on the headless part they come with, which you patch:
 `@NeonStepper { @suffix: "-BACK" } Stepper { value: 3, min: 1, max: 9 }`,
-`@NeonPager Pager { pages: 4 }`. Add `InteractionDisabled` to turn a
+`@NeonPager Pager { pages: 4 }`,
+`@NeonChoice { @options: options } Choice { selected: 1 }`. Add `InteractionDisabled` to turn a
 control off. Text anywhere inside a button takes its skin's colour, except
 under `OwnTextColor`.
 
