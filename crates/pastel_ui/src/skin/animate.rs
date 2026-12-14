@@ -1,0 +1,218 @@
+//! Skins in motion: [`skinned`] draws a widget in its skin's resting look,
+//! and every frame each skinned widget eases ([`SkinEasing`]) towards the
+//! look of its [`VisualState`], its pattern, lift and tilt included.
+
+use bevy::{picking::Pickable, prelude::*};
+use headless_ui::{
+    interaction::VisualState,
+    paint::{ContentInk, ContentPainter, Ink},
+};
+
+use super::{EDGE_WIDTH, Shade, Skin, SkinIcon};
+use crate::{
+    pattern::{PatternFill, PatternLayer, TILE_PX},
+    theme::{Palette, themed},
+};
+
+/// The look currently on screen, between two [`Skin`] looks while easing.
+#[derive(Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+#[require(VisualState, ContentInk)]
+pub struct SkinState(pub(super) Option<Shade>);
+
+/// The layer a skin prints its pattern on.
+#[derive(Component, Clone, Copy, Debug)]
+pub(super) struct SkinPattern(Entity);
+
+/// The sheet every skinned widget is drawn as: a fill in a thin ink frame
+/// ([`EDGE_WIDTH`]) with the skin's corners, a shadow under it and room to
+/// lift and tilt. Colours come from the [`Skin`]; a skin that prints a
+/// pattern gets a layer for it under the widget's content.
+pub fn skinned(skin: Skin) -> impl Scene {
+    let idle = skin.idle;
+    let fill = themed(move |p| BackgroundColor(idle.resolve(p).fill));
+    let edge = themed(move |p| BorderColor::all(idle.resolve(p).edge));
+    let shadow = themed(move |p| BoxShadow(vec![idle.resolve(p).box_shadow()]));
+    let transform = themed(move |p| idle.resolve(p).transform());
+    bsn! {
+        skin
+        Node {
+            border: UiRect::all(px(EDGE_WIDTH)),
+            border_radius: {skin.border_radius()},
+        }
+        @{fill}
+        @{edge}
+        @{shadow}
+        @{transform}
+    }
+}
+
+/// How fast skinned widgets ease towards a new look, as rates per second:
+/// what is left to go shrinks by `e^-rate` each second. Insert your own to
+/// change it; [`SkinEasing::DEFAULT`] unless you do.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Resource, Clone, Default, PartialEq)]
+pub struct SkinEasing {
+    /// The fill, pattern, frame and text colours.
+    pub rate: f32,
+    /// The lift, tilt and shadow: slower, as paper settles.
+    pub motion_rate: f32,
+}
+
+impl SkinEasing {
+    /// Colours most of the way (95%) in an eighth of a second, motion in a
+    /// fifth.
+    pub const DEFAULT: SkinEasing = SkinEasing {
+        rate: 24.0,
+        motion_rate: 15.0,
+    };
+
+    /// Easing that is most of the way (95%) there after `seconds` for the
+    /// colours and `motion_seconds` for the motion, as a CSS transition of
+    /// that duration would be. No time at all is no easing.
+    pub fn from_seconds(seconds: f32, motion_seconds: f32) -> SkinEasing {
+        let rate = |seconds: f32| {
+            if seconds > 0.0 {
+                3.0 / seconds
+            } else {
+                f32::INFINITY
+            }
+        };
+        SkinEasing {
+            rate: rate(seconds),
+            motion_rate: rate(motion_seconds),
+        }
+    }
+
+    fn step(rate: f32, delta: f32) -> f32 {
+        if rate.is_infinite() {
+            1.0
+        } else {
+            1.0 - (-rate * delta).exp()
+        }
+    }
+}
+
+impl Default for SkinEasing {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Gives a widget whose skin prints a pattern the layer to print it on,
+/// first among its children so it lies under them.
+pub(super) fn print_patterns(
+    insert: On<Insert<Skin>>,
+    widgets: Query<(&Skin, Has<SkinPattern>)>,
+    palette: Res<Palette>,
+    mut commands: Commands,
+) {
+    let Ok((skin, printed)) = widgets.get(insert.entity) else {
+        return;
+    };
+    let Some(fill) = skin.pattern().filter(|_| !printed) else {
+        return;
+    };
+    let layer = commands
+        .spawn((
+            PatternLayer { scale: fill.scale },
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                right: px(0),
+                top: px(0),
+                bottom: px(0),
+                border_radius: skin.border_radius(),
+                ..default()
+            },
+            ImageNode {
+                image: fill.pattern.handle(),
+                color: skin.idle.resolve(&palette).pattern,
+                rect: Some(Rect::new(0.0, 0.0, TILE_PX as f32, TILE_PX as f32)),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .id();
+    commands
+        .entity(insert.entity)
+        .insert_children(0, &[layer])
+        .insert(SkinPattern(layer));
+}
+
+type SkinQuery<'w> = (
+    Entity,
+    &'w Skin,
+    &'w VisualState,
+    &'w mut SkinState,
+    &'w mut ContentInk,
+    &'w mut BackgroundColor,
+    &'w mut BorderColor,
+    &'w mut BoxShadow,
+    &'w mut UiTransform,
+    Option<&'w SkinPattern>,
+);
+
+/// Eases every skinned widget towards the look of its state and colours
+/// what is inside it to match.
+pub(super) fn animate_skins(
+    time: Res<Time>,
+    mut widgets: Query<SkinQuery>,
+    // Disjoint from the icons the painter tints.
+    mut layers: Query<(&mut ImageNode, &mut PatternLayer), Without<SkinIcon>>,
+    mut painter: ContentPainter,
+    (palette, easing): (Res<Palette>, Res<SkinEasing>),
+) {
+    let t = SkinEasing::step(easing.rate, time.delta_secs());
+    let motion_t = SkinEasing::step(easing.motion_rate, time.delta_secs());
+    for item in &mut widgets {
+        let (
+            entity,
+            skin,
+            state,
+            mut shown,
+            mut ink,
+            mut bg,
+            mut border,
+            mut shadow,
+            mut transform,
+            pattern,
+        ) = item;
+        let look = skin.look(*state);
+        let target = look.resolve(&palette);
+        let shade = match shown.0 {
+            Some(current) if current == target => continue,
+            Some(current) if current.distance(&target) > 0.002 => current.mix(&target, t, motion_t),
+            _ => target,
+        };
+        shown.0 = Some(shade);
+
+        bg.0 = shade.fill;
+        *border = BorderColor::all(shade.edge);
+        match shadow.0.first_mut() {
+            Some(style) => *style = shade.box_shadow(),
+            None => shadow.0.push(shade.box_shadow()),
+        }
+        *transform = shade.transform();
+        if let Some(SkinPattern(layer)) = pattern
+            && let Ok((mut image, mut layer)) = layers.get_mut(*layer)
+        {
+            image.color = shade.pattern;
+            // A look printed with another pattern prints with it.
+            if let Some(PatternFill { pattern, scale, .. }) = look.pattern {
+                if image.image != pattern.handle() {
+                    image.image = pattern.handle();
+                }
+                if layer.scale != scale {
+                    layer.scale = scale;
+                }
+            }
+        }
+        let content = Ink {
+            text: shade.text,
+            mark: shade.mark,
+        };
+        ink.0 = Some(content);
+        painter.paint(entity, content);
+    }
+}

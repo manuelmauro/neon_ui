@@ -1,0 +1,16 @@
+[package]
+name = "neon_ui"
+description = "Neon-over-deep-space UI kit for Bevy games: theme, skinned widgets, safe area and UI scaling"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+headless_ui.workspace = true
+bevy.workspace = true
+accesskit.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
