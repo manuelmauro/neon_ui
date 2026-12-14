@@ -422,8 +422,25 @@ fn only_the_committed_page_takes_input() {
     );
 }
 
+/// Turns `carousel` to `page` from code, and runs frames until its pan is
+/// half way there: the focus stays where it was until then.
+fn turn_half_way(app: &mut App, carousel: Entity, page: usize) {
+    let before = focused(app);
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = page;
+    for _ in 0..60 {
+        app.update();
+        if (pan(app, carousel) - page as f32).abs() <= 0.5 {
+            return;
+        }
+        assert_eq!(focused(app), before, "moved with the page mostly off");
+    }
+    panic!("never half way to {page}");
+}
+
 /// The focus starts on the committed page's target, goes to the target
-/// of each page committed, and leaves a page going away that has none.
+/// of each page committed once the pan is half way to it (not while that
+/// page is mostly off the carousel), and leaves a page going away that
+/// has none.
 #[test]
 fn the_focus_goes_with_the_committed_page() {
     let mut app = app();
@@ -431,27 +448,40 @@ fn the_focus_goes_with_the_committed_page() {
     let first = button(&mut app, carousel, 0);
     let second = button(&mut app, carousel, 1);
     assert_eq!(focused(&app), Some(first));
-    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
-    app.update();
+    turn_half_way(&mut app, carousel, 1);
     assert_eq!(focused(&app), Some(second));
-    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 2;
-    app.update();
+    turn_half_way(&mut app, carousel, 2);
     assert_eq!(focused(&app), None, "off the page going away");
 
-    // Focus outside the pages stays where it is.
+    // Focus outside the pages stays where it is, unless a page committed
+    // has a target.
     let outside = app.world_mut().spawn(Button).id();
     app.world_mut()
         .resource_mut::<InputFocus>()
         .set(outside, bevy::input_focus::FocusCause::Navigated);
-    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
-    app.update();
+    turn_half_way(&mut app, carousel, 1);
     assert_eq!(focused(&app), Some(second));
     app.world_mut()
         .resource_mut::<InputFocus>()
         .set(outside, bevy::input_focus::FocusCause::Navigated);
-    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 2;
-    app.update();
+    turn_half_way(&mut app, carousel, 2);
     assert_eq!(focused(&app), Some(outside));
+}
+
+/// A page committed and taken back before the pan is half way to it
+/// never takes the focus.
+#[test]
+fn a_page_taken_back_early_never_takes_the_focus() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let first = button(&mut app, carousel, 0);
+    button(&mut app, carousel, 1);
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
+    frames(&mut app, 3);
+    assert!(pan(&app, carousel) < 0.5);
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 0;
+    frames(&mut app, 60);
+    assert_eq!(focused(&app), Some(first));
 }
 
 /// Spawned on a page, a carousel rests there: nothing slides in. A page

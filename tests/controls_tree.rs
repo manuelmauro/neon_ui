@@ -125,7 +125,8 @@ fn checkboxes() {
 }
 
 /// A choice of three side by side, the second chosen; the same stacked;
-/// and the same locked.
+/// and the same locked. Side by side, the options are as wide as each
+/// other, and as the widest label.
 #[test]
 fn choices() {
     let options = || vec!["EASY".to_owned(), "NORMAL".to_owned(), "HARD".to_owned()];
@@ -134,6 +135,7 @@ fn choices() {
         &mut app,
         bsn! { @NeonChoice { @options: {options()} } NeonChoice { selected: 1 } },
     );
+    support::options_hold_their_labels(&mut app);
     let mut app = self::app();
     out.push_str(&tree_of(
         &mut app,

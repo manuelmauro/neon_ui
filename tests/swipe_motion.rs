@@ -93,7 +93,11 @@ fn trace(app: &mut App, area: Entity, steps: &[Step], every: usize) -> String {
                 edge = format!("{name} pull {} glow {}", fixed(pull, 1), fixed(glow, 2));
             }
         }
-        let key = format!("{way} {page} {}", &edge[..1]);
+        let key = format!(
+            "{way} {page} {} {}",
+            &edge[..1],
+            swipe.velocity() == Vec2::ZERO
+        );
         rows.push(Row {
             frame,
             cells: vec![
@@ -194,8 +198,9 @@ fn a_flick_turns_the_page_and_a_flick_back_turns_none() {
 }
 
 /// The same 108 dp drag past the last page, on a plain pager and on a
-/// carousel: how far each says the finger pulled, and how lit the edge
-/// is, as it pulls and as the glow fades after.
+/// carousel: how far each says the finger pulled (the same: since the
+/// swipe took the drag), and how lit the edge is, as it pulls and as the
+/// glow fades after.
 #[test]
 fn a_pull_past_the_last_page_on_a_pager_and_a_carousel() {
     let steps = [
@@ -208,15 +213,25 @@ fn a_pull_past_the_last_page_on_a_pager_and_a_carousel() {
         Settle,
     ];
     let mut both = String::new();
+    let mut edges = Vec::new();
     for carousel in [false, true] {
         let mut app = support::kit_app();
         let area = area(&mut app, 2, 3, carousel);
+        let trace = trace(&mut app, area, &steps, 4);
+        // The edge column, frame by frame, while the finger pulls.
+        let pulls: Vec<String> = trace
+            .lines()
+            .filter(|line| line.contains("move"))
+            .map(|line| line.rsplit(" | ").next().unwrap().to_owned())
+            .collect();
+        edges.push(pulls);
         both.push_str(if carousel {
             "\ncarousel:\n"
         } else {
             "pager:\n"
         });
-        both.push_str(&trace(&mut app, area, &steps, 4));
+        both.push_str(&trace);
     }
+    assert_eq!(edges[0], edges[1], "a pager and a carousel light alike");
     insta::assert_snapshot!(both);
 }

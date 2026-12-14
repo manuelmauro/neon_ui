@@ -3,11 +3,11 @@ source: tests/display_tree.rs
 expression: "support::table(&columns, &rows, 1)"
 ---
    at | dot 0              | dot 1              | dot 2
--0.20 | x183.0 w12.0 #6be5d0ed | x200.0 w6.0 #9d7bffa6 | x211.0 w6.0 #9d7bffa6
+-0.20 | x182.0 w14.0 #5effc4ff | x201.0 w6.0 #9d7bffa6 | x212.0 w6.0 #9d7bffa6
  0.00 | x182.0 w14.0 #5effc4ff | x201.0 w6.0 #9d7bffa6 | x212.0 w6.0 #9d7bffa6
  0.25 | x182.0 w12.0 #6eded3e9 | x199.0 w8.0 #8d9cf0bc | x212.0 w6.0 #9d7bffa6
  0.50 | x182.0 w10.0 #7ebde2d2 | x197.0 w10.0 #7ebde2d2 | x212.0 w6.0 #9d7bffa6
  1.00 | x182.0 w6.0 #9d7bffa6 | x193.0 w14.0 #5effc4ff | x212.0 w6.0 #9d7bffa6
  1.75 | x182.0 w6.0 #9d7bffa6 | x193.0 w8.0 #8d9cf0bc | x206.0 w12.0 #6eded3e9
  2.00 | x182.0 w6.0 #9d7bffa6 | x193.0 w6.0 #9d7bffa6 | x204.0 w14.0 #5effc4ff
- 2.20 | x183.0 w6.0 #9d7bffa6 | x194.0 w6.0 #9d7bffa6 | x205.0 w12.0 #6be5d0ed
+ 2.20 | x182.0 w6.0 #9d7bffa6 | x193.0 w6.0 #9d7bffa6 | x204.0 w14.0 #5effc4ff

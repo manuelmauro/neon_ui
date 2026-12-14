@@ -10,6 +10,7 @@ use bevy::{
     window::SystemCursorIcon,
 };
 
+use super::Names;
 use crate::{
     focus::FocusIndicator,
     scroll::TapToActivate,
@@ -21,7 +22,9 @@ use crate::{
 /// width (text size "100% | 130% | 160% | 200%"), or stacked, each a
 /// full-width row (a palette, its colours shown beside its name; see
 /// [`NeonChoiceProps::details`]). Each option is a touch target at least
-/// [`theme::TARGET_MIN`] tall.
+/// [`theme::TARGET_MIN`] tall. Side by side, the options are as wide as
+/// each other, and never narrower than the widest label needs: a choice
+/// given no width is as wide as that makes it.
 ///
 /// Tapping an option chooses it and triggers a [`ChoiceChanged`] on the
 /// choice; arrow keys move the choice while it has focus. Setting
@@ -88,16 +91,14 @@ impl NeonChoice {
                 let detail = details.next().unwrap_or_else(|| Box::new(bsn_list! {}));
                 // Side by side, options share the width, their label above
                 // their details; stacked, each is a row, label on the left.
-                let (grow, direction, justify, padding) = if stacked {
+                let (direction, justify, padding) = if stacked {
                     (
-                        0.0_f32,
                         FlexDirection::Row,
                         JustifyContent::SpaceBetween,
                         UiRect::axes(px(12), px(8)),
                     )
                 } else {
                     (
-                        1.0_f32,
                         FlexDirection::Column,
                         JustifyContent::Center,
                         UiRect::axes(px(8), px(6)),
@@ -111,8 +112,6 @@ impl NeonChoice {
                     EntityCursor::System(SystemCursorIcon::Pointer)
                     Hovered
                     Node {
-                        flex_grow: grow,
-                        flex_basis: { if stacked { Val::Auto } else { px(0) } },
                         flex_direction: direction,
                         min_width: px(theme::TARGET_MIN),
                         min_height: px(theme::TARGET_MIN),
@@ -124,6 +123,7 @@ impl NeonChoice {
                     }
                     Children [
                         @theme::display(label, theme::FONT_SM, text)
+                        Names
                         --
                         {detail}
                     ]
@@ -137,8 +137,14 @@ impl NeonChoice {
             TabIndex(0)
             FocusIndicator
             on(choose)
+            // Side by side, options are columns of a grid, as wide as each
+            // other and as the widest label needs: they share a width given
+            // to the choice, and size it when none is.
             Node {
-                flex_direction: { if stacked { FlexDirection::Column } else { FlexDirection::Row } },
+                display: { if stacked { Display::Flex } else { Display::Grid } },
+                flex_direction: FlexDirection::Column,
+                grid_auto_flow: GridAutoFlow::Column,
+                grid_auto_columns: vec![GridTrack::flex(1.0)],
                 column_gap: px(4),
                 row_gap: px(4),
                 align_items: AlignItems::Stretch,

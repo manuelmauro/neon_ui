@@ -19,7 +19,8 @@ use crate::theme::{self, Palette, Tint};
 #[scene(NeonMeterProps)]
 #[reflect(Component, Clone, Default)]
 pub struct NeonMeter {
-    /// How full the meter is, from 0 to 1; `None` for no value.
+    /// How full the meter is, from 0 to 1; `None` for no value. A value
+    /// that is not a number reads as none.
     pub value: Option<f32>,
 }
 
@@ -65,9 +66,14 @@ impl NeonMeter {
         }
     }
 
+    /// The value the meter shows: none for one that is not a number.
+    fn shown(&self) -> Option<f32> {
+        self.value.filter(|value| !value.is_nan())
+    }
+
     /// The value as the meter writes it: a whole percentage, or a dash.
     pub fn readout(&self) -> String {
-        match self.value {
+        match self.shown() {
             Some(value) => format!("{:.0}%", value.clamp(0.0, 1.0) * 100.0),
             None => "—".into(),
         }
@@ -105,14 +111,14 @@ pub(super) fn update_meters(
     palette: Res<Palette>,
 ) {
     for (entity, meter) in &meters {
-        let color = if meter.value.is_some() {
+        let color = if meter.shown().is_some() {
             palette.text
         } else {
             palette.text_faint
         };
         for part in children.iter_descendants(entity) {
             if let Ok(mut bar) = bars.get_mut(part) {
-                bar.value = meter.value.unwrap_or(0.0);
+                bar.value = meter.shown().unwrap_or(0.0);
             }
             if let Ok((mut text_color, text, is_readout)) = texts.get_mut(part) {
                 text_color.0 = color;
@@ -135,5 +141,6 @@ mod tests {
         assert_eq!(meter(Some(0.57)).readout(), "57%");
         assert_eq!(meter(Some(1.4)).readout(), "100%");
         assert_eq!(meter(None).readout(), "—");
+        assert_eq!(meter(Some(f32::NAN)).readout(), "—", "not a number");
     }
 }

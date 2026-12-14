@@ -2,11 +2,11 @@
 source: tests/dropdown_tree.rs
 expression: "format!(\"{}{}\", support::tree(&app, dropdown, &describe),\nsupport::tree(&app, layer, &shallow))"
 ---
-NeonDropdown @ (20, 180) 200x48: [ComboBox expanded], tab 0
+NeonDropdown @ (20, 180) 200x48: [ComboBox expanded = "OPTION 1"], tab 0
   Label Text "OPTION 1" @ (34, 196) 153x17
   Chevron @ (199, 199) 8x8
 PopupLayer @ (0, 0) 400x300
   Node @ (0, 0) 400x300: no pointer
     Popup @ (20, 8) 200x168
       List @ (25, 13) 190x516: [ListBox]
-        Option 1 @ (25, 65) 190x48: [ListBoxOption selected], tab 0, focused, selected
+        Option 1 @ (25, 65) 190x48: [ListBoxOption selected "OPTION 1"], tab 0, focused, selected

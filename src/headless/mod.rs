@@ -19,7 +19,8 @@
 //!   committed (half way, or flicked). Its [`pan`](Carousel::pan), in
 //!   pages, is the one value the pages follow, and a game can follow it
 //!   too. Offscreen pages hide, pages in transit take no taps or focus,
-//!   and a [`CarouselFocus`] takes the focus as its page is committed.
+//!   and a [`CarouselFocus`] takes the focus once its page is committed and
+//!   the pan is half way to it.
 //!   With [`ReducedMotion`], which the game sets, it cuts instead.
 //! - [`Dropdown`]: one of a list of options, picked from a popup it opens
 //!   over the rest of the UI and places by itself (see
@@ -76,9 +77,14 @@ impl Plugin for HeadlessPlugin {
             .add_message::<bevy::picking::events::PointerCancel>()
             .add_systems(
                 PreUpdate,
-                pager::end_swipes.after(bevy::picking::PickingSystems::Last),
+                (pager::end_swipes, pager::hold_swipes_still)
+                    .chain()
+                    .after(bevy::picking::PickingSystems::Last),
             )
-            .add_systems(Update, stepper::disable_stepper_keys);
+            .add_systems(
+                Update,
+                (stepper::disable_stepper_keys, pager::disable_pager_steps),
+            );
         dropdown::plugin(app);
         carousel::plugin(app);
     }

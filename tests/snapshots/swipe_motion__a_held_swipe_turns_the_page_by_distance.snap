@@ -13,8 +13,9 @@ frame | input      | finger dp | swipe dp/s | way   | page |    pan | edge
    10 | move -5.8  |     -60.0 |       -347 | side  |    0 |      - | -
   ... 1 frame(s)
    12 |            |     -60.0 |       -347 | side  |    0 |      - | -
-  ... 3 frame(s)
-   16 |            |     -60.0 |       -347 | side  |    0 |      - | -
+  ... 2 frame(s)
+   15 |            |     -60.0 |          0 | side  |    0 |      - | -
+   16 |            |     -60.0 |          0 | side  |    0 |      - | -
   ... 2 frame(s)
    19 | lift       |       0.0 |          0 | -     |    1 |      - | -
    20 |            |       0.0 |          0 | -     |    1 |      - | -

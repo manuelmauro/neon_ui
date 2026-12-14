@@ -18,8 +18,10 @@ use crate::{
 /// The page and the number of pages are on the headless [`Pager`] it comes
 /// with: patch it to set them. The buttons move the page within `0..pages`
 /// and trigger a [`PageChanged`](crate::headless::PageChanged) on the
-/// pager; the game's observer shows that page. Setting the page from code
-/// moves the label but triggers nothing.
+/// pager; the game's observer shows that page. An arrow with nowhere to
+/// go (back on the first page, on on the last) is disabled, as a
+/// stepper's key at the end of its range. Setting the page from code
+/// moves the label and the arrows' state but triggers nothing.
 ///
 /// ```ignore
 /// bsn! { @NeonPager Pager { pages: 3 } on(show_page) }

@@ -16,7 +16,8 @@ use crate::theme::{Palette, Tint, tinted};
 #[scene(NeonBarProps)]
 #[reflect(Component, Clone, Default)]
 pub struct NeonBar {
-    /// How full the bar is, from 0 to 1.
+    /// How full the bar is, from 0 to 1; past either end, empty or full,
+    /// and empty if not a number.
     pub value: f32,
     /// The fill's colour.
     pub color: Tint,
@@ -92,7 +93,9 @@ pub(super) fn update_bars(
         }
         for part in children.iter_descendants(entity) {
             if let Ok((mut node, mut color, mut shadow)) = fills.get_mut(part) {
-                node.width = percent(bar.value.clamp(0.0, 1.0) * 100.0);
+                // Not a number, it is empty.
+                let value = if bar.value.is_nan() { 0.0 } else { bar.value };
+                node.width = percent(value.clamp(0.0, 1.0) * 100.0);
                 color.0 = bar.color.resolve(&palette);
                 if let Some(style) = shadow.0.first_mut() {
                     style.color = bar.glow.resolve(&palette);

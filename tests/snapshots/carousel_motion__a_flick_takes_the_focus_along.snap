@@ -8,12 +8,13 @@ frame | input      |    pan | page | page 0              | page 1              |
   ... 1 frame(s)
     4 | move -10.0 |  0.075 |    0 | shown taps focused  | shown               | 8%
     5 | move -10.0 |  0.100 |    0 | shown taps focused  | shown               | 10%
-    6 | lift       |  0.133 |    1 | shown               | shown taps focused  | 13%
+    6 | lift       |  0.133 |    1 | shown focused       | shown taps          | 13%
   ... 1 frame(s)
-    8 |            |  0.236 |    1 | shown               | shown taps focused  | 24%
+    8 |            |  0.236 |    1 | shown focused       | shown taps          | 24%
   ... 3 frame(s)
-   12 |            |  0.476 |    1 | shown               | shown taps focused  | 48%
-  ... 3 frame(s)
+   12 |            |  0.476 |    1 | shown focused       | shown taps          | 48%
+   13 |            |  0.531 |    1 | shown               | shown taps focused  | 53%
+  ... 2 frame(s)
    16 |            |  0.673 |    1 | shown               | shown taps focused  | 67%
   ... 3 frame(s)
    20 |            |  0.807 |    1 | shown               | shown taps focused  | 81%

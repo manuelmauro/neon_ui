@@ -4,7 +4,7 @@ expression: out
 ---
 NeonModal @ (0, 0) 400x300: barrier, z 10
   ModalDialog @ (50, 109) 300x83: [Dialog], tab group 0 modal
-    NeonTextButton @ (67, 127) 266x48: [Button], tab 0
+    NeonTextButton @ (67, 127) 266x48: [Button "RESUME"], tab 0
       Text "RESUME" @ (170, 141) 61x20
 
 Node @ (0, 0) 400x300: tab group 0

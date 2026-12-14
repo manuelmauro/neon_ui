@@ -4,7 +4,7 @@
 use bevy::{
     picking::events::{PointerCancel, PointerDrag, PointerDragEnd},
     prelude::*,
-    ui::UiScale,
+    ui::{InteractionDisabled, UiScale},
     ui_widgets::Activate,
 };
 
@@ -47,7 +47,9 @@ impl Pager {
     }
 }
 
-/// Which way a [`Pager`]'s step turns the page.
+/// Which way a [`Pager`]'s step turns the page. A step that has nowhere to
+/// turn (back on the first page, on on the last) is disabled
+/// (`InteractionDisabled`), and enabled again once it has.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub enum PagerStep {
@@ -72,6 +74,35 @@ fn turn(entity: Entity, step: PagerStep, pagers: &mut Query<&mut Pager>, command
     if page != pager.page {
         pager.page = page;
         commands.trigger(PageChanged { entity, page });
+    }
+}
+
+/// Disables each step of a new or changed pager that has nowhere to turn,
+/// and enables the others, as a stepper's keys at the ends of its range;
+/// and a step spawned into a pager (a page built again) as it comes.
+pub(super) fn disable_pager_steps(
+    steps: Query<(Entity, Ref<PagerStep>, Has<InteractionDisabled>)>,
+    parents: Query<&ChildOf>,
+    pagers: Query<Ref<Pager>>,
+    mut commands: Commands,
+) {
+    for (entity, step, disabled) in &steps {
+        // The pager the step turns: the nearest around it.
+        let Some(pager) = parents
+            .iter_ancestors(entity)
+            .find_map(|ancestor| pagers.get(ancestor).ok())
+        else {
+            continue;
+        };
+        if !pager.is_changed() && !step.is_added() {
+            continue;
+        }
+        let nowhere = pager.turned(*step) == pager.page;
+        if nowhere && !disabled {
+            commands.entity(entity).try_insert(InteractionDisabled);
+        } else if !nowhere && disabled {
+            commands.entity(entity).try_remove::<InteractionDisabled>();
+        }
     }
 }
 
@@ -139,7 +170,9 @@ impl Default for SwipeThreshold {
 /// the swipe's, and a [`NeonScroll`](crate::scroll::NeonScroll) around
 /// the area doesn't move; up or down, it is the scroll's. A swipe that
 /// starts on a button doesn't press it. Swiped past the first or last
-/// page, the area lights the edge it is pulled toward.
+/// page, the area lights the edge it is pulled toward, by how far the
+/// finger went since the swipe took the drag (a carousel's: by how far
+/// its pan was pulled, the same).
 ///
 /// Areas nest, as a paged table in a paged screen: an inner area with
 /// nothing to turn (no pager, or a single page) leaves its sideways drags
@@ -158,7 +191,12 @@ pub struct PageSwipe {
     sideways: Option<bool>,
     /// The control the swipe started on, held off until it ends.
     held: Option<Entity>,
-    /// How fast the drag is going, in dp per second, as of its last move.
+    /// How far the drag had gone sideways, in dp, when the swipe took it:
+    /// a pull past the first or last page counts from there, as a
+    /// carousel's pan follows the finger from there.
+    taken: f32,
+    /// How fast the drag is going, in dp per second, as of its last move;
+    /// zero once the finger has held still for [`FLICK_WINDOW`].
     velocity: Vec2,
     /// When the drag last moved, in seconds of [`Time`], and how far it
     /// has gone since, in a frame not yet measured.
@@ -181,7 +219,8 @@ impl PageSwipe {
     }
 
     /// How fast the current drag is going, in dp per second, as of its
-    /// last move; zero between drags.
+    /// last move: zero once the finger has held still for a tenth of a
+    /// second (it would no longer flick), and between drags.
     pub fn velocity(&self) -> Vec2 {
         self.velocity
     }
@@ -209,6 +248,17 @@ impl PageSwipe {
             self.velocity.lerp(instant, VELOCITY_SMOOTHING)
         };
         self.moved = Some((now, Vec2::ZERO));
+    }
+
+    /// Forgets the drag's speed if the finger has held still since its
+    /// last move for longer than [`FLICK_WINDOW`], as of `now`.
+    fn hold_still(&mut self, now: f32) {
+        if let Some((at, pending)) = self.moved
+            && pending == Vec2::ZERO
+            && now - at > FLICK_WINDOW
+        {
+            self.velocity = Vec2::ZERO;
+        }
     }
 
     /// How fast the drag was going as it was let go of at `now`: still, if
@@ -290,7 +340,7 @@ pub(super) fn swipe_pages(
     (children, pagers, carousels): (Query<&Children>, Query<&Pager>, Query<(), With<Carousel>>),
     parents: Query<&ChildOf>,
     controls: Controls,
-    (ui_scale, time): (Res<UiScale>, Res<Time>),
+    (ui_scale, time, reduced): (Res<UiScale>, Res<Time>, Res<ReducedMotion>),
     mut commands: Commands,
 ) {
     let area = drag.entity;
@@ -304,28 +354,36 @@ pub(super) fn swipe_pages(
         drag.delta / ui_scale.0.max(f32::EPSILON),
         time.elapsed_secs(),
     );
-    let pager = pager_of(area, &children, &pagers, &carousels).and_then(|e| pagers.get(e).ok());
+    let pager_entity = pager_of(area, &children, &pagers, &carousels);
+    let pager = pager_entity.and_then(|e| pagers.get(e).ok());
     if swipe.sideways.is_none() {
         swipe.sideways = sideways(swipe.travelled).map(|sideways| {
             // With nothing to turn, it goes to the area around, if any.
             sideways && (has_pages(pager) || !inside_another)
         });
-        if swipe.sideways == Some(true)
-            && let Some(control) = control_of(drag.original_event_target(), &parents, &controls)
-        {
-            commands.entity(control).queue_silenced(hold);
-            swipe.held = Some(control);
+        if swipe.sideways == Some(true) {
+            swipe.taken = swipe.travelled.x;
+            if let Some(control) = control_of(drag.original_event_target(), &parents, &controls) {
+                commands.entity(control).queue_silenced(hold);
+                swipe.held = Some(control);
+            }
         }
     }
     if swipe.sideways == Some(true) {
         // The swipe's: a scroll around it stays put.
         drag.propagate(false);
-        // Past the first or last page, the edge it pulls toward lights.
-        let pull = pager.and_then(|pager| pulled_past(pager, swipe.travelled.x));
-        overscroll.set(Edge::Left, 0.0);
-        overscroll.set(Edge::Right, 0.0);
-        if let Some((edge, dp)) = pull {
-            overscroll.set(edge, dp);
+        // A carousel lights the edge itself, as far as its pan was pulled
+        // (see `move_carousels`), unless it cuts.
+        let panned = pager_entity.is_some_and(|e| carousels.contains(e)) && !reduced.0;
+        if !panned {
+            // Past the first or last page, the edge it pulls toward lights,
+            // as far as the finger went since the swipe took the drag.
+            let pull = pager.and_then(|pager| pulled_past(pager, swipe.travelled.x - swipe.taken));
+            overscroll.set(Edge::Left, 0.0);
+            overscroll.set(Edge::Right, 0.0);
+            if let Some((edge, dp)) = pull {
+                overscroll.set(edge, dp);
+            }
         }
     }
 }
@@ -390,6 +448,17 @@ pub(super) fn end_swipes(
     }
 }
 
+/// Forgets the speed of each swipe whose finger holds still: one let go
+/// now wouldn't flick, and its velocity says so.
+pub(super) fn hold_swipes_still(mut swipes: Query<&mut PageSwipe>, time: Res<Time>) {
+    let now = time.elapsed_secs();
+    for mut swipe in &mut swipes {
+        if swipe.velocity != Vec2::ZERO {
+            swipe.hold_still(now);
+        }
+    }
+}
+
 /// Lets go of a carousel panned by the swipe that `ended`, let go of at
 /// `vx` dp a second, across pages `width` dp wide: the pan stays where the
 /// finger left it, to spring on from there; returns the page it commits
@@ -436,6 +505,34 @@ mod tests {
         };
         assert_eq!(swiping.travelled(), Vec2::new(-40.0, 3.0));
         assert_eq!(swiping.sideways(), Some(true));
+    }
+
+    /// A finger held still keeps its speed for the flick window, then
+    /// reads as still, as a release then would; moving again, it is
+    /// measured afresh.
+    #[test]
+    fn a_swipe_held_still_forgets_its_speed() {
+        let mut swipe = PageSwipe::default();
+        for frame in 0..5 {
+            swipe.track(Vec2::new(-6.0, 0.0), frame as f32 / 60.0);
+        }
+        let moved = 4.0 / 60.0;
+        assert!((swipe.velocity().x + 360.0).abs() < 1.0);
+        swipe.hold_still(moved + FLICK_WINDOW * 0.9);
+        assert_eq!(
+            swipe.velocity(),
+            swipe.release_velocity(moved + FLICK_WINDOW * 0.9)
+        );
+        assert!(swipe.velocity().x < -350.0, "still within the window");
+        swipe.hold_still(moved + FLICK_WINDOW * 1.1);
+        assert_eq!(swipe.velocity(), Vec2::ZERO, "held still");
+        assert_eq!(
+            swipe.release_velocity(moved + FLICK_WINDOW * 1.1),
+            Vec2::ZERO
+        );
+        swipe.track(Vec2::new(-6.0, 0.0), moved + 0.2);
+        swipe.track(Vec2::new(-6.0, 0.0), moved + 0.2 + 1.0 / 60.0);
+        assert!(swipe.velocity().x < -100.0, "moving again");
     }
 
     #[test]

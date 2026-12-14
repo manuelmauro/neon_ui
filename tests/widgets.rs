@@ -366,6 +366,45 @@ fn a_pager_turns_within_its_pages() {
     assert_eq!(app.world().get::<Text>(label).unwrap().0, "2 / 2");
 }
 
+/// The steps that are disabled, as a stepper's keys at its ends.
+fn disabled_steps(app: &mut App) -> Vec<PagerStep> {
+    app.world_mut()
+        .query_filtered::<&PagerStep, With<InteractionDisabled>>()
+        .iter(app.world())
+        .copied()
+        .collect()
+}
+
+/// A pager's step with nowhere to turn is disabled: back on the first
+/// page, on on the last, both with a single page.
+#[test]
+fn a_pagers_steps_are_off_at_its_ends() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonPager
+        Pager { pages: 3 }
+    });
+    app.update();
+    app.update();
+    assert_eq!(disabled_steps(&mut app), vec![PagerStep::Previous]);
+    let pager = find::<NeonPager>(&mut app);
+    app.world_mut().get_mut::<Pager>(pager).unwrap().page = 1;
+    app.update();
+    app.update();
+    assert_eq!(disabled_steps(&mut app), vec![]);
+    app.world_mut().get_mut::<Pager>(pager).unwrap().page = 2;
+    app.update();
+    app.update();
+    assert_eq!(disabled_steps(&mut app), vec![PagerStep::Next]);
+    app.world_mut().get_mut::<Pager>(pager).unwrap().pages = 1;
+    app.world_mut().get_mut::<Pager>(pager).unwrap().page = 0;
+    app.update();
+    app.update();
+    let mut both = disabled_steps(&mut app);
+    both.sort_by_key(|step| *step as u8);
+    assert_eq!(both, vec![PagerStep::Previous, PagerStep::Next]);
+}
+
 fn rows(app: &mut App) -> usize {
     app.world_mut()
         .query_filtered::<(), With<TableRow>>()
@@ -1300,4 +1339,57 @@ fn a_disabled_choice_keeps_its_choice() {
     let mut disabled =
         world.query_filtered::<(), (With<ChoiceOption>, With<InteractionDisabled>)>();
     assert_eq!(disabled.iter(world).count(), 0, "unlocked");
+}
+
+/// What a control says names it to assistive technology: a button by its
+/// caption, a checkbox and a choice's options by their labels; a dropdown
+/// gives its chosen option as its value, following a new choice.
+#[test]
+fn controls_are_named_by_what_they_say() {
+    use bevy::a11y::AccessibilityNode;
+    use neon_ui::controls::{ChoiceOption, NeonCheckbox, NeonChoice, NeonDropdown};
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node
+        Children [
+            @NeonTextButton { @label: "PLAY" }
+            --
+            @NeonCheckbox { @label: "SOUND" }
+            --
+            @NeonChoice { @options: vec!["OFF".into(), "ON".into()] }
+            --
+            @NeonDropdown { @options: vec!["ENGLISH".into(), "ITALIANO".into()] }
+        ]
+    });
+    app.update();
+    app.update();
+    let node = |app: &mut App, entity: Entity| {
+        let node = app.world().get::<AccessibilityNode>(entity).unwrap();
+        (
+            node.label().map(str::to_owned),
+            node.value().map(str::to_owned),
+        )
+    };
+    let button = find::<NeonTextButton>(&mut app);
+    assert_eq!(node(&mut app, button).0.as_deref(), Some("PLAY"));
+    let checkbox = find::<NeonCheckbox>(&mut app);
+    assert_eq!(node(&mut app, checkbox).0.as_deref(), Some("SOUND"));
+    let on = app
+        .world_mut()
+        .query::<(Entity, &ChoiceOption)>()
+        .iter(app.world())
+        .find(|(_, option)| option.0 == 1)
+        .unwrap()
+        .0;
+    assert_eq!(node(&mut app, on).0.as_deref(), Some("ON"));
+    let _ = find::<NeonChoice>(&mut app);
+    let dropdown = find::<NeonDropdown>(&mut app);
+    assert_eq!(node(&mut app, dropdown).1.as_deref(), Some("ENGLISH"));
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .selected = 1;
+    app.update();
+    app.update();
+    assert_eq!(node(&mut app, dropdown).1.as_deref(), Some("ITALIANO"));
 }

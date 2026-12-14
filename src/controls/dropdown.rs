@@ -17,7 +17,7 @@ use crate::{
     theme::{self, Tint, tinted},
 };
 
-use super::ChoiceChanged;
+use super::{ChoiceChanged, Names};
 
 /// The space between a dropdown and its popup, in dp.
 const GAP: f32 = 4.0;
@@ -158,6 +158,7 @@ impl NeonDropdown {
             Children [
                 @theme::display(label, theme::FONT_SM, text)
                 DropdownLabel
+                Names::Value
                 Node { flex_grow: 1., flex_shrink: 1., min_width: px(0) }
                 --
                 @chevron()
@@ -259,6 +260,7 @@ fn option_row(index: usize, label: String, chosen: bool) -> impl Scene {
             // character a line.
             @theme::display(label, theme::FONT_SM, text)
             OptionLabel
+            Names
             Node { flex_grow: 1., flex_shrink: 1., min_width: px(0) }
             --
             OptionMark
@@ -515,6 +517,10 @@ fn relabel_popups(
     }
 }
 
+/// Where the dropdowns relabel their button and open popups.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct DropdownLabelling;
+
 /// Dropdowns and their headless parts agree, and show it, and open popups
 /// take in new options, before the headless part opens, closes or updates
 /// their popups.
@@ -529,6 +535,7 @@ pub(super) fn plugin(app: &mut App) {
             Update,
             (sync_dropdowns, relabel_popups)
                 .chain()
+                .in_set(DropdownLabelling)
                 .before(DropdownSystems),
         );
 }

@@ -3,6 +3,7 @@
 
 use bevy::{prelude::*, ui_widgets::Button};
 
+use super::Names;
 use crate::{
     scroll::TapToActivate,
     skin::{self, Skin},
@@ -77,7 +78,7 @@ impl Default for NeonTextButtonProps {
 impl NeonTextButton {
     fn scene(props: NeonTextButtonProps) -> impl Scene {
         let color = props.skin.idle.text;
-        let caption = bsn_list! { @theme::display(props.label, props.font_size, color) };
+        let caption = bsn_list! { @theme::display(props.label, props.font_size, color) Names };
         bsn! {
             @NeonButton { @skin: {props.skin}, @caption: {caption} }
         }
