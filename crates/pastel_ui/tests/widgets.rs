@@ -24,9 +24,9 @@ use pastel_ui::{
         StepperValue,
     },
     headless::{Choice, Pager, Stepper, StepperKey, stepper_self_update},
-    pattern::{PatternLayer, TILE_PX},
+    pattern::{Pattern, PatternFill, PatternLayer, TILE_PX, patterned},
     skin::{self, Skin},
-    theme::{self, Palette, TARGET_MIN},
+    theme::{self, Palette, TARGET_MIN, Tint},
 };
 
 /// An app laying out its UI in a 400 × 800 dp window at scale 2, its clock
@@ -256,6 +256,40 @@ fn a_patterned_skin_prints_under_the_content() {
         app.world().get::<Text>(children[1]).is_some()
             || app.world().get::<Children>(children[1]).is_some()
     );
+}
+
+/// A printed card or button is as tall as its layout, not its texture: a
+/// column holding them has nothing past them to scroll to.
+#[test]
+fn a_pattern_adds_nothing_to_scroll_past() {
+    let mut app = app();
+    let fill = PatternFill::new(Pattern::Grain, Tint::TEXT);
+    spawn(
+        &mut app,
+        bsn_list! {
+            Node { flex_direction: FlexDirection::Column, width: px(300) }
+            Children [
+                @patterned(fill, BorderRadius::all(px(12)))
+                Node { width: px(300), height: px(100) }
+                --
+                @PastelTextButton { @label: "Pour", @skin: skin::BUTTON_FORWARD }
+                Node { width: px(200), height: px(60) }
+            ]
+        },
+    );
+    let column = all::<(With<Node>, With<Children>)>(&mut app)
+        .into_iter()
+        .find(|&entity| {
+            (size(&app, entity) - Vec2::new(300.0, 160.0))
+                .abs()
+                .max_element()
+                < 0.5
+        })
+        .expect("the column");
+    let node = app.world().get::<ComputedNode>(column).unwrap();
+    let content = node.content_size() * node.inverse_scale_factor;
+    assert!(content.y <= 160.5, "content runs to {content} dp");
+    assert!(content.x <= 300.5, "content runs to {content} dp");
 }
 
 /// Under the pointer (or keyboard focus, which looks the same) a button

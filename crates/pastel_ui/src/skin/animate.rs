@@ -10,7 +10,7 @@ use headless_ui::{
 
 use super::{EDGE_WIDTH, Shade, Skin, SkinIcon};
 use crate::{
-    pattern::{PatternFill, PatternLayer, TILE_PX},
+    pattern::{LAYER_OVERFLOW, PatternFill, PatternLayer, TILE_PX},
     theme::{Palette, themed},
 };
 
@@ -123,6 +123,7 @@ pub(super) fn print_patterns(
                 top: px(0),
                 bottom: px(0),
                 border_radius: skin.border_radius(),
+                overflow: LAYER_OVERFLOW,
                 ..default()
             },
             ImageNode {
