@@ -82,6 +82,13 @@ impl Plugin for HeadlessPlugin {
             .add_observer(pager::swipe_pages)
             .add_message::<bevy::picking::events::PointerDragEnd>()
             .add_message::<bevy::picking::events::PointerCancel>()
+            .add_message::<bevy::input::touch::TouchInput>()
+            .add_systems(
+                PreUpdate,
+                pager::forget_lost_swipes
+                    .after(bevy::input::InputSystems)
+                    .before(bevy::picking::PickingSystems::Last),
+            )
             .add_systems(
                 PreUpdate,
                 (pager::end_swipes, pager::hold_swipes_still)
