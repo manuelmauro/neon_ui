@@ -143,6 +143,12 @@ impl ScrollDrag {
     pub fn flinging(&self) -> bool {
         self.fling != 0.0
     }
+
+    /// Whether a drag is under way: it moved, picked its way, or holds a
+    /// control.
+    fn mid_drag(&self) -> bool {
+        self.travelled != Vec2::ZERO || self.scrolling || self.sideways || self.held.is_some()
+    }
 }
 
 /// How far a scroll of `node` can go, in dp.
@@ -368,6 +374,55 @@ fn end_drags(
     }
 }
 
+/// Forgets the drags whose end never came, as a new gesture begins.
+///
+/// A drag ends with a drag end or a cancel, which picking sends only to
+/// what the pointer hovers. When the platform takes a touch over (an
+/// Android edge gesture, Back or Home, cancels it), the cancel can miss
+/// the scroll: its drag would never end, and having gone sideways, it
+/// would leave every later drag to a swipe around it, so the scroll would
+/// stop scrolling and a drag would land as a tap. The platform's cancel
+/// of the last finger, or the first finger of a new gesture, proves any
+/// drag still under way is lost: it is let go, as a cancel would, keeping
+/// a fling the new touch then catches.
+pub(crate) fn forget_lost_drags(
+    mut touches: MessageReader<TouchInput>,
+    active: Option<Res<Touches>>,
+    mut scrolls: Query<(&mut ScrollDrag, &mut Overscroll)>,
+    mut commands: Commands,
+) {
+    if !lost_touch(&mut touches, active.as_deref()) {
+        return;
+    }
+    for (mut state, mut overscroll) in &mut scrolls {
+        if !state.mid_drag() {
+            continue;
+        }
+        overscroll.release();
+        if let Some(control) = state.held.take() {
+            commands.entity(control).queue_silenced(release);
+        }
+        *state = ScrollDrag {
+            fling: state.fling,
+            ..default()
+        };
+    }
+}
+
+/// Whether a drag still under way is lost: a new gesture began (its
+/// first finger), or the platform cancelled the last finger down.
+pub(crate) fn lost_touch(
+    touches: &mut MessageReader<TouchInput>,
+    active: Option<&Touches>,
+) -> bool {
+    let fingers = active.map_or(0, |active| active.iter().count());
+    touches.read().any(|touch| match touch.phase {
+        TouchPhase::Started => fingers <= 1,
+        TouchPhase::Canceled => fingers == 0,
+        _ => false,
+    })
+}
+
 /// A touch on a flinging scroll catches it: the scroll stops, and the
 /// control under the touch is held off, so lifting doesn't activate it.
 fn catch_flings(
@@ -558,7 +613,14 @@ impl Plugin for ScrollPlugin {
             .add_message::<PointerRelease>()
             .add_message::<PointerDragEnd>()
             .add_message::<PointerCancel>()
+            .add_message::<TouchInput>()
             .add_systems(PreUpdate, tap_inside_scrolls)
+            .add_systems(
+                PreUpdate,
+                forget_lost_drags
+                    .after(bevy::input::InputSystems)
+                    .before(PickingSystems::Last),
+            )
             .add_systems(
                 PreUpdate,
                 (catch_flings, let_go_caught, end_drags)
@@ -1246,6 +1308,44 @@ mod tests {
 
     fn scrolled(app: &App, scroll: Entity) -> f32 {
         app.world().get::<ScrollPosition>(scroll).unwrap().y
+    }
+
+    fn start_touch(app: &mut App, id: u64) {
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Started,
+            position: Vec2::ZERO,
+            window: Entity::PLACEHOLDER,
+            force: None,
+            id,
+        });
+        app.update();
+    }
+
+    /// A drag whose end never came (the platform took the touch over, and
+    /// its cancel missed the scroll) is forgotten as the next gesture
+    /// starts: the scroll scrolls again, and lets the control go.
+    #[test]
+    fn a_new_touch_forgets_a_drag_that_never_ended() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        // A sideways drag, left to a swipe around the scroll, that never
+        // ends.
+        drag_by(&mut app, button, Vec2::new(30.0, 0.0));
+        drag(&mut app, button, -20.0);
+        assert_eq!(scrolled(&app, scroll), 0.0, "stuck sideways");
+
+        start_touch(&mut app, 2);
+        drag(&mut app, button, -10.0);
+        drag(&mut app, button, -10.0);
+        assert!(scrolled(&app, scroll) > 0.0, "a new drag scrolls");
+
+        // And a lost drag that held a control lets it go.
+        let mut app2 = self::app();
+        let (_, button) = self::scroll(&mut app2);
+        drag(&mut app2, button, -20.0);
+        assert!(app2.world().entity(button).contains::<HeldByScroll>());
+        start_touch(&mut app2, 2);
+        assert!(!app2.world().entity(button).contains::<HeldByScroll>());
     }
 
     /// A drag scrolls once it passes the slop, within the content, and
