@@ -388,7 +388,8 @@ pub(super) fn swipe_pages(
     }
 }
 
-/// Forgets the swipes whose drag never ended, as a new gesture begins:
+/// Forgets the swipes whose drag never ended, as the platform cancels the
+/// last finger or a new gesture begins:
 /// the cancel of a touch the platform took over can miss the area (see
 /// [`forget_lost_drags`](crate::scroll::forget_lost_drags)), and a swipe
 /// left mid-way would keep later drags as its own. It turns nothing.
@@ -398,11 +399,7 @@ pub(super) fn forget_lost_swipes(
     mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
     mut commands: Commands,
 ) {
-    let new_gesture = touches
-        .read()
-        .any(|touch| touch.phase == bevy::input::touch::TouchPhase::Started)
-        && active.is_none_or(|active| active.iter().count() <= 1);
-    if !new_gesture {
+    if !crate::scroll::lost_touch(&mut touches, active.as_deref()) {
         return;
     }
     for (mut swipe, mut overscroll) in &mut swipes {

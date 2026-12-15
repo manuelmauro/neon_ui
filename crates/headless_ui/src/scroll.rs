@@ -381,20 +381,17 @@ fn end_drags(
 /// Android edge gesture, Back or Home, cancels it), the cancel can miss
 /// the scroll: its drag would never end, and having gone sideways, it
 /// would leave every later drag to a swipe around it, so the scroll would
-/// stop scrolling and a drag would land as a tap. The first finger of a
-/// new gesture proves any drag still under way is lost: it is let go, as
-/// a cancel would, keeping a fling the new touch then catches.
+/// stop scrolling and a drag would land as a tap. The platform's cancel
+/// of the last finger, or the first finger of a new gesture, proves any
+/// drag still under way is lost: it is let go, as a cancel would, keeping
+/// a fling the new touch then catches.
 pub(crate) fn forget_lost_drags(
     mut touches: MessageReader<TouchInput>,
     active: Option<Res<Touches>>,
     mut scrolls: Query<(&mut ScrollDrag, &mut Overscroll)>,
     mut commands: Commands,
 ) {
-    let new_gesture = touches
-        .read()
-        .any(|touch| touch.phase == TouchPhase::Started)
-        && active.is_none_or(|active| active.iter().count() <= 1);
-    if !new_gesture {
+    if !lost_touch(&mut touches, active.as_deref()) {
         return;
     }
     for (mut state, mut overscroll) in &mut scrolls {
@@ -410,6 +407,20 @@ pub(crate) fn forget_lost_drags(
             ..default()
         };
     }
+}
+
+/// Whether a drag still under way is lost: a new gesture began (its
+/// first finger), or the platform cancelled the last finger down.
+pub(crate) fn lost_touch(
+    touches: &mut MessageReader<TouchInput>,
+    active: Option<&Touches>,
+) -> bool {
+    let fingers = active.map_or(0, |active| active.iter().count());
+    touches.read().any(|touch| match touch.phase {
+        TouchPhase::Started => fingers <= 1,
+        TouchPhase::Canceled => fingers == 0,
+        _ => false,
+    })
 }
 
 /// A touch on a flinging scroll catches it: the scroll stops, and the
