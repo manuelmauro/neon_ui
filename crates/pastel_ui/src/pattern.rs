@@ -244,6 +244,12 @@ impl PatternFill {
     }
 }
 
+/// A layer's overflow: clipped. Its image is measured at its texture
+/// rect's size, which runs far past the node it fills; left visible, that
+/// overflow counts as its parent's content, and a scroll holding a printed
+/// card scrolls on past its end onto nothing.
+pub(crate) const LAYER_OVERFLOW: Overflow = Overflow::clip();
+
 /// The node a pattern is drawn on: an image filling its parent, under the
 /// parent's other children, that takes no pointer.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
@@ -283,6 +289,8 @@ pub fn pattern_layer(fill: PatternFill, radius: BorderRadius) -> impl Scene {
             top: px(0),
             bottom: px(0),
             border_radius: radius,
+            // See LAYER_OVERFLOW.
+            overflow: LAYER_OVERFLOW,
         }
         @{image}
         Pickable::IGNORE
