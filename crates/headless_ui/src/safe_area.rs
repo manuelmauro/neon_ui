@@ -9,12 +9,30 @@
 //! On Android the activity measures the insets and reports them through a
 //! JNI function, which the game exports with [`export_android_safe_area!`].
 
-use bevy::prelude::*;
+use bevy::{input_focus::tab_navigation::TabGroup, prelude::*};
 
 /// A full-screen UI root that should stay inside the safe area.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct SafeAreaRoot;
+
+/// The root of a full-screen UI: fills the window (or, on a phone, its
+/// safe area) as a column, with its own keyboard tab order. Patch in the
+/// alignment and padding, and despawn it with the screen's state.
+pub fn screen_root() -> impl Scene {
+    bsn! {
+        SafeAreaRoot
+        TabGroup
+        Node {
+            // Bevy lays roots out in a grid whose row grows with them: in the
+            // flow, 100% would be the window's height at least.
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            flex_direction: FlexDirection::Column,
+        }
+    }
+}
 
 pub(crate) struct SafeAreaPlugin;
 
@@ -203,7 +221,10 @@ mod tests {
         window::{PrimaryWindow, WindowResolution},
     };
 
+    use ui_testkit::{frames, layout_app, one, rect};
+
     use super::*;
+    use crate::{HeadlessUiPlugin, scroll::Scroll};
 
     /// An app running only [`fit_roots`], on a window at `scale_factor`.
     fn app(scale_factor: f32, ui_scale: f32, safe_area: [f32; 4]) -> App {
@@ -275,5 +296,29 @@ mod tests {
         app.update();
 
         assert_eq!(insets(&app, root), [Val::Auto; 4]);
+    }
+
+    /// A screen is the window's height however tall its content, so what
+    /// overflows scrolls: on a desktop too, where no safe area pins the root.
+    ///
+    /// Wrong answer: a root `percent(100)` tall in the flow. Bevy lays roots
+    /// out in a grid whose row grows with them, so that is the window's height
+    /// at least, and the scroll in it never overflows.
+    #[test]
+    fn a_screen_taller_than_the_window_scrolls() {
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        app.world_mut().commands().spawn_scene(bsn! {
+            @screen_root()
+            Children [
+                @Scroll
+                Node { flex_grow: 1., min_height: px(0) }
+                Children [ Node { height: px(1000), flex_shrink: 0. } ]
+            ]
+        });
+        frames(&mut app, 3);
+        let scroll = one::<Scroll>(&mut app);
+        let node = app.world().get::<ComputedNode>(scroll).unwrap();
+        assert_eq!(rect(&app, scroll), Rect::new(0.0, 0.0, 400.0, 800.0));
+        assert_eq!(node.content_size.y * node.inverse_scale_factor, 1000.0);
     }
 }

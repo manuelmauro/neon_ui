@@ -20,7 +20,7 @@ use pastel_ui::{
     skin::{self, Skin},
     theme::{self, Palette, TARGET_MIN, Tint},
 };
-use ui_testkit::{all, frames, layout_app, load_faces, one, rect};
+use ui_testkit::{all, frames, layout_app, load_faces};
 
 /// An app laying out its UI in a 400 × 800 dp window at scale 2, its clock
 /// stepping a 60th of a second a frame, with the kit and its faces loaded.
@@ -281,28 +281,4 @@ fn the_shared_parts_draw_in_the_palette() {
         .world()
         .resource::<headless_ui::overscroll::OverscrollGlow>();
     assert_eq!(glow.0, palette.chrome);
-}
-
-/// A screen is the window's height however tall its content, so what
-/// overflows scrolls: on a desktop too, where no safe area pins the root.
-///
-/// Wrong answer: a root `percent(100)` tall in the flow. Bevy lays roots
-/// out in a grid whose row grows with them, so that is the window's height
-/// at least, and the scroll in it never overflows.
-#[test]
-fn a_screen_taller_than_the_window_scrolls() {
-    let mut app = app();
-    app.world_mut().commands().spawn_scene(bsn! {
-        @pastel_ui::containers::screen_root()
-        Children [
-            @pastel_ui::scroll::PastelScroll
-            Node { flex_grow: 1., min_height: px(0) }
-            Children [ Node { height: px(1000), flex_shrink: 0. } ]
-        ]
-    });
-    frames(&mut app, 3);
-    let scroll = one::<pastel_ui::scroll::PastelScroll>(&mut app);
-    let node = app.world().get::<ComputedNode>(scroll).unwrap();
-    assert_eq!(rect(&app, scroll), Rect::new(0.0, 0.0, 400.0, 800.0));
-    assert_eq!(node.content_size.y * node.inverse_scale_factor, 1000.0);
 }

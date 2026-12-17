@@ -3,38 +3,18 @@
 //! ([`rule`]), strips of washi [`tape`], and [`PastelModal`] cards.
 
 use bevy::{
-    input_focus::tab_navigation::TabGroup,
     picking::Pickable,
     prelude::*,
     ui::{FixedNode, OverrideClip},
     ui_widgets::{ModalDialog, ModalDialogBarrier},
 };
-use headless_ui::safe_area::SafeAreaRoot;
+pub use headless_ui::safe_area::screen_root;
 
 use crate::{
     calligraphy::{Swash, swash},
     pattern::{Pattern, PatternFill, pattern_layer},
     theme::{self, Tint, tinted},
 };
-
-/// A screen's root: the whole window, inside the safe area, a tab group
-/// for keyboard navigation. Patch in a `Node` for its layout, give it a
-/// [`paper`](theme::paper) to lie on, and despawn it with the screen's
-/// state.
-pub fn screen_root() -> impl Scene {
-    bsn! {
-        SafeAreaRoot
-        TabGroup
-        Node {
-            // Bevy lays roots out in a grid whose row grows with them: in the
-            // flow, 100% would be the window's height at least.
-            position_type: PositionType::Absolute,
-            width: percent(100),
-            height: percent(100),
-            flex_direction: FlexDirection::Column,
-        }
-    }
-}
 
 /// A heading in the handwriting face, a brushed stroke of `wash` under it
 /// as though underlined with a highlighter.

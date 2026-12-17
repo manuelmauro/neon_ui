@@ -4,34 +4,14 @@
 use bevy::{
     input::{ButtonState, keyboard::KeyboardInput},
     input_focus::FocusedInput,
-    input_focus::tab_navigation::TabGroup,
     prelude::*,
     ui::{FixedNode, OverrideClip},
     ui_widgets::{ModalDialog, ModalDialogBarrier},
 };
 
-use crate::{
-    safe_area::SafeAreaRoot,
-    theme::{self, Tint, themed, tinted},
-};
+pub use headless_ui::safe_area::screen_root;
 
-/// The root of a full-screen UI: fills the window (or, on a phone, its
-/// safe area) as a column, with its own keyboard tab order. Patch in the
-/// alignment and padding, and despawn it with the screen's state.
-pub fn screen_root() -> impl Scene {
-    bsn! {
-        SafeAreaRoot
-        TabGroup
-        Node {
-            // Bevy lays roots out in a grid whose row grows with them: in the
-            // flow, 100% would be the window's height at least.
-            position_type: PositionType::Absolute,
-            width: percent(100),
-            height: percent(100),
-            flex_direction: FlexDirection::Column,
-        }
-    }
-}
+use crate::theme::{self, Tint, themed, tinted};
 
 /// A divider: a one-pixel line fading out to the right, between groups of
 /// controls.
