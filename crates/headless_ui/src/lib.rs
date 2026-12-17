@@ -14,7 +14,8 @@
 //!   worked out from the mouse, the fingers, the keyboard and scrolls; the
 //!   fix for quick taps that would leave buttons stuck pressed.
 //! - [`paint`]: colours the text, icons and marks inside a widget with its
-//!   look's [`ContentInk`](paint::ContentInk).
+//!   look's [`ContentInk`](paint::ContentInk), and any image without laying
+//!   the screen out again ([`tint_image`](paint::tint_image)).
 //! - [`scroll`]: [`Scroll`](scroll::Scroll), a column that scrolls by touch
 //!   drag and wheel, flings, and lets controls in it activate on a tap.
 //! - [`overscroll`]: the edge glow of a scroll or swipe pulled past its end.

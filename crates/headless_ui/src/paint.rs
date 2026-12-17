@@ -6,6 +6,8 @@
 //! of its skin), and paints through [`ContentPainter`] as its look eases.
 //! Text spawned into a widget later is painted as the widget is now, in
 //! [`InteractionSystems::Newcomers`](crate::interaction::InteractionSystems::Newcomers).
+//!
+//! [`tint_image`] is for any image whose colour eases, in a widget or not.
 
 use bevy::{ecs::system::SystemParam, prelude::*, ui::widget::ImageNodeSize};
 
