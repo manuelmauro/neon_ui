@@ -14,12 +14,13 @@
 //! (`index.html?neon`), and `just screenshot` captures it in headless
 //! Chrome, where a desktop without a display can't draw a window.
 //!
-//! With `--screenshot`, it saves the window once the fonts and patterns
-//! are in, and quits. With `--bench`, it plays a scripted session as fast
-//! as it can draw, writes how long its frames took, and quits (see
-//! [`bench`]).
+//! With `--screenshot`, it draws the screen into a picture the size of a
+//! phone's, at 2×, rather than into the window, saves it after a few
+//! seconds, for the fonts and patterns to be in, and quits. With
+//! `--bench`, it plays a scripted session as fast as it can draw, writes
+//! how long its frames took, and quits (see [`bench`]).
 
-use std::{error::Error, io::Cursor, path::Path};
+use std::{error::Error, io::Cursor, path::Path, time::Duration};
 
 use bevy::{
     camera::{ImageRenderTarget, RenderTarget},
@@ -29,6 +30,7 @@ use bevy::{
         render_resource::TextureFormat,
         view::screenshot::{Screenshot, ScreenshotCaptured},
     },
+    time::common_conditions::once_after_delay,
     ui::IsDefaultUiCamera,
     ui_widgets::checkbox_self_update,
     window::{ExitSystems, WindowResolution},
@@ -83,8 +85,10 @@ struct ScreenshotTo {
     finished: bool,
 }
 
-/// How many frames the screen is drawn for before its picture is taken.
-const SETTLE: u32 = 600;
+/// How long the screen is drawn for before its picture is taken: pipelines
+/// compile, and faces and patterns load. A time, as nothing holds the frames
+/// to a pace when none is shown in the window.
+const SETTLE: Duration = Duration::from_secs(5);
 
 /// The window's size, in dp.
 const SIZE: (u32, u32) = (412, 900);
@@ -233,7 +237,7 @@ fn add_camera(app: &mut App, mode: &Mode) {
             path: path.clone(),
             finished: false,
         })
-        .add_systems(Update, take_screenshot)
+        .add_systems(Update, take_screenshot.run_if(once_after_delay(SETTLE)))
         // After what quits as the window is closed.
         .add_systems(Last, refuse_early_exit.after(ExitSystems));
     }
@@ -262,23 +266,13 @@ fn spawn_camera(
     commands.spawn((Camera2d, IsDefaultUiCamera, target));
 }
 
-/// Takes the picture once the screen has drawn for a while (shaders
-/// compiled, fonts and images in).
-fn take_screenshot(
-    // The camera's own target: Bevy takes the same image at another scale
-    // for another target, which nothing is drawn into.
-    target: Single<&RenderTarget, With<IsDefaultUiCamera>>,
-    time: Res<Time>,
-    mut frames: Local<u32>,
-    mut commands: Commands,
-) {
-    *frames += 1;
-    if *frames == SETTLE {
-        info!("screenshot at {:.1}s", time.elapsed_secs());
-        commands
-            .spawn(Screenshot(target.clone()))
-            .observe(finish_screenshot);
-    }
+/// Takes the picture of what the camera draws into. The target is the
+/// camera's own: Bevy takes the same image at another scale for another
+/// target, which nothing is drawn into.
+fn take_screenshot(target: Single<&RenderTarget, With<IsDefaultUiCamera>>, mut commands: Commands) {
+    commands
+        .spawn(Screenshot(target.clone()))
+        .observe(finish_screenshot);
 }
 
 /// Saves the picture taken, and quits: with an error if it can't be saved.
@@ -343,7 +337,10 @@ fn refuse_early_exit(to: Res<ScreenshotTo>, mut exits: ResMut<Messages<AppExit>>
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use bevy::{ecs::system::RunSystemOnce, ui::DefaultUiCamera, window::WindowRef};
+    use bevy::{
+        ecs::system::RunSystemOnce, time::TimeUpdateStrategy, ui::DefaultUiCamera,
+        window::WindowRef,
+    };
 
     use super::*;
 
@@ -385,11 +382,15 @@ mod tests {
         }
     }
 
+    /// What a frame of the tests' apps takes.
+    const FRAME: Duration = Duration::from_millis(100);
+
     /// An app that was asked for `mode`, with nothing drawn.
     fn camera_app(mode: &Mode) -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Image>();
+            .init_asset::<Image>()
+            .insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
         add_camera(&mut app, mode);
         app
     }
@@ -402,7 +403,7 @@ mod tests {
     /// Runs `app` for as long as a screen is drawn before its picture is
     /// taken, and returns the screenshots asked for by then.
     fn settle(app: &mut App) -> Vec<RenderTarget> {
-        for _ in 0..SETTLE {
+        while app.world().resource::<Time>().elapsed() < SETTLE {
             app.update();
         }
         let world = app.world_mut();
@@ -533,6 +534,20 @@ mod tests {
         app.world_mut().write_message(AppExit::Success);
         app.update();
         assert_eq!(app.should_exit(), Some(AppExit::error()));
+    }
+
+    /// Wrong answer: counting frames, which a fast machine draws before the
+    /// fonts and patterns are in.
+    #[test]
+    fn a_picture_waits_as_long_however_fast_the_frames() {
+        let mut app = screenshot_app();
+        let frame = TimeUpdateStrategy::ManualDuration(Duration::from_millis(1));
+        app.insert_resource(frame);
+        for _ in 0..1000 {
+            app.update();
+        }
+        let world = app.world_mut();
+        assert_eq!(world.query::<&Screenshot>().iter(world).count(), 0);
     }
 
     /// A screen that is only shown is drawn into the window, and no picture
