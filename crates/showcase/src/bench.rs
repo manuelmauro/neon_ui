@@ -15,7 +15,6 @@
 use bevy::{
     ecs::entity::EntityHashMap,
     input::touch::{TouchInput, TouchPhase},
-    platform::time::Instant,
     prelude::*,
     ui_widgets::Button,
     window::{PresentMode, PrimaryWindow, WindowEvent, WindowOccluded},
@@ -27,6 +26,7 @@ use headless_ui::{
     scroll::Scroll,
 };
 use serde_json::{Value, json};
+use std::time::Instant;
 
 /// The window's size, in dp: short enough for every screen to have more
 /// than a [`STROKE`] to scroll, or it would time the glow of its edge.
@@ -140,7 +140,7 @@ fn summary(mut times: Vec<f64>) -> Value {
 
 /// Plays the session on `screen`, writes what it took to `path`, and quits.
 pub struct BenchPlugin {
-    pub screen: String,
+    pub screen: &'static str,
     pub path: String,
     /// When the program started.
     pub started: Instant,
@@ -150,7 +150,7 @@ impl Plugin for BenchPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(WinitSettings::continuous())
             .insert_resource(Session {
-                screen: self.screen.clone(),
+                screen: self.screen,
                 path: self.path.clone(),
                 started: self.started,
                 first_frame: None,
@@ -169,7 +169,7 @@ impl Plugin for BenchPlugin {
 
 #[derive(Resource)]
 struct Session {
-    screen: String,
+    screen: &'static str,
     path: String,
     started: Instant,
     /// When the second frame began: the first was laid out and handed to
@@ -349,9 +349,6 @@ fn witness(
 
 /// The memory the system holds for the program, in MiB, where it says.
 fn memory_mib() -> Option<f64> {
-    #[cfg(target_arch = "wasm32")]
-    return None;
-    #[cfg(not(target_arch = "wasm32"))]
     memory_stats::memory_stats().map(|memory| memory.physical_mem as f64 / (1024.0 * 1024.0))
 }
 
