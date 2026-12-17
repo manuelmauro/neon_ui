@@ -31,7 +31,7 @@ use bevy::{
     },
     ui::IsDefaultUiCamera,
     ui_widgets::checkbox_self_update,
-    window::WindowResolution,
+    window::{ExitSystems, WindowResolution},
 };
 use headless_ui::headless::stepper_self_update;
 
@@ -75,9 +75,13 @@ enum Mode {
     Bench(String),
 }
 
-/// Where to save the picture: there is one only for [`Mode::Screenshot`].
+/// The picture to take: there is one only for [`Mode::Screenshot`].
 #[derive(Resource)]
-struct ScreenshotTo(String);
+struct ScreenshotTo {
+    path: String,
+    /// Whether [`finish_screenshot`] was through with it.
+    finished: bool,
+}
 
 /// How many frames the screen is drawn for before its picture is taken.
 const SETTLE: u32 = 600;
@@ -225,8 +229,13 @@ fn show(app: &mut App, screen: Screen) {
 fn add_camera(app: &mut App, mode: &Mode) {
     app.add_systems(Startup, spawn_camera);
     if let Mode::Screenshot(path) = mode {
-        app.insert_resource(ScreenshotTo(path.clone()))
-            .add_systems(Update, take_screenshot);
+        app.insert_resource(ScreenshotTo {
+            path: path.clone(),
+            finished: false,
+        })
+        .add_systems(Update, take_screenshot)
+        // After what quits as the window is closed.
+        .add_systems(Last, refuse_early_exit.after(ExitSystems));
     }
 }
 
@@ -275,13 +284,14 @@ fn take_screenshot(
 /// Saves the picture taken, and quits: with an error if it can't be saved.
 fn finish_screenshot(
     captured: On<ScreenshotCaptured>,
-    to: Res<ScreenshotTo>,
+    mut to: ResMut<ScreenshotTo>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    exit.write(match save_picture(&captured.image, &to.0) {
+    to.finished = true;
+    exit.write(match save_picture(&captured.image, &to.path) {
         Ok(()) => AppExit::Success,
         Err(error) => {
-            error!("{}: {error}", to.0);
+            error!("{}: {error}", to.path);
             AppExit::error()
         }
     });
@@ -318,6 +328,15 @@ fn save_picture(image: &Image, path: &str) -> Result<(), Box<dyn Error>> {
     let picture = image.clone().try_into_dynamic()?.to_rgb8();
     picture.write_to(&mut bytes, format)?;
     Ok(std::fs::write(path, bytes.into_inner())?)
+}
+
+/// Quitting before the picture is taken, as closing the window does, leaves
+/// none: that is an error, not a success.
+fn refuse_early_exit(to: Res<ScreenshotTo>, mut exits: ResMut<Messages<AppExit>>) {
+    if !to.finished && !exits.is_empty() {
+        error!("quit before the picture was taken: nothing is saved");
+        exits.write(AppExit::error());
+    }
 }
 
 #[cfg(test)]
@@ -503,6 +522,17 @@ mod tests {
             assert!(clear_picture(&path).is_err(), "{name}");
             assert_eq!(std::fs::read(&path).unwrap(), b"something else", "{name}");
         }
+    }
+
+    /// Closing the window before the picture is taken is an error: there is
+    /// none.
+    #[test]
+    fn quitting_before_the_picture_is_an_error() {
+        let mut app = screenshot_app();
+        app.update();
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+        assert_eq!(app.should_exit(), Some(AppExit::error()));
     }
 
     /// A screen that is only shown is drawn into the window, and no picture
