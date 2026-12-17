@@ -97,6 +97,11 @@ commands.spawn_scene(bsn! {
 });
 ```
 
+A `screen_root` covers its parent, a `paper` covers the window, and a
+`PastelModal`'s card stays inside the screen: none grows with its content.
+Put content that may not fit in a `PastelScroll` with
+`Node { flex_grow: 1., min_height: px(0) }`.
+
 Controls follow neon_ui's conventions: they activate on a tap; buttons
 trigger `Activate`; checkboxes are controlled (`ValueChange<bool>`, then
 insert or remove `Checked`); a choice's, a stepper's and a pager's state is

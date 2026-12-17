@@ -143,6 +143,12 @@ commands.spawn_scene(bsn! {
 });
 ```
 
+A `screen_root` is never larger than the window, and a `NeonModal`'s panel
+never larger than the screen. Put content that may not fit (a long list, a
+large `TextScale`) in a `NeonScroll` with
+`Node { flex_grow: 1., min_height: px(0) }`. Without one, centred content
+that is too tall is cut off at the top as well as the bottom.
+
 Controls are scene components: set the props you need and leave the rest
 to their defaults. Controls activate on a tap, as on Android and iOS: when the finger lifts
 on them, and sliding off cancels. Add `ActivateOnPress` to a control whose

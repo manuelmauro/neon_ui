@@ -12,6 +12,11 @@
 use bevy::{input_focus::tab_navigation::TabGroup, prelude::*};
 
 /// A full-screen UI root that should stay inside the safe area.
+///
+/// Only phones have one, so only there is its [`Node`] changed, to be pinned
+/// by its edges. Elsewhere it keeps the layout it was given, and a root
+/// `percent(100)` tall in the flow grows with its content past the window,
+/// where nothing in it scrolls: lay it out as [`screen_root`] does.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct SafeAreaRoot;
