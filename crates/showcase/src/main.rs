@@ -169,10 +169,24 @@ fn main() -> AppExit {
         ..default()
     }))
     .insert_resource(ScreenshotTo(screenshot))
-    .add_observer(checkbox_self_update)
-    .add_observer(stepper_self_update)
     .add_systems(Startup, spawn_camera)
     .add_systems(Update, take_screenshot);
+    show(&mut app, screen);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Mode::Bench(path) = mode {
+        app.add_plugins(bench::BenchPlugin {
+            screen: screen.name(),
+            path,
+            started,
+        });
+    }
+    app.run()
+}
+
+/// Adds `screen`, its kit, and what its controls need to change.
+fn show(app: &mut App, screen: Screen) {
+    app.add_observer(checkbox_self_update)
+        .add_observer(stepper_self_update);
     match screen {
         Screen::Gallery => app
             .add_plugins(neon_ui::NeonUiPlugins)
@@ -193,15 +207,6 @@ fn main() -> AppExit {
                 commands.spawn_scene(screens::pastel::tea_party());
             }),
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Mode::Bench(path) = mode {
-        app.add_plugins(bench::BenchPlugin {
-            screen: screen.name(),
-            path,
-            started,
-        });
-    }
-    app.run()
 }
 
 /// The camera the UI is drawn with: into the window, or, for a

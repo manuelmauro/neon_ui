@@ -14,6 +14,9 @@ screens.workspace = true
 # A window and rendering: the kits leave them to the game, and this is one.
 bevy = { version = "0.20.1" }
 
+[dev-dependencies]
+ui_testkit.workspace = true
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # `--bench`: the JSON it writes, and the memory the system says it holds.
 memory-stats = "1"

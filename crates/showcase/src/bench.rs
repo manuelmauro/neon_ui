@@ -14,7 +14,9 @@
 
 use bevy::{
     ecs::entity::EntityHashMap,
+    ecs::message::MessageUpdateSystems,
     input::touch::{TouchInput, TouchPhase},
+    picking::PickingSystems,
     prelude::*,
     ui_widgets::Button,
     window::{PresentMode, PrimaryWindow, WindowEvent, WindowOccluded},
@@ -73,20 +75,9 @@ impl Phase {
         }
     }
 
-    /// The phase `at` seconds into the session, and how far into the phase
-    /// that is; none while warming up or once it is over.
-    fn at(at: f64) -> Option<(Phase, f64)> {
-        let measured = at - WARM_UP;
-        if measured < 0.0 {
-            return None;
-        }
-        let phase = Phase::ALL.get((measured / PHASE) as usize)?;
-        Some((*phase, measured % PHASE))
-    }
-
-    /// What [`witness`] counts in the phase, as the report names it; none
+    /// What [`end_frame`] counts in the phase, as the report names it; none
     /// for the one that does nothing.
-    fn deed(self) -> Option<&'static str> {
+    fn counts(self) -> Option<&'static str> {
         match self {
             Phase::Idle => None,
             Phase::Scroll => Some("scrolled_dp"),
@@ -94,10 +85,37 @@ impl Phase {
             Phase::Dropdown => Some("popups_shown"),
         }
     }
+}
 
-    /// Seconds from the session's start to its end.
-    fn end() -> f64 {
-        WARM_UP + PHASE * Phase::ALL.len() as f64
+/// Where the script is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    /// Nothing is measured yet.
+    WarmUp,
+    /// In a phase, and this many seconds into it.
+    Playing(Phase, f64),
+    /// Every phase was played.
+    Over,
+}
+
+impl Step {
+    /// Where the script is `elapsed` seconds into the session.
+    fn at(elapsed: f64) -> Step {
+        let measured = elapsed - WARM_UP;
+        if measured < 0.0 {
+            return Step::WarmUp;
+        }
+        match Phase::ALL.get((measured / PHASE) as usize) {
+            Some(phase) => Step::Playing(*phase, measured % PHASE),
+            None => Step::Over,
+        }
+    }
+
+    fn phase(self) -> Option<Phase> {
+        match self {
+            Step::Playing(phase, _) => Some(phase),
+            Step::WarmUp | Step::Over => None,
+        }
     }
 }
 
@@ -149,38 +167,52 @@ pub struct BenchPlugin {
 impl Plugin for BenchPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(WinitSettings::continuous())
-            .insert_resource(Session {
-                screen: self.screen,
-                path: self.path.clone(),
-                started: self.started,
-                first_frame: None,
-                last: None,
-                finger: None,
-                playing: None,
-                covered: false,
-                measured: default(),
-            })
             .add_systems(Startup, unlock_frame_rate)
-            .add_systems(First, time_frames)
-            .add_systems(PreUpdate, play.before(bevy::input::InputSystems))
-            .add_systems(Last, (witness, finish).chain());
+            .add_systems(First, read_clock.before(begin_frame));
+        add_session(app, self.screen, self.path.clone(), self.started);
     }
 }
+
+/// Plays the session by whatever sets the [`Clock`]: the real one, or a
+/// test's.
+fn add_session(app: &mut App, screen: &'static str, path: String, started: Instant) {
+    app.insert_resource(Clock(started))
+        .insert_resource(Session {
+            screen,
+            path,
+            started,
+            frame: None,
+            first_frame: None,
+            covered: false,
+            measured: default(),
+        })
+        // Touches go out as the window's own do, before picking and the kit
+        // read them, so both see one in the same frame.
+        .add_systems(
+            First,
+            (begin_frame, move_finger, open_dropdowns)
+                .chain()
+                .after(MessageUpdateSystems)
+                .before(PickingSystems::Input),
+        )
+        .add_systems(Last, (end_frame, finish).chain());
+}
+
+/// When the frame under way began. It is read once a frame, so nothing in
+/// the frame can take it for a later part of the script than the rest does.
+#[derive(Resource)]
+struct Clock(Instant);
 
 #[derive(Resource)]
 struct Session {
     screen: &'static str,
     path: String,
     started: Instant,
+    /// When the frame under way began, and where the script is in it.
+    frame: Option<(Instant, Step)>,
     /// When the second frame began: the first was laid out and handed to
     /// the renderer by then.
     first_frame: Option<Instant>,
-    /// When the frame before began, and the phase it was in.
-    last: Option<(Instant, Option<Phase>)>,
-    /// Where the finger is, while it is down.
-    finger: Option<Vec2>,
-    /// The phase the finger is playing.
-    playing: Option<Phase>,
     /// Whether the window was ever covered: its times are no good then.
     covered: bool,
     /// What each phase came to, in the order of [`Phase::ALL`].
@@ -194,8 +226,8 @@ struct Measured {
     frames: Vec<f64>,
     /// How long the app's update took in each of them.
     updates: Vec<f64>,
-    /// How much of its [`Phase::deed`] was seen on the screen.
-    deeds: f64,
+    /// How much of what it [counts](Phase::counts) was seen.
+    count: f64,
 }
 
 impl Measured {
@@ -210,10 +242,10 @@ impl Measured {
             "frame": summary(self.frames.clone()),
             "update": summary(self.updates.clone()),
         });
-        if let Some(deed) = phase.deed() {
-            report[deed] = json!(self.deeds.round());
-            if self.deeds == 0.0 {
-                return Err(format!("{}: no {deed}", phase.name()));
+        if let Some(counted) = phase.counts() {
+            report[counted] = json!(self.count.round());
+            if self.count == 0.0 {
+                return Err(format!("{}: no {counted}", phase.name()));
             }
         }
         if self.frames.is_empty() {
@@ -224,13 +256,28 @@ impl Measured {
 }
 
 impl Session {
-    /// Seconds into the session, which starts with the second frame.
-    fn elapsed(&self) -> Option<f64> {
-        self.first_frame.map(|first| first.elapsed().as_secs_f64())
+    /// Begins a frame at `now`. The time since the one before began is that
+    /// frame's, and is put down to the phase it was in.
+    ///
+    /// The script starts with the second frame.
+    fn begin_frame(&mut self, now: Instant) {
+        let step = match self.frame {
+            None => Step::WarmUp,
+            Some((before, step)) => {
+                if let Some(phase) = step.phase() {
+                    let took = (now - before).as_secs_f64() * 1000.0;
+                    self.measured[phase as usize].frames.push(took);
+                }
+                let start = *self.first_frame.get_or_insert(now);
+                Step::at((now - start).as_secs_f64())
+            }
+        };
+        self.frame = Some((now, step));
     }
 
-    fn phase(&self) -> Option<(Phase, f64)> {
-        Phase::at(self.elapsed()?)
+    /// Where the script is in the frame under way.
+    fn step(&self) -> Step {
+        self.frame.map_or(Step::WarmUp, |(_, step)| step)
     }
 }
 
@@ -238,113 +285,123 @@ fn unlock_frame_rate(mut window: Single<&mut Window, With<PrimaryWindow>>) {
     window.present_mode = PresentMode::AutoNoVsync;
 }
 
-/// Puts the time since the last frame began down to the phase it was in.
-fn time_frames(mut session: ResMut<Session>, mut occluded: MessageReader<WindowOccluded>) {
-    let now = Instant::now();
-    if let Some((before, phase)) = session.last {
-        session.first_frame.get_or_insert(now);
-        if let Some(phase) = phase {
-            let took = (now - before).as_secs_f64() * 1000.0;
-            session.measured[phase as usize].frames.push(took);
-        }
-    }
-    session.covered |= occluded.read().any(|window| window.occluded);
-    let phase = session.phase().map(|(phase, _)| phase);
-    session.last = Some((now, phase));
+fn read_clock(mut clock: ResMut<Clock>) {
+    clock.0 = Instant::now();
 }
 
-/// Moves the finger, and the dropdown, to where the script has them now.
-fn play(
+fn begin_frame(
+    clock: Res<Clock>,
     mut session: ResMut<Session>,
+    mut occluded: MessageReader<WindowOccluded>,
+) {
+    session.covered |= occluded.read().any(|window| window.occluded);
+    session.begin_frame(clock.0);
+}
+
+/// The script's finger.
+#[derive(Default)]
+struct Finger {
+    /// The phase it is playing.
+    phase: Option<Phase>,
+    /// Where it is, in dp, while it is down.
+    down: Option<Vec2>,
+}
+
+/// Moves the finger to where the script has it in this frame.
+fn move_finger(
+    session: Res<Session>,
     window: Single<(Entity, &Window), With<PrimaryWindow>>,
-    buttons: Query<(&VisualState, &ComputedNode, &UiGlobalTransform), With<Button>>,
-    mut dropdowns: Query<&mut Dropdown>,
+    // Not a dropdown's own button: its tap would open the popup.
+    buttons: Query<
+        (&VisualState, &ComputedNode, &UiGlobalTransform),
+        (With<Button>, Without<Dropdown>),
+    >,
+    mut finger: Local<Finger>,
     mut touches: MessageWriter<TouchInput>,
     mut events: MessageWriter<WindowEvent>,
 ) {
     let (entity, window) = *window;
-    let phase = session.phase();
-    let playing = phase.map(|(phase, _)| phase);
-    let turned = playing != session.playing;
-    session.playing = playing;
-    let finger = match phase {
-        // Lifted between phases, so each starts with a finger of its own.
-        _ if turned => None,
-        Some((Phase::Scroll, at)) => {
-            let from = Vec2::new(window.width() / 2.0, window.height() * 0.8);
-            Some(from - Vec2::Y * stroke(at))
+    let step = session.step();
+    let next = if step.phase() != finger.phase {
+        // It lifts between phases, so each starts with a touch of its own.
+        finger.phase = step.phase();
+        None
+    } else {
+        match step {
+            Step::Playing(Phase::Scroll, at) => {
+                let from = Vec2::new(window.width() / 2.0, window.height() * 0.8);
+                Some(from - Vec2::Y * stroke(at))
+            }
+            // Where it landed, while it is down.
+            Step::Playing(Phase::Press, at) if down(at) => finger.down.or_else(|| {
+                buttons
+                    .iter()
+                    .filter(|(state, ..)| **state == VisualState::Idle)
+                    .map(|(_, node, at)| at.translation * node.inverse_scale_factor)
+                    .find(|at| Rect::from_corners(Vec2::ZERO, window.size()).contains(*at))
+            }),
+            _ => None,
         }
-        // Where it landed, while it is down.
-        Some((Phase::Press, at)) if down(at) => session.finger.or_else(|| {
-            buttons
-                .iter()
-                .filter(|(state, ..)| **state == VisualState::Idle)
-                .map(|(_, node, at)| at.translation * node.inverse_scale_factor)
-                .find(|at| Rect::from_corners(Vec2::ZERO, window.size()).contains(*at))
-        }),
-        _ => None,
     };
-    let (touched, at) = match (session.finger, finger) {
+    let (phase, position) = match (finger.down, next) {
         (None, Some(at)) => (TouchPhase::Started, at),
         (Some(before), Some(at)) if before != at => (TouchPhase::Moved, at),
         (Some(at), None) => (TouchPhase::Ended, at),
-        _ => {
-            open_dropdowns(phase, &mut dropdowns);
-            return;
-        }
+        _ => return,
     };
-    session.finger = finger;
+    finger.down = next;
     let touch = TouchInput {
-        phase: touched,
-        position: at,
+        phase,
+        position,
         window: entity,
         force: None,
         id: 1,
     };
     touches.write(touch);
     events.write(touch.into());
-    open_dropdowns(phase, &mut dropdowns);
 }
 
-fn open_dropdowns(phase: Option<(Phase, f64)>, dropdowns: &mut Query<&mut Dropdown>) {
-    let open = matches!(phase, Some((Phase::Dropdown, at)) if down(at));
-    for mut dropdown in dropdowns {
+/// Opens and closes the dropdowns as the script has them in this frame.
+fn open_dropdowns(session: Res<Session>, mut dropdowns: Query<&mut Dropdown>) {
+    let open = matches!(session.step(), Step::Playing(Phase::Dropdown, at) if down(at));
+    for mut dropdown in &mut dropdowns {
         if dropdown.open != open {
             dropdown.open = open;
         }
     }
 }
 
-/// Takes the time of the update that is ending, and counts what it did for
-/// all to see.
-fn witness(
+/// Takes the time of the update that is ending, and counts what it did of
+/// what its phase is there to do.
+fn end_frame(
     mut session: ResMut<Session>,
     scrolls: Query<(Entity, &ScrollPosition), With<Scroll>>,
-    pressed: Query<&VisualState, Changed<VisualState>>,
-    popups: Query<(), Added<DropdownPopup>>,
+    states: Query<&VisualState, Changed<VisualState>>,
+    popups: Query<&InheritedVisibility, (With<DropdownPopup>, Changed<InheritedVisibility>)>,
     mut were: Local<EntityHashMap<f32>>,
 ) {
     let mut scrolled = 0.0;
     for (scroll, position) in &scrolls {
         let was = were.insert(scroll, position.y).unwrap_or(position.y);
-        scrolled += (position.y - was).abs();
+        scrolled += f64::from((position.y - was).abs());
     }
-    let Some((began, Some(phase))) = session.last else {
+    let Some((began, Step::Playing(phase, _))) = session.frame else {
         return;
     };
-    let deeds = match phase {
+    let count = match phase {
         Phase::Idle => 0.0,
-        Phase::Scroll => f64::from(scrolled),
+        Phase::Scroll => scrolled,
         Phase::Press => {
-            let pressed = pressed.iter().filter(|s| **s == VisualState::Pressed);
+            let pressed = states.iter().filter(|s| **s == VisualState::Pressed);
             pressed.count() as f64
         }
-        Phase::Dropdown => popups.iter().count() as f64,
+        // A popup is hidden until it is placed, a frame after it is built.
+        Phase::Dropdown => popups.iter().filter(|shown| shown.get()).count() as f64,
     };
     let took = began.elapsed().as_secs_f64() * 1000.0;
     let measured = &mut session.measured[phase as usize];
     measured.updates.push(took);
-    measured.deeds += deeds;
+    measured.count += count;
 }
 
 /// The memory the system holds for the program, in MiB, where it says.
@@ -359,7 +416,7 @@ fn finish(
     dropdowns: Query<(), With<Dropdown>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if session.elapsed().is_none_or(|at| at < Phase::end()) {
+    if session.step() != Step::Over {
         return;
     }
     let mut faults = Vec::new();
@@ -405,21 +462,151 @@ fn finish(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use bevy::{ecs::message::MessageCursor, picking::events::PointerClick};
+    use ui_testkit::{DT, frames, layout_app, load_faces};
+
     use super::*;
+    use crate::Screen;
+
+    /// `screen`, its faces in, and its session about to begin by a clock of
+    /// 60 frames a second, which the kit's own follows. Nothing is drawn.
+    fn playing(screen: Screen, path: &str) -> App {
+        let mut app = layout_app(SIZE.0, SIZE.1, ());
+        crate::show(&mut app, screen);
+        match screen {
+            Screen::Pastel => {
+                use pastel_ui::theme::{FONT_BODY, FONT_FLOURISH, FONT_HAND};
+                load_faces(&mut app, [FONT_BODY, FONT_HAND, FONT_FLOURISH]);
+            }
+            Screen::Neon | Screen::Gallery => {
+                use neon_ui::theme::{FONT, FONT_DISPLAY};
+                load_faces(&mut app, [FONT, FONT_DISPLAY]);
+            }
+        }
+        frames(&mut app, 60);
+        add_session(&mut app, screen.name(), path.to_owned(), Instant::now());
+        app
+    }
+
+    /// Runs a frame, the clock a 60th of a second on.
+    fn step(app: &mut App) {
+        app.world_mut().resource_mut::<Clock>().0 += Duration::from_secs_f32(DT);
+        app.update();
+    }
+
+    /// A path of this test's own to write a report to.
+    fn report_path(test: &str) -> String {
+        let file = format!("showcase-{}-{test}.json", std::process::id());
+        std::env::temp_dir().join(file).display().to_string()
+    }
+
+    /// Runs the session until the app quits, `look`ing at each frame, and
+    /// returns how it quit and what it wrote.
+    fn run(screen: Screen, mut look: impl FnMut(&mut App, Step)) -> (AppExit, Value) {
+        let path = report_path(screen.name());
+        let mut app = playing(screen, &path);
+        let exit = loop {
+            step(&mut app);
+            let now = app.world().resource::<Session>().step();
+            look(&mut app, now);
+            if let Some(exit) = app.should_exit() {
+                break exit;
+            }
+        };
+        let report = std::fs::read_to_string(&path).expect("a report");
+        std::fs::remove_file(&path).expect("it was just read");
+        (exit, serde_json::from_str(&report).expect("JSON"))
+    }
+
+    /// The gallery's whole session, frame by frame: popups are up only in
+    /// the dropdown's phase, and each tap is picked, and clicks, in the
+    /// very frame the finger lifts.
+    ///
+    /// Wrong answers: opening the dropdown by a clock read again, so its
+    /// first frame counts as a press; touches sent after picking has read
+    /// the window's events, which the kit then sees a frame before picking
+    /// does, and takes for taps too quick to have been picked.
+    #[test]
+    fn a_session_plays_each_phase_in_its_own_frames() {
+        let mut clicks = Vec::new();
+        let (mut lifts, mut click_reader) = (MessageCursor::default(), MessageCursor::default());
+        let mut taps = 0;
+        let (exit, report) = run(Screen::Gallery, |app, now| {
+            let world = app.world_mut();
+            let mut popups = world.query::<&DropdownPopup>();
+            let open = popups.iter(world).count();
+            assert!(open == 0 || now.phase() == Some(Phase::Dropdown), "{now:?}");
+            let lifted = lifts
+                .read(world.resource::<Messages<TouchInput>>())
+                .filter(|touch| touch.phase == TouchPhase::Ended)
+                .count();
+            let clicked = click_reader
+                .read(world.resource::<Messages<PointerClick>>())
+                .count();
+            if now.phase() == Some(Phase::Press) && taps < 5 {
+                // The first to lift ends the scroll.
+                taps += lifted;
+                clicks.push((lifted, clicked));
+            }
+        });
+        assert_eq!(exit, AppExit::Success, "{report:#}");
+        assert_eq!(report["phases"]["press"]["presses_shown"], 4.0);
+        assert_eq!(report["phases"]["dropdown"]["popups_shown"], 4.0);
+        let lifts: Vec<_> = clicks.iter().filter(|(lifted, _)| *lifted > 0).collect();
+        assert_eq!(lifts.len(), 5, "the scroll, and four taps");
+        assert!(lifts[1..].iter().all(|lift| **lift == (1, 1)), "{lifts:?}");
+        for phase in Phase::ALL {
+            let frames = &report["phases"][phase.name()]["frame"]["count"];
+            let frames = frames.as_u64().unwrap_or_default();
+            assert!((239..=241).contains(&frames), "{phase:?}: {frames} frames");
+        }
+    }
 
     /// Phases follow one another from the end of the warm-up, each starting
     /// anew, and nothing is measured before or after.
     #[test]
     fn the_session_goes_through_its_phases_in_turn() {
-        assert_eq!(Phase::at(0.0), None);
-        assert_eq!(Phase::at(WARM_UP - 0.01), None);
+        assert_eq!(Step::at(0.0), Step::WarmUp);
+        assert_eq!(Step::at(WARM_UP - 0.01), Step::WarmUp);
         for (i, phase) in Phase::ALL.into_iter().enumerate() {
             let start = WARM_UP + PHASE * i as f64;
-            assert_eq!(Phase::at(start), Some((phase, 0.0)));
-            assert_eq!(Phase::at(start + 1.5), Some((phase, 1.5)));
+            assert_eq!(Step::at(start), Step::Playing(phase, 0.0));
+            assert_eq!(Step::at(start + 1.5), Step::Playing(phase, 1.5));
             assert_eq!(phase as usize, i, "its place in the times");
         }
-        assert_eq!(Phase::at(Phase::end()), None);
+        let end = WARM_UP + PHASE * Phase::ALL.len() as f64;
+        assert_eq!(Step::at(end), Step::Over);
+    }
+
+    /// A frame's time is put down to the phase it began in, however far it
+    /// ran into the next, the session's last frame included.
+    ///
+    /// Wrong answers: putting it down to the phase it ended in; dropping the
+    /// frame the session ends in.
+    #[test]
+    fn a_frame_belongs_to_the_phase_it_began_in() {
+        let started = Instant::now();
+        let mut app = App::new();
+        add_session(&mut app, "none", String::new(), started);
+        let mut session = app.world_mut().remove_resource::<Session>().unwrap();
+        // The script starts with the second frame, a second in.
+        session.begin_frame(started);
+        let mut begin = |at: f64| {
+            session.begin_frame(started + Duration::from_secs_f64(1.0 + at));
+            session.step()
+        };
+        assert_eq!(begin(0.0), Step::WarmUp);
+        let idle = WARM_UP + PHASE - 0.25;
+        assert_eq!(begin(idle).phase(), Some(Phase::Idle));
+        assert_eq!(begin(idle + 0.5).phase(), Some(Phase::Scroll));
+        let last = WARM_UP + 4.0 * PHASE - 0.25;
+        assert_eq!(begin(last).phase(), Some(Phase::Dropdown));
+        assert_eq!(begin(last + 1.0), Step::Over);
+        let times = session.measured.map(|phase| phase.frames);
+        let long = (last - idle - 0.5) * 1000.0;
+        assert_eq!(times, [vec![500.0], vec![long], vec![], vec![1000.0]]);
     }
 
     /// The finger starts where it landed, goes up the whole stroke by half
@@ -470,10 +657,10 @@ mod tests {
     /// the idle one has nothing to show for itself.
     #[test]
     fn a_phase_that_did_nothing_is_a_fault() {
-        let measured = |deeds| Measured {
+        let measured = |count| Measured {
             frames: vec![2.0],
             updates: vec![1.0],
-            deeds,
+            count,
         };
         assert!(measured(0.0).report(Phase::Idle).is_ok());
         let scrolled = measured(120.4).report(Phase::Scroll).unwrap();
