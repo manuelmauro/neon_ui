@@ -8,7 +8,7 @@ use bevy::{
     prelude::*,
     text::{FontAtlas, FontAtlasSet},
 };
-use headless_ui::scroll::Scroll;
+use headless_ui::{headless::DropdownPopup, scroll::Scroll};
 use ui_testkit::{all, changes_in_a_frame, one, rect};
 
 /// The `component`s a measured frame of `moment` writes.
@@ -86,7 +86,7 @@ fn a_moment_finds_its_glyphs_drawn() {
         ]
     });
     let of_neon = [
-        ("dropdown", Moment::dropdown_opens()),
+        ("popup", Moment::popup_spawns()),
         ("chart", Moment::chart_redraws()),
     ];
     for (name, mut moment) in of_each_kit.chain(of_neon) {
@@ -98,6 +98,19 @@ fn a_moment_finds_its_glyphs_drawn() {
         });
         assert_eq!(after, before, "{name}");
     }
+}
+
+/// The popup is there after the measured frame, and not yet shown.
+#[test]
+fn a_popup_spawns_hidden() {
+    let mut moment = Moment::popup_spawns();
+    assert_eq!(all::<With<DropdownPopup>>(&mut moment.app), []);
+    let shown = moment.frame(|app| {
+        app.update();
+        let popup = one::<DropdownPopup>(app);
+        *app.world().get::<Visibility>(popup).unwrap()
+    });
+    assert_eq!(shown, Visibility::Hidden);
 }
 
 /// The measured frame does the work, the first time and after being put
@@ -112,7 +125,7 @@ fn a_moment_happens_in_its_frame_each_time() {
         ]
     });
     let of_neon = [
-        ("dropdown", Moment::dropdown_opens(), "ChildOf"),
+        ("popup", Moment::popup_spawns(), "ChildOf"),
         ("chart", Moment::chart_redraws(), "ChildOf"),
     ];
     for (name, mut moment, writes) in of_each_kit.chain(of_neon) {

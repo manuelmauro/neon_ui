@@ -78,7 +78,7 @@ fn moments(c: &mut Criterion) {
         moment(c, "palette_swaps", name, Moment::palette_swaps(kit));
         moment(c, "text_grows", name, Moment::text_grows(kit));
     }
-    moment(c, "dropdown_opens", "neon", Moment::dropdown_opens());
+    moment(c, "popup_spawns", "neon", Moment::popup_spawns());
     moment(c, "chart_redraws", "neon", Moment::chart_redraws());
 }
 

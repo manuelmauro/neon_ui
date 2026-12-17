@@ -290,8 +290,10 @@ impl Moment {
         )
     }
 
-    /// The neon gallery's dropdown opening.
-    pub fn dropdown_opens() -> Self {
+    /// The neon gallery's dropdown spawning its popup, the first of the
+    /// three frames it takes to open. The popup is still hidden after it:
+    /// the other two, which aren't measured, place it and then show it.
+    pub fn popup_spawns() -> Self {
         let mut app = showing(Kit::Neon.ready(), screens::neon::gallery());
         let dropdown = one::<Dropdown>(&mut app);
         let set = move |app: &mut App, open| {
