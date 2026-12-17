@@ -59,7 +59,7 @@ fn args() -> Vec<String> {
     std::env::args().collect()
 }
 
-fn main() {
+fn main() -> AppExit {
     let started = bevy::platform::time::Instant::now();
     let args = args();
     let kit = args.get(1).cloned().unwrap_or_else(|| "pastel".into());
@@ -116,7 +116,7 @@ fn main() {
             started,
         });
     }
-    app.run();
+    app.run()
 }
 
 /// The camera the UI is drawn with: into the window, or, for a
