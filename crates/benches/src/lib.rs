@@ -4,14 +4,17 @@
 //! from [`steady`] and [`moments`], under the same ids, and `tests/scenarios.rs` pins that each does what its name says, so none
 //! quietly measures an idle screen.
 
-use bevy::{app::Plugins, input::touch::TouchPhase, prelude::*, ui::InteractionDisabled};
+use bevy::{
+    app::Plugins, input::touch::TouchPhase, prelude::*, ui::InteractionDisabled,
+    ui_widgets::Checkbox,
+};
 use headless_ui::{
     anim::{AfterFade, FadeOut},
     headless::{Carousel, Dropdown},
     interaction::Interactive,
     safe_area::SafeAreaRoot,
     scroll::Scroll,
-    tokens::TextScale,
+    tokens::{FONT_MD, TARGET_MIN, TextScale},
 };
 use neon_ui::chart::NeonChart;
 use ui_testkit::{DT, all, frames, layout_app, load_faces, one, rect, touch};
@@ -143,6 +146,9 @@ impl<S> Scenario<S> {
     }
 }
 
+/// Rows of the lists at rest.
+const LISTS: [usize; 3] = [10, 100, 1000];
+
 /// Readies a list of so many rows.
 type OfList = fn(Kit, usize) -> Steady;
 
@@ -152,12 +158,17 @@ pub fn steady() -> Vec<Scenario<Steady>> {
         Scenario::new("idle/bare", Steady::bare),
         Scenario::new("panning/neon", Steady::panning),
     ];
+    for rows in LISTS {
+        all.push(Scenario::new(format!("idle/plain/{rows}"), move || {
+            Steady::plain(rows)
+        }));
+    }
     for kit in Kit::ALL {
         let name = kit.name();
         all.push(Scenario::new(format!("idle/{name}/tea_party"), move || {
             Steady::idle(kit, kit.tea_party())
         }));
-        for rows in [10, 100, 1000] {
+        for rows in LISTS {
             all.push(Scenario::new(format!("idle/{name}/{rows}"), move || {
                 Steady::idle(kit, kit.list(rows))
             }));
@@ -210,6 +221,80 @@ pub fn showing(mut app: App, scene: impl Scene) -> App {
     app
 }
 
+/// The face of the neon list's labels, for an app without the kit.
+const FACE: &[u8] = include_bytes!("../../neon_ui/src/fonts/Rajdhani-Bold.ttf");
+
+/// The nodes of the neon list, with nothing of the kit on them: in a
+/// scrolling column, `rows` of Bevy's own checkboxes, each a box with a
+/// mark in it and a label.
+fn plain_list(rows: usize, face: &Handle<Font>) -> impl Bundle {
+    let face = face.clone();
+    let row = move |row| {
+        let label = TextFont {
+            font: face.clone().into(),
+            font_size: FONT_MD,
+            ..default()
+        };
+        (
+            Checkbox,
+            Node {
+                min_width: px(TARGET_MIN),
+                min_height: px(TARGET_MIN),
+                padding: UiRect::axes(px(12), px(6)),
+                column_gap: px(10),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            children![
+                (
+                    Node {
+                        width: px(18),
+                        height: px(18),
+                        flex_shrink: 0.0,
+                        border: UiRect::all(px(1)),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BorderColor::all(Color::WHITE),
+                    children![(
+                        Node {
+                            width: px(8),
+                            height: px(8),
+                            ..default()
+                        },
+                        BackgroundColor(Color::WHITE),
+                    )],
+                ),
+                (Text(format!("OPTION {row}")), label),
+            ],
+        )
+    };
+    let column = Node {
+        flex_direction: FlexDirection::Column,
+        ..default()
+    };
+    (
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            right: px(0),
+            top: px(0),
+            bottom: px(0),
+            ..column.clone()
+        },
+        children![(
+            Node {
+                flex_grow: 1.0,
+                min_height: px(0),
+                overflow: Overflow::scroll_y(),
+                ..column
+            },
+            Children::spawn(SpawnIter((0..rows).map(row))),
+        )],
+    )
+}
+
 /// What a [`Steady`] screen's player does before each frame.
 type Input = Box<dyn FnMut(&mut App)>;
 
@@ -234,11 +319,23 @@ impl Steady {
         measure(&mut self.app)
     }
 
-    /// Bevy alone, with one empty node: what the others are measured
-    /// against.
+    /// Bevy alone, with one empty node: the least a frame takes. Bevy's own
+    /// work grows with the nodes, so what a kit adds is not what is over
+    /// this, but what is over [`plain`](Self::plain).
     pub fn bare() -> Self {
         let mut app = bare_app();
         app.world_mut().spawn(Node::default());
+        frames(&mut app, SETTLE);
+        Self::new(app, |_| {})
+    }
+
+    /// Bevy alone, with the neon list's nodes and text: what is over it in
+    /// the kit's list of as many `rows` is the kit's.
+    pub fn plain(rows: usize) -> Self {
+        let mut app = bare_app();
+        let face = Font::from_bytes(FACE.to_vec());
+        let face = app.world_mut().resource_mut::<Assets<Font>>().add(face);
+        app.world_mut().spawn(plain_list(rows, &face));
         frames(&mut app, SETTLE);
         Self::new(app, |_| {})
     }

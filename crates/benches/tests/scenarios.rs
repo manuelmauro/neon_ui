@@ -37,6 +37,26 @@ fn an_idle_list_shows_its_rows_and_rests() {
     }
 }
 
+/// The plain list is the neon list without the kit: as many nodes and
+/// labels, its rows laid out where the kit's are, and at rest like it.
+#[test]
+fn a_plain_list_is_laid_out_as_the_kits() {
+    let [plain, neon] = [
+        Steady::plain(10),
+        Steady::idle(Kit::Neon, Kit::Neon.list(10)),
+    ]
+    .map(|mut screen| {
+        assert_eq!(changes_in_a_frame(&mut screen.app), at_rest());
+        let rows = all::<With<bevy::ui_widgets::Checkbox>>(&mut screen.app);
+        let places: Vec<Rect> = rows.iter().map(|&row| rect(&screen.app, row)).collect();
+        let nodes = all::<With<Node>>(&mut screen.app).len();
+        let labels = all::<With<Text>>(&mut screen.app).len();
+        (nodes, labels, places)
+    });
+    assert_eq!(plain, neon);
+    assert_eq!(plain.1, 10);
+}
+
 #[test]
 fn every_row_eases_for_as_long_as_it_is_timed() {
     for kit in Kit::ALL {

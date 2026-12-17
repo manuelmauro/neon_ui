@@ -1,6 +1,11 @@
 //! How long whole frames take, with layout, text and picking but nothing
-//! drawn (`just bench`). `idle/bare` is Bevy's own share: what a kit costs
-//! is what is over it.
+//! drawn (`just bench`). `idle/plain` is the neon list's nodes and text with
+//! no kit: what neon costs at rest is what `idle/neon` is over it, at as many
+//! rows. `idle/bare`, an app with one empty node, is only the least a frame
+//! takes, since Bevy's own layout, text and picking grow with the nodes.
+//!
+//! The systems run on one thread: the workspace's Bevy leaves out
+//! `multi_threaded`, which a game most likely turns on.
 //!
 //! Compare runs on one quiet machine, back to back.
 
