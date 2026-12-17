@@ -45,7 +45,7 @@ turns rendering on must not be built with the kits' own tests.
 Performance is measured in three layers, each with the instrument that
 suits it.
 
-- **Counts, in the kits' tests.** What has an exact answer is a test:
+- **Counts, in the tests.** What has an exact answer is a test:
   which components a settled screen changes (none), in which frame an
   input shows, and that entities and assets return to where they were.
   They run in `just test` and fail like any test.
@@ -57,8 +57,9 @@ suits it.
   session with vsync off and reports percentiles of the frame time, not an
   average, since an average hides stutter.
 
-The apps and the scripted finger the first two share live in
-`ui_testkit`, a development-only crate that knows neither kit.
+All three look at the same screens, in `screens`: what is timed and pinned
+is what the showcase shows. The apps and the scripted finger the first two
+share live in `ui_testkit`, a development-only crate that knows neither kit.
 
 **Only the counts can fail a check.** Times are compared by hand, before
 and after a change, on one machine. They stay out of `just ci`.

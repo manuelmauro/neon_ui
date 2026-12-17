@@ -10,6 +10,7 @@ publish = false
 headless_ui.workspace = true
 neon_ui.workspace = true
 pastel_ui.workspace = true
+screens.workspace = true
 # A window and rendering: the kits leave them to the game, and this is one.
 bevy = { version = "0.20.1" }
 

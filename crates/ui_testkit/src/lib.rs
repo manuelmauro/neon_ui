@@ -4,14 +4,17 @@
 //!
 //! Development only. No kit depends on it outside its tests.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use bevy::{
     app::Plugins,
     asset::LoadState,
     camera::{CameraPlugin, NormalizedRenderTarget, RenderTargetInfo},
     ecs::query::QueryFilter,
-    input::InputPlugin,
+    input::{
+        InputPlugin,
+        touch::{TouchInput, TouchPhase},
+    },
     input_focus::InputFocusPlugin,
     picking::{
         events::{PointerCancel, PointerDrag, PointerDragEnd},
@@ -21,7 +24,7 @@ use bevy::{
     scene::ScenePlugin,
     time::TimeUpdateStrategy,
     ui::{UiPlugin, UiScale},
-    window::{ExitCondition, PrimaryWindow, WindowPlugin, WindowResolution},
+    window::{ExitCondition, PrimaryWindow, WindowEvent, WindowPlugin, WindowResolution},
 };
 
 /// One frame, in seconds. The apps' time steps by exactly this each update
@@ -209,6 +212,49 @@ pub fn cancel(app: &mut App, entity: Entity) {
     app.world_mut().write_message(cancel);
 }
 
+/// Runs a frame, and counts the UI entities (those with a [`Node`]) it
+/// wrote each component of, by the component's name: what Bevy must lay
+/// out, extract or draw again. It looks at every component there is, so a
+/// new one needs no listing here.
+///
+/// A component written with the value it had counts too, as it does to
+/// Bevy's change detection. Names need Bevy's `debug` feature.
+pub fn changes_in_a_frame(app: &mut App) -> BTreeMap<String, usize> {
+    // Moved on, so what queued commands write as the frame starts is newer.
+    let before = app.world_mut().increment_change_tick();
+    app.update();
+    let after = app.world_mut().change_tick();
+    let world = app.world();
+    let mut changes = BTreeMap::new();
+    for entity in world.iter_entities().filter(|e| e.contains::<Node>()) {
+        for &id in entity.archetype().components() {
+            let changed = entity
+                .get_change_ticks_by_id(id)
+                .is_some_and(|ticks| ticks.is_changed(before, after));
+            if changed {
+                let name = world.components().get_name(id).expect("it is on an entity");
+                *changes.entry(name.shortname().to_string()).or_default() += 1;
+            }
+        }
+    }
+    changes
+}
+
+/// A finger on the screen at `at`, in dp, landing, moving or lifting in
+/// the next frame. It is written as the window's own event, so picking
+/// finds what is under it, as on a phone.
+pub fn touch(app: &mut App, phase: TouchPhase, at: Vec2) {
+    let touch = TouchInput {
+        phase,
+        position: at,
+        window: one::<PrimaryWindow>(app),
+        force: None,
+        id: 1,
+    };
+    app.world_mut().write_message(touch);
+    app.world_mut().write_message(WindowEvent::from(touch));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +281,34 @@ mod tests {
     fn a_face_that_is_not_there_is_named() {
         let mut app = layout_app(400, 300, ());
         load_faces(&mut app, ["fonts/missing.ttf"]);
+    }
+
+    /// Every way a frame writes a component counts, and nothing else does.
+    ///
+    /// Wrong answers: missing what commands queued before the frame write
+    /// as it starts; counting what was written before it, or what is not
+    /// on the UI; taking a value written again unchanged for no write.
+    #[test]
+    fn a_frame_counts_what_it_wrote() {
+        #[derive(Component)]
+        struct Same;
+        let mut app = App::new();
+        let [node, queued, earlier] =
+            [(); 3].map(|()| app.world_mut().spawn((Node::default(), ZIndex(0))).id());
+        app.world_mut().spawn((ZIndex(0), Same));
+        app.world_mut().entity_mut(node).insert(Same);
+        app.add_systems(Update, |mut same: Query<&mut ZIndex, With<Same>>| {
+            for mut z in &mut same {
+                z.0 = 0;
+            }
+        });
+        app.update();
+        app.world_mut().get_mut::<ZIndex>(earlier).unwrap().0 = 1;
+        app.world_mut()
+            .commands()
+            .entity(queued)
+            .insert(BackgroundColor(Color::WHITE));
+        let expected = [("BackgroundColor", 1), ("ZIndex", 1)].map(|(k, n)| (k.to_owned(), n));
+        assert_eq!(changes_in_a_frame(&mut app), BTreeMap::from(expected));
     }
 }

@@ -9,3 +9,7 @@ publish = false
 
 [dependencies]
 bevy.workspace = true
+
+[dev-dependencies]
+# Names the components a test lists. It changes nothing a kit could lean on.
+bevy = { workspace = true, features = ["debug"] }

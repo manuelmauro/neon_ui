@@ -26,9 +26,6 @@ use bevy::{
 };
 use headless_ui::headless::stepper_self_update;
 
-mod neon;
-mod pastel;
-
 #[derive(Resource)]
 struct ScreenshotTo(Option<String>);
 
@@ -81,9 +78,19 @@ fn main() {
     .add_systems(Startup, spawn_camera)
     .add_systems(Update, take_screenshot);
     match kit.as_str() {
-        "neon" => neon::add(&mut app),
-        _ => pastel::add(&mut app),
-    }
+        "neon" => app
+            .add_plugins(neon_ui::NeonUiPlugins)
+            .insert_resource(ClearColor(neon_ui::theme::neon::VOID))
+            .add_systems(Startup, |mut commands: Commands| {
+                commands.spawn_scene(screens::neon::tea_party());
+            }),
+        _ => app
+            .add_plugins(pastel_ui::PastelUiPlugins)
+            .insert_resource(ClearColor(pastel_ui::theme::pastel::CREAM))
+            .add_systems(Startup, |mut commands: Commands| {
+                commands.spawn_scene(screens::pastel::tea_party());
+            }),
+    };
     app.run();
 }
 
