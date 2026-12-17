@@ -31,7 +31,7 @@ pub use headless_ui::{
 };
 pub use palette::{Palette, Role, Tint, neon, themed, tinted};
 pub use surface::panel;
-pub use typography::{FONT, FONT_DISPLAY, Face, Fonts, caption, display, font, text};
+pub use typography::{FACES, FONT, FONT_DISPLAY, Face, Fonts, caption, display, font, text};
 
 /// Registers the palette and the fonts.
 pub(crate) struct ThemePlugin;

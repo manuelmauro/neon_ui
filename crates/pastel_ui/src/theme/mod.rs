@@ -29,8 +29,8 @@ pub use headless_ui::{
 pub use palette::{Palette, Role, Tint, pastel, themed, tinted};
 pub use surface::{RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL, card, paper};
 pub use typography::{
-    FONT_BODY, FONT_FLOURISH, FONT_HAND, Face, Fonts, HAND_MIN, caption, flourish, font, hand,
-    in_face, text,
+    FACES, FONT_BODY, FONT_FLOURISH, FONT_HAND, Face, Fonts, HAND_MIN, caption, flourish, font,
+    hand, in_face, text,
 };
 
 /// Registers the palette and the fonts, and keeps the shared parts that

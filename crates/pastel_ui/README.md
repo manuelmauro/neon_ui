@@ -142,8 +142,8 @@ const STICKER: Skin = Skin {
 ```
 
 Fonts are the `Fonts` resource (`body`, `hand`, `flourish`), asset paths
-that default to the faces the plugin embeds. Load them before the first
-screen.
+that default to the faces the plugin embeds (`theme::FACES`). Load them
+before the first screen.
 
 ## Accessibility
 
