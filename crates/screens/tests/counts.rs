@@ -8,7 +8,9 @@ use bevy::{
     input::touch::TouchPhase, platform::collections::HashSet, prelude::*, ui_widgets::Button,
 };
 use headless_ui::{headless::Dropdown, interaction::VisualState, scroll::Scroll};
-use ui_testkit::{all, changes_in_a_frame, frames, layout_app, load_faces, one, rect, touch};
+use ui_testkit::{
+    all, changes_in_a_frame, frames, layout_app, load_faces, one, rect, showing, touch,
+};
 
 /// Frames an ease may take to end: a second.
 const SETTLE_LIMIT: usize = 60;
@@ -17,40 +19,35 @@ const SETTLE_LIMIT: usize = 60;
 /// repainted.
 const LAYOUT: [&str; 4] = ["Node", "ComputedNode", "Text", "TextFont"];
 
+/// Frames for a screen to be in place: a chart draws its parts a frame after
+/// it is laid out.
+const IN_PLACE: usize = 5;
+
 /// An app with neon_ui and its faces, in a phone's window `height` dp tall.
 fn neon(height: u32) -> App {
     let mut app = layout_app(412, height, neon_ui::NeonUiPlugins);
-    load_faces(
-        &mut app,
-        [neon_ui::theme::FONT, neon_ui::theme::FONT_DISPLAY],
-    );
+    load_faces(&mut app, neon_ui::theme::FACES);
     app
 }
 
 /// An app with pastel_ui and its faces, in a phone's window `height` dp
 /// tall.
 fn pastel(height: u32) -> App {
-    use pastel_ui::theme::{FONT_BODY, FONT_FLOURISH, FONT_HAND};
     let mut app = layout_app(412, height, pastel_ui::PastelUiPlugins);
-    load_faces(&mut app, [FONT_BODY, FONT_HAND, FONT_FLOURISH]);
-    app
-}
-
-/// Shows `scene` and runs it until everything in it is in place: a chart
-/// draws its parts a frame after it is laid out.
-fn showing(mut app: App, scene: impl Scene) -> App {
-    app.world_mut().commands().spawn_scene(scene);
-    frames(&mut app, 5);
+    load_faces(&mut app, pastel_ui::theme::FACES);
     app
 }
 
 /// The tea party in each kit, in a window `height` dp tall.
 fn tea_parties(height: u32) -> [(&'static str, App); 2] {
     [
-        ("neon", showing(neon(height), screens::neon::tea_party())),
+        (
+            "neon",
+            showing(neon(height), screens::neon::tea_party(), IN_PLACE),
+        ),
         (
             "pastel",
-            showing(pastel(height), screens::pastel::tea_party()),
+            showing(pastel(height), screens::pastel::tea_party(), IN_PLACE),
         ),
     ]
 }
@@ -62,7 +59,7 @@ fn bare(roots: usize) -> BTreeMap<String, usize> {
     for _ in 0..roots {
         app.world_mut().spawn(Node::default());
     }
-    frames(&mut app, 5);
+    frames(&mut app, IN_PLACE);
     changes_in_a_frame(&mut app)
 }
 
@@ -96,7 +93,7 @@ fn components(app: &App) -> (usize, usize) {
 #[test]
 fn a_settled_screen_writes_nothing() {
     let bare = bare(1);
-    let gallery = showing(neon(900), screens::neon::gallery());
+    let gallery = showing(neon(900), screens::neon::gallery(), IN_PLACE);
     for (name, mut app) in tea_parties(900).into_iter().chain([("gallery", gallery)]) {
         for frame in 0..3 {
             assert_eq!(changes_in_a_frame(&mut app), bare, "{name}, frame {frame}");
@@ -180,7 +177,7 @@ fn content_follows_the_finger_in_the_frame_it_moves() {
 /// A dropdown opened and closed leaves nothing behind, on any entity.
 #[test]
 fn a_closed_dropdown_leaves_nothing_behind() {
-    let mut app = showing(neon(900), screens::neon::gallery());
+    let mut app = showing(neon(900), screens::neon::gallery(), IN_PLACE);
     let dropdown = one::<Dropdown>(&mut app);
     let set = |app: &mut App, open| {
         let mut dropdown = app.world_mut().get_mut::<Dropdown>(dropdown).unwrap();
@@ -211,7 +208,7 @@ fn a_despawned_screen_leaves_nothing_behind() {
         let before: HashSet<Entity> = app.world().iter_entities().map(|e| e.id()).collect();
         let mut show_and_despawn = || {
             app.world_mut().commands().spawn_scene(scene());
-            frames(&mut app, 5);
+            frames(&mut app, IN_PLACE);
             let shown = components(&app);
             let roots: Vec<Entity> = app
                 .world_mut()
@@ -222,7 +219,7 @@ fn a_despawned_screen_leaves_nothing_behind() {
             for root in roots {
                 app.world_mut().despawn(root);
             }
-            frames(&mut app, 5);
+            frames(&mut app, IN_PLACE);
             let images = app.world().resource::<Assets<Image>>().len();
             let faces = app.world().resource::<Assets<Font>>().len();
             (shown, (components(&app), images, faces))

@@ -127,6 +127,15 @@ pub fn load_faces<const N: usize>(app: &mut App, paths: [&'static str; N]) {
 #[derive(Component)]
 struct KeptFaces(#[expect(dead_code, reason = "held, never read")] Vec<Handle<Font>>);
 
+/// Shows `scene` in `app` and runs `settling` frames, for everything in it
+/// to be in place: a chart, say, draws its parts a frame after it is laid
+/// out.
+pub fn showing(mut app: App, scene: impl Scene, settling: usize) -> App {
+    app.world_mut().commands().spawn_scene(scene);
+    frames(&mut app, settling);
+    app
+}
+
 /// Runs `n` frames.
 pub fn frames(app: &mut App, n: usize) {
     for _ in 0..n {
