@@ -1,6 +1,8 @@
 # The kits' crates, for the recipes that name them, which look for mutants.
-# The showcase needs a window and rendering, so it is left out, and so is
-# ui_testkit: it is what the tests are written with, not what they check
+# The showcase needs a window and rendering, so it is left out, and so are
+# ui_testkit and screens: they are what the tests are written with, not what
+# they check. The tests in screens run against each mutant all the same
+# (`test_package` in .cargo/mutants.toml)
 kits := "-p headless_ui -p neon_ui -p pastel_ui"
 
 # List available recipes
