@@ -4,7 +4,12 @@
 
 use std::collections::BTreeMap;
 
-use bevy::{input::touch::TouchPhase, prelude::*, ui_widgets::Button};
+use bevy::{
+    input::touch::TouchPhase,
+    input_focus::{InputFocus, InputFocusVisible},
+    prelude::*,
+    ui_widgets::Button,
+};
 use headless_ui::{headless::Dropdown, interaction::VisualState, scroll::Scroll};
 use ui_testkit::{
     all, changes_in_a_frame, frames, layout_app, load_faces, one, rect, showing, touch,
@@ -80,8 +85,8 @@ fn components(app: &App) -> (usize, usize) {
         })
 }
 
-/// A settled screen writes nothing, whatever widgets are on it: an idle
-/// game lays nothing out and extracts nothing again.
+/// A settled screen writes nothing, with any of these screens' widgets on
+/// it: an idle game lays nothing out and extracts nothing again.
 ///
 /// Wrong answer: an animation that writes the look it is already at, which
 /// no picture shows.
@@ -90,6 +95,27 @@ fn a_settled_screen_writes_nothing() {
     let bare = bare(1);
     let gallery = showing(neon(900), screens::neon::gallery(), IN_PLACE);
     for (name, mut app) in tea_parties(900).into_iter().chain([("gallery", gallery)]) {
+        for frame in 0..3 {
+            assert_eq!(changes_in_a_frame(&mut app), bare, "{name}, frame {frame}");
+        }
+    }
+}
+
+/// A screen rests with keyboard focus on a control and its ring shown, as
+/// it does with none.
+///
+/// Wrong answer: a ring put on again every frame for as long as it shows.
+#[test]
+fn a_settled_screen_with_a_focused_control_writes_nothing() {
+    for (name, mut app) in tea_parties(900) {
+        let button = all::<With<Button>>(&mut app)[0];
+        app.insert_resource(InputFocus::from_entity(button));
+        app.insert_resource(InputFocusVisible(true));
+        app.update();
+        let rings = all::<With<Outline>>(&mut app).len();
+        assert_eq!(rings, 1, "{name}");
+        settle(&mut app, 1);
+        let bare = bare(1);
         for frame in 0..3 {
             assert_eq!(changes_in_a_frame(&mut app), bare, "{name}, frame {frame}");
         }
