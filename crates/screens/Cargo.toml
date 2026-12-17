@@ -8,12 +8,12 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-headless_ui.workspace = true
 neon_ui.workspace = true
 pastel_ui.workspace = true
 bevy.workspace = true
 
 [dev-dependencies]
+headless_ui.workspace = true
 ui_testkit.workspace = true
 # Names the components a test lists. It changes nothing a kit could lean on.
 bevy = { workspace = true, features = ["debug"] }
