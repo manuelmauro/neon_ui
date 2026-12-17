@@ -8,9 +8,17 @@ use bevy::{
     input::touch::TouchPhase,
     input_focus::{InputFocus, InputFocusVisible},
     prelude::*,
+    ui::InteractionDisabled,
     ui_widgets::Button,
 };
-use headless_ui::{headless::Dropdown, interaction::VisualState, scroll::Scroll};
+use headless_ui::{
+    anim::{AfterFade, FadeOut},
+    headless::Dropdown,
+    interaction::VisualState,
+    paint::InkIcon,
+    safe_area::SafeAreaRoot,
+    scroll::Scroll,
+};
 use ui_testkit::{
     all, changes_in_a_frame, frames, layout_app, load_faces, one, rect, showing, touch,
     written_in_a_frame,
@@ -164,15 +172,14 @@ fn changes_in_and_around(app: &mut App, widget: Entity) -> [BTreeMap<String, usi
 /// back. What each frame writes is listed whole, so nothing is added to it
 /// unnoticed.
 ///
-/// Neon lays nothing out and measures nothing. Pastel does not move or
-/// resize a box either (no `Node` or `ComputedNode`), but it is not free of
-/// layout: easing the colour of the button's printed pattern writes its
-/// `ImageNode`, and Bevy measures a changed image again. That runs layout,
-/// which asks the screen's wrapping texts for their size again, outside the
-/// button too.
+/// Neither kit lays anything out or measures anything: nothing is written
+/// around the button, and no `ContentSize` in it.
 ///
 /// Wrong answers: the press read a frame late; an ease that repaints any
-/// part of another widget while one moves, or never quite arrives.
+/// part of another widget while one moves, or never quite arrives; and the
+/// colour of pastel's printed pattern written as any change to its
+/// `ImageNode`, after which Bevy measures it, and the texts around the
+/// button, again.
 #[test]
 fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
     let bare = bare(1);
@@ -186,15 +193,13 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
         ("UiTransform", 1),
     ]);
     let paper = counts(&[
-        ("ContentSize", 1),
-        ("ImageNode", 1),
+        // The pattern, to be drawn again in its new colour.
         ("ImageNodeSize", 1),
         // The sheet lifts and tilts, and takes its pattern and label along.
         // Screen readers are told where the button and the label are now.
         ("UiGlobalTransform", 3),
         ("AccessibilityNode", 2),
     ]);
-    let measured_around = counts(&[("ComputedTextBlock", 2)]);
     let landing = counts(&[
         ("PickingInteraction", 1),
         ("Pressed", 1),
@@ -207,12 +212,9 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
     let let_go = counts(&[("ScrollDrag", 1)]);
 
     for (name, mut app) in tea_parties(1200) {
-        let (inside, around) = match name {
-            "pastel" => (
-                sum(repaint.clone(), &paper),
-                sum(bare.clone(), &measured_around),
-            ),
-            _ => (repaint.clone(), bare.clone()),
+        let inside = match name {
+            "pastel" => sum(repaint.clone(), &paper),
+            _ => repaint.clone(),
         };
         let button = all::<With<Button>>(&mut app)
             .into_iter()
@@ -233,7 +235,7 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
             assert_eq!(app.world().get::<VisualState>(button), Some(&state));
             let expected = [
                 sum(inside.clone(), first_inside),
-                sum(around.clone(), first_around),
+                sum(bare.clone(), first_around),
             ];
             assert_eq!(first, expected, "{name}, {phase:?}");
             let mut eased = 0;
@@ -244,10 +246,95 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
                 }
                 eased += 1;
                 assert!(eased < SETTLE_LIMIT, "{name} never settles: {changes:?}");
-                assert_eq!(changes, [inside.clone(), around.clone()], "{name}");
+                assert_eq!(changes, [inside.clone(), bare.clone()], "{name}");
             }
             assert!(eased > 0, "{name}: it eases, so it is not there at once");
         }
+    }
+}
+
+/// The colour of every image.
+fn image_colours(app: &mut App) -> BTreeMap<Entity, Color> {
+    let world = app.world_mut();
+    let mut images = world.query::<(Entity, &ImageNode)>();
+    images.iter(world).map(|(e, i)| (e, i.color)).collect()
+}
+
+/// Runs a frame, and returns the images it gave another colour. Asserts
+/// those are the ones it has drawn again, and that it lays nothing out.
+///
+/// Bevy's renderer draws an image again when its `ImageNode` or its
+/// `ImageNodeSize` is written. Its layout measures one again when its
+/// `ImageNode` is, through its `ContentSize`.
+fn recoloured_without_layout(app: &mut App) -> Vec<Entity> {
+    let before = image_colours(app);
+    let written = written_in_a_frame(app);
+    let after = image_colours(app);
+    let recoloured: Vec<Entity> = after
+        .into_iter()
+        .filter(|(image, colour)| before.get(image) != Some(colour))
+        .map(|(image, _)| image)
+        .collect();
+    let mut drawn = written.get("ImageNodeSize").cloned().unwrap_or_default();
+    drawn.sort();
+    assert_eq!(drawn, recoloured, "drawn again");
+    for laid_out in ["ContentSize", "ComputedTextBlock", "ComputedNode"] {
+        assert_eq!(written.get(laid_out), None, "{laid_out}");
+    }
+    recoloured
+}
+
+/// An icon in a widget's ink takes its colour as the widget eases, and the
+/// screen is not laid out for it.
+///
+/// Wrong answers: laying out the screen each frame of the ease, and an icon
+/// given a colour that is never drawn.
+#[test]
+fn an_icon_eases_without_layout() {
+    for (name, mut app) in tea_parties(1200) {
+        let button = all::<With<Button>>(&mut app)
+            .into_iter()
+            .find(|&b| app.world().get::<VisualState>(b) == Some(&VisualState::Idle))
+            .expect("a button to disable");
+        let icon = app
+            .world_mut()
+            .spawn((ImageNode::default(), InkIcon, ChildOf(button)))
+            .id();
+        frames(&mut app, IN_PLACE);
+        // Pressed, pastel's ink would stay as it is.
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        for _ in 0..3 {
+            let recoloured = recoloured_without_layout(&mut app);
+            assert!(recoloured.contains(&icon), "{name}");
+        }
+    }
+}
+
+/// A screen fades, its images too, without being laid out again.
+///
+/// Wrong answers: as for an icon that eases.
+#[test]
+fn a_screen_fades_without_layout() {
+    for (name, mut app) in tea_parties(900) {
+        let root = one::<SafeAreaRoot>(&mut app);
+        let icon = app
+            .world_mut()
+            .spawn((ImageNode::default(), ChildOf(root)))
+            .id();
+        frames(&mut app, IN_PLACE);
+        let fade = FadeOut::new(1.0, AfterFade::Stay);
+        app.world_mut().entity_mut(root).insert(fade);
+        app.update();
+        for _ in 0..3 {
+            let recoloured = recoloured_without_layout(&mut app);
+            assert!(recoloured.contains(&icon), "{name}");
+        }
+        // And back, once the fade is taken away.
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        let recoloured = recoloured_without_layout(&mut app);
+        assert!(recoloured.contains(&icon), "{name}, put back");
     }
 }
 

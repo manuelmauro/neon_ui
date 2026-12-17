@@ -1,6 +1,8 @@
 //! Animations a widget plays once: a fade out.
 
-use bevy::{picking::Pickable, prelude::*};
+use bevy::{picking::Pickable, prelude::*, ui::widget::ImageNodeSize};
+
+use crate::paint::tint_image;
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -212,7 +214,7 @@ type Painted<'a> = (
     Option<&'a mut BorderColor>,
     Option<&'a mut TextColor>,
     Option<&'a mut BoxShadow>,
-    Option<&'a mut ImageNode>,
+    Option<(&'a mut ImageNode, &'a mut ImageNodeSize)>,
 );
 
 fn fade(
@@ -266,10 +268,10 @@ fn fade(
                     }
                 }
             }
-            if let Some(mut to) = image
+            if let Some((mut to, mut size)) = image
                 && let Some(c) = Track::restore(faded.image, &to.color)
             {
-                to.color = c;
+                tint_image(&mut to, &mut size, c);
             }
             let mut node = commands.entity(entity);
             node.remove::<Faded>();
@@ -318,10 +320,10 @@ fn fade(
                 }
             }
         }
-        if let Some(mut to) = image
+        if let Some((mut to, mut size)) = image
             && let Some(c) = Track::fade(&mut faded.image, &to.color, dim)
         {
-            to.color = c;
+            tint_image(&mut to, &mut size, c);
         }
     }
     for (root, fade, fading) in &roots {
