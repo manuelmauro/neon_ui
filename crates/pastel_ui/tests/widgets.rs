@@ -6,12 +6,12 @@ use bevy::{
     input_focus::{InputFocus, InputFocusVisible},
     prelude::*,
     ui::{Checked, InteractionDisabled},
-    ui_widgets::{Activate, Button, RadioButton},
+    ui_widgets::{Activate, Button, ModalDialog, RadioButton},
 };
 use headless_ui::interaction::{Interactive, VisualState};
 use pastel_ui::{
     PastelUiPlugin,
-    containers::screen_root,
+    containers::{PastelModal, screen_root},
     controls::{
         CheckTick, PastelCheckbox, PastelChoice, PastelPager, PastelStepper, PastelTextButton,
         StepperValue,
@@ -327,4 +327,28 @@ fn a_paper_larger_than_the_window_scrolls() {
     frames(&mut app, 3);
     let scroll = one::<PastelScroll>(&mut app);
     assert_eq!(rect(&app, scroll), Rect::new(0.0, 0.0, 400.0, 800.0));
+}
+
+/// A modal's card stays inside the window however tall its contents, so a
+/// scroll in it scrolls.
+///
+/// Wrong answer: a card as tall as its contents, centred, which runs out
+/// of the window at the top and the bottom.
+#[test]
+fn a_modal_taller_than_the_window_scrolls() {
+    let mut app = app();
+    let contents = bsn_list! {
+        @PastelScroll
+        Node { flex_grow: 1., min_height: px(0) }
+        Children [ Node { height: px(1000), flex_shrink: 0. } ]
+    };
+    app.world_mut().commands().spawn_scene(bsn! {
+        @PastelModal { @contents: contents, @width: px(300) }
+    });
+    frames(&mut app, 3);
+    let card = one::<ModalDialog>(&mut app);
+    let scroll = one::<PastelScroll>(&mut app);
+    // The backdrop's padding, then the card's border and padding.
+    assert_eq!(rect(&app, card), Rect::new(50.0, 16.0, 350.0, 784.0));
+    assert_eq!(rect(&app, scroll), Rect::new(71.0, 37.0, 329.0, 763.0));
 }

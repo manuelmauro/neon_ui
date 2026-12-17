@@ -95,7 +95,10 @@ pub struct PastelModal;
 
 /// Props of a [`PastelModal`].
 pub struct PastelModalProps {
-    /// What the card holds.
+    /// What the card holds. The card never grows past the screen, so put
+    /// contents that may not fit in a
+    /// [`PastelScroll`](crate::scroll::PastelScroll) with `flex_grow: 1.` and
+    /// `min_height: px(0)`.
     pub contents: Box<dyn SceneList>,
     /// The card's width; it never grows past the screen.
     pub width: Val,
@@ -132,7 +135,11 @@ impl PastelModal {
             Children [
                 @theme::card()
                 ModalDialog
-                Node { width: {props.width}, max_width: percent(100) }
+                Node {
+                    width: {props.width},
+                    max_width: percent(100),
+                    max_height: percent(100),
+                }
                 Children [ {props.contents} ]
             ]
         }

@@ -48,7 +48,10 @@ pub struct NeonModal;
 
 /// Props of a [`NeonModal`].
 pub struct NeonModalProps {
-    /// What the panel holds.
+    /// What the panel holds. The panel never grows past the screen, so put
+    /// contents that may not fit in a
+    /// [`NeonScroll`](crate::scroll::NeonScroll) with `flex_grow: 1.` and
+    /// `min_height: px(0)`.
     pub contents: Box<dyn SceneList>,
     /// The panel's width; it never grows past the screen.
     pub width: Val,
@@ -86,7 +89,11 @@ impl NeonModal {
             Children [
                 @theme::panel()
                 ModalDialog
-                Node { width: {props.width}, max_width: percent(100) }
+                Node {
+                    width: {props.width},
+                    max_width: percent(100),
+                    max_height: percent(100),
+                }
                 Children [ {props.contents} ]
             ]
         }
