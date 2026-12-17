@@ -11,7 +11,7 @@ use std::{
 
 use benches::{Kit, Scenario, bare_app};
 use bevy::app::App;
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use pastel_ui::{calligraphy::Swash, pattern::Pattern};
 
 /// Runs a frame, and says how long it took.
@@ -49,28 +49,31 @@ fn moments(c: &mut Criterion) {
 /// What a kit adds to a game's start: the app built and its first frame
 /// run. Pastel draws its patterns and swashes in it.
 fn startup(c: &mut Criterion) {
-    let mut group = c.benchmark_group("startup");
-    group.bench_function("bare", |b| {
-        b.iter_with_large_drop(|| {
-            let mut app = bare_app();
-            app.update();
-            app
-        });
-    });
+    each_dropped(c, "startup/bare", || started(bare_app()));
     for kit in Kit::ALL {
-        group.bench_function(kit.name(), |b| {
-            b.iter_with_large_drop(|| {
-                let mut app = kit.app();
-                app.update();
-                app
-            });
-        });
+        let id = format!("startup/{}", kit.name());
+        each_dropped(c, &id, || started(kit.app()));
     }
-    group.bench_function("pastel/patterns", |b| {
-        b.iter_with_large_drop(|| Pattern::ALL.map(|pattern| black_box(pattern).image()));
+    each_dropped(c, "startup/pastel/patterns", || {
+        Pattern::ALL.map(|pattern| black_box(pattern).image())
     });
-    group.bench_function("pastel/swashes", |b| {
-        b.iter_with_large_drop(|| Swash::ALL.map(|swash| black_box(swash).image()));
+    each_dropped(c, "startup/pastel/swashes", || {
+        Swash::ALL.map(|swash| black_box(swash).image())
+    });
+}
+
+/// `app`, its first frame run.
+fn started(mut app: App) -> App {
+    app.update();
+    app
+}
+
+/// Times `build`, and drops what it built, untimed, before the next: a
+/// batch of apps kept together would each start in a fuller memory than a
+/// game does.
+fn each_dropped<T>(c: &mut Criterion, id: &str, mut build: impl FnMut() -> T) {
+    c.bench_function(id, |b| {
+        b.iter_batched(|| (), |()| build(), BatchSize::PerIteration);
     });
 }
 
