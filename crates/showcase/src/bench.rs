@@ -25,13 +25,14 @@ use bevy::{
 use headless_ui::{
     headless::{Dropdown, DropdownPopup},
     interaction::VisualState,
-    scroll::Scroll,
+    scroll::{DRAG_SLOP, Scroll},
 };
 use serde_json::{Value, json};
-use std::time::Instant;
+use std::{f64::consts::TAU, time::Instant};
 
 /// The window's size, in dp: short enough for every screen to have more
-/// than a [`STROKE`] to scroll, or it would time the glow of its edge.
+/// than [`LEAD`] and [`STROKE`] to scroll, or the finger would pull on its
+/// bottom edge, and the glow there would be timed too.
 pub const SIZE: (u32, u32) = (412, 480);
 
 /// Seconds at the start that aren't measured: pipelines compile, and faces
@@ -45,10 +46,25 @@ const PHASE: f64 = 4.0;
 /// opening of the dropdown, and the next.
 const BEAT: f64 = 0.5;
 
-/// How far up the finger scrolls, in dp, and how many seconds it takes to
-/// go up and back.
+/// How far up the finger goes before its strokes, in dp, and how many
+/// seconds that takes. The scroll doesn't follow the first [`DRAG_SLOP`] of
+/// a drag, so a finger that came back to where it landed would pull on the
+/// top edge: it strokes from further up, with room to spare.
+const LEAD: f64 = 3.0 * DRAG_SLOP as f64;
+const LEAD_TIME: f64 = 0.2;
+
+/// How far up from there each stroke goes, in dp, before it comes back, and
+/// how many there are.
 const STROKE: f64 = 60.0;
-const STROKE_TIME: f64 = 1.0;
+const STROKES: f64 = 4.0;
+
+/// Seconds the finger is still before it lifts: longer than the scroll
+/// remembers how fast it went (70 ms), so it doesn't fling on into the next
+/// phase.
+const HOLD: f64 = 0.2;
+
+/// Seconds a stroke takes, up and back: they fill what is left of the phase.
+const STROKE_TIME: f64 = (PHASE - LEAD_TIME - HOLD) / STROKES;
 
 /// What the session does, one after the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,9 +142,11 @@ fn down(at: f64) -> bool {
 }
 
 /// How far up the finger is, in dp, `at` seconds into scrolling.
-fn stroke(at: f64) -> f32 {
-    let turn = at / STROKE_TIME * std::f64::consts::TAU;
-    (STROKE * (1.0 - turn.cos()) / 2.0) as f32
+fn reach(at: f64) -> f32 {
+    let lead = LEAD * (at / LEAD_TIME).min(1.0);
+    let strokes = ((at - LEAD_TIME) / STROKE_TIME).clamp(0.0, STROKES);
+    let stroke = STROKE * (1.0 - (strokes * TAU).cos()) / 2.0;
+    (lead + stroke) as f32
 }
 
 /// The time under which `percent` of the `sorted` ones are (nearest rank).
@@ -330,7 +348,7 @@ fn move_finger(
         match step {
             Step::Playing(Phase::Scroll, at) => {
                 let from = Vec2::new(window.width() / 2.0, window.height() * 0.8);
-                Some(from - Vec2::Y * stroke(at))
+                Some(from - Vec2::Y * reach(at))
             }
             // Where it landed, while it is down.
             Step::Playing(Phase::Press, at) if down(at) => finger.down.or_else(|| {
@@ -465,6 +483,10 @@ mod tests {
     use std::time::Duration;
 
     use bevy::{ecs::message::MessageCursor, picking::events::PointerClick};
+    use headless_ui::{
+        overscroll::{Edge, Overscroll},
+        scroll::ScrollDrag,
+    };
     use ui_testkit::{DT, frames, layout_app, load_faces};
 
     use super::*;
@@ -564,6 +586,31 @@ mod tests {
         }
     }
 
+    /// On every screen the finger moves the content there and back, and
+    /// neither pulls it past an edge, which would light a glow, nor flings
+    /// it as it lifts, which would move it in the next phase.
+    ///
+    /// Wrong answers: stroking from where the finger landed, the first of
+    /// which only gets a drag going, so that the way back ends past the top;
+    /// a window so tall that a screen hasn't the room.
+    #[test]
+    fn scrolling_stays_clear_of_the_edges() {
+        for screen in Screen::ALL {
+            let mut lifted = false;
+            run(screen, |app, now| {
+                let world = app.world_mut();
+                let mut scrolls = world.query::<(&ScrollDrag, &Overscroll)>();
+                for (drag, overscroll) in scrolls.iter(world) {
+                    let lit = [Edge::Top, Edge::Bottom].map(|edge| overscroll.glow(edge));
+                    assert_eq!(lit, [0.0; 2], "{screen:?} {now:?}");
+                    assert!(!drag.flinging(), "{screen:?} {now:?}");
+                }
+                lifted |= now.phase() == Some(Phase::Press);
+            });
+            assert!(lifted, "{screen:?}");
+        }
+    }
+
     /// Phases follow one another from the end of the warm-up, each starting
     /// anew, and nothing is measured before or after.
     #[test]
@@ -609,15 +656,21 @@ mod tests {
         assert_eq!(times, [vec![500.0], vec![long], vec![], vec![1000.0]]);
     }
 
-    /// The finger starts where it landed, goes up the whole stroke by half
-    /// its time and is back at the end of it.
+    /// The finger leads up from where it landed, strokes from there and
+    /// back, and is still for the rest of the phase.
     #[test]
-    fn a_stroke_goes_up_and_back() {
-        let close = |at: f64, dp: f32| assert!((stroke(at) - dp).abs() < 1e-3, "{at}");
+    fn the_finger_leads_up_strokes_and_holds() {
+        let close = |at: f64, dp: f32| assert!((reach(at) - dp).abs() < 1e-3, "{at}");
         close(0.0, 0.0);
-        close(STROKE_TIME / 4.0, 30.0);
-        close(STROKE_TIME / 2.0, 60.0);
-        close(STROKE_TIME, 0.0);
+        close(0.1, 12.0);
+        close(0.2, 24.0);
+        // A stroke takes 0.9 s.
+        close(0.2 + 0.225, 54.0);
+        close(0.2 + 0.45, 84.0);
+        close(0.2 + 0.9, 24.0);
+        close(0.2 + 3.5 * 0.9, 84.0);
+        close(3.8, 24.0);
+        close(3.99, 24.0);
     }
 
     #[test]
