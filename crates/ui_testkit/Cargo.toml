@@ -1,0 +1,11 @@
+[package]
+name = "ui_testkit"
+description = "What the kits' tests and benchmarks share: apps that lay a UI out without a window, on a fixed 60 fps clock, and a scripted finger"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+bevy.workspace = true
