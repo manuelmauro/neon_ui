@@ -88,7 +88,8 @@ pub fn gallery() -> impl Scene {
     let chart = scores(0);
     let chart = bsn! {
         chart
-        Node { width: percent(100), height: px(160) }
+        // Its axis labels sit outside it, on the left.
+        Node { align_self: AlignSelf::Stretch, height: px(160), margin: UiRect::left(px(30)) }
     };
     bsn! {
         @screen_root()
