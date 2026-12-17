@@ -4,9 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use bevy::{
-    input::touch::TouchPhase, platform::collections::HashSet, prelude::*, ui_widgets::Button,
-};
+use bevy::{input::touch::TouchPhase, prelude::*, ui_widgets::Button};
 use headless_ui::{headless::Dropdown, interaction::VisualState, scroll::Scroll};
 use ui_testkit::{
     all, changes_in_a_frame, frames, layout_app, load_faces, one, rect, showing, touch,
@@ -279,29 +277,55 @@ fn a_closed_dropdown_leaves_nothing_behind() {
     }
 }
 
+/// The UI's roots: a screen, and whatever is drawn over it on its own.
+fn roots(app: &mut App) -> usize {
+    all::<(With<Node>, Without<ChildOf>)>(app).len()
+}
+
+/// Pulls the gallery past its top and lets go, its edge still lit, and
+/// opens its dropdown. The glow and the popup are roots of their own.
+fn light_the_edge_and_open_the_dropdown(app: &mut App) {
+    let dropdown = one::<Dropdown>(app);
+    let scroll = one::<Scroll>(app);
+    let area = rect(app, scroll);
+    let mut finger = Vec2::new(area.center().x, area.min.y + 40.0);
+    touch(app, TouchPhase::Started, finger);
+    app.update();
+    for _ in 0..4 {
+        finger.y += 30.0;
+        touch(app, TouchPhase::Moved, finger);
+        app.update();
+    }
+    touch(app, TouchPhase::Ended, finger);
+    app.update();
+    app.world_mut().get_mut::<Dropdown>(dropdown).unwrap().open = true;
+    frames(app, 2);
+    assert_eq!(roots(app), 3, "the screen, the glow and the popup");
+}
+
 /// A screen despawned takes everything it spawned with it, its images and
 /// faces included, so showing it again and again costs no more than once.
+/// Only the screen itself is despawned, as a game would: what it drew over
+/// itself, outside its own tree, has to go by itself.
 ///
 /// What the first showing leaves is the baseline: Bevy keeps the glyphs it
 /// has drawn, and the systems it has run by name, for the next time.
 #[test]
 fn a_despawned_screen_leaves_nothing_behind() {
-    fn check(name: &str, mut app: App, scene: impl Fn() -> Box<dyn Scene>) {
-        let before: HashSet<Entity> = app.world().iter_entities().map(|e| e.id()).collect();
+    fn check(
+        name: &str,
+        mut app: App,
+        scene: impl Fn() -> Box<dyn Scene>,
+        use_it: impl Fn(&mut App),
+    ) {
         let mut show_and_despawn = || {
-            app.world_mut().commands().spawn_scene(scene());
+            let screen = app.world_mut().commands().spawn_scene(scene()).id();
             frames(&mut app, IN_PLACE);
+            use_it(&mut app);
             let shown = components(&app);
-            let roots: Vec<Entity> = app
-                .world_mut()
-                .query_filtered::<Entity, (With<Node>, Without<ChildOf>)>()
-                .iter(app.world())
-                .filter(|root| !before.contains(root))
-                .collect();
-            for root in roots {
-                app.world_mut().despawn(root);
-            }
+            app.world_mut().despawn(screen);
             frames(&mut app, IN_PLACE);
+            assert_eq!(roots(&mut app), 0, "{name} left something on screen");
             let images = app.world().resource::<Assets<Image>>().len();
             let faces = app.world().resource::<Assets<Font>>().len();
             (shown, (components(&app), images, faces))
@@ -312,9 +336,17 @@ fn a_despawned_screen_leaves_nothing_behind() {
             assert_eq!(show_and_despawn(), (shown, left), "{name}");
         }
     }
-    check("neon", neon(900), || Box::new(screens::neon::tea_party()));
-    check("gallery", neon(900), || Box::new(screens::neon::gallery()));
-    check("pastel", pastel(900), || {
-        Box::new(screens::pastel::tea_party())
-    });
+    let neon_party = || -> Box<dyn Scene> { Box::new(screens::neon::tea_party()) };
+    let pastel_party = || -> Box<dyn Scene> { Box::new(screens::pastel::tea_party()) };
+    let gallery = || -> Box<dyn Scene> { Box::new(screens::neon::gallery()) };
+    check("neon", neon(900), neon_party, |_| {});
+    check("pastel", pastel(900), pastel_party, |_| {});
+    check("gallery", neon(900), gallery, |_| {});
+    // Too short for the gallery, so it scrolls and has edges to pull.
+    check(
+        "gallery in use",
+        neon(500),
+        gallery,
+        light_the_edge_and_open_the_dropdown,
+    );
 }
