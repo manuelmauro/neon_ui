@@ -176,7 +176,7 @@ fn glow_edges(
         &UiGlobalTransform,
         &ComputedUiTargetCamera,
     )>,
-    mut glows: Query<(&mut Node, &mut BackgroundGradient, Option<&UiTargetCamera>), With<EdgeGlow>>,
+    mut glows: Query<(&mut Node, &mut BackgroundGradient, &mut UiTargetCamera), With<EdgeGlow>>,
     mut commands: Commands,
 ) {
     let seconds = time.delta_secs();
@@ -192,23 +192,26 @@ fn glow_edges(
         for edge in Edge::ALL {
             let i = edge.index();
             let glow = overscroll.glow[i];
-            if glow <= 0.0 {
+            // An area no camera draws has no glow either.
+            let Some(camera) = camera.get().filter(|_| glow > 0.0) else {
                 if let Some(entity) = overscroll.nodes[i].take() {
                     commands.entity(entity).try_despawn();
                 }
                 continue;
-            }
+            };
+            // The glow is a root of its own, which the default camera would
+            // draw wherever the area is.
+            let drawn_by = UiTargetCamera(camera);
             let place = glow_node(edge, corner, size);
             let (Val::Px(width), Val::Px(height)) = (place.width, place.height) else {
                 continue;
             };
             let gradient = glow_gradient(edge, color.0, glow, width, height);
-            let lit = overscroll.nodes[i].and_then(|e| Some((e, glows.get_mut(e).ok()?)));
-            let (entity, drawn_by) = match lit {
-                Some((entity, (mut node, mut fill, drawn_by))) => {
+            match overscroll.nodes[i].and_then(|e| glows.get_mut(e).ok()) {
+                Some((mut node, mut fill, mut target)) => {
                     *node = place;
                     *fill = gradient;
-                    (entity, drawn_by.map(UiTargetCamera::entity))
+                    *target = drawn_by;
                 }
                 None => {
                     let entity = commands
@@ -216,20 +219,13 @@ fn glow_edges(
                             EdgeGlow,
                             place,
                             gradient,
+                            drawn_by,
                             GlobalZIndex(GLOW_Z),
                             Pickable::IGNORE,
                         ))
                         .id();
                     overscroll.nodes[i] = Some(entity);
-                    (entity, None)
                 }
-            };
-            // The glow is a root of its own, which the default camera would
-            // draw wherever the area is.
-            if let Some(camera) = camera.get()
-                && drawn_by != Some(camera)
-            {
-                commands.entity(entity).insert(UiTargetCamera(camera));
             }
         }
     }

@@ -4,7 +4,7 @@
 mod support;
 
 use bevy::{
-    camera::RenderTargetInfo,
+    camera::{RenderTarget, RenderTargetInfo},
     prelude::*,
     ui::{ComputedUiTargetCamera, UiGlobalTransform},
 };
@@ -131,6 +131,36 @@ fn a_glow_is_drawn_by_its_areas_camera() {
         assert_eq!(drawn_by(&mut app), [Some(camera)]);
         assert_eq!(glows(&mut app), [on_screen]);
     }
+}
+
+/// An area no camera draws has no glow either, though a drag still holds
+/// it: here the one camera turns to a target off the screen, and is the
+/// default for no UI then. The glow is back as soon as the area is drawn
+/// again, by the camera that draws it now.
+///
+/// Wrong answers: leaving the glow to the camera the area had, which would
+/// draw it alone on the new target; and, once it has gone, never lighting
+/// it again in the same pull.
+#[test]
+fn a_glow_shows_only_while_a_camera_draws_its_area() {
+    let (mut app, area) = pulled(Edge::Top);
+    let default = support::one::<Camera>(&mut app);
+    assert_eq!(drawn_by(&mut app), [Some(default)]);
+
+    let off_screen = RenderTarget::None {
+        size: UVec2::new(800, 600),
+    };
+    app.world_mut().entity_mut(default).insert(off_screen);
+    app.update();
+    let world = app.world();
+    let area_camera = world.get::<ComputedUiTargetCamera>(area).unwrap().get();
+    assert_eq!(area_camera, None, "nothing draws the area");
+    assert_eq!(drawn_by(&mut app), []);
+
+    let other = other_camera(&mut app);
+    frames(&mut app);
+    assert_eq!(drawn_by(&mut app), [Some(other)]);
+    assert_eq!(glows(&mut app), [Rect::new(90.0, 150.0, 690.0, 246.0)]);
 }
 
 /// Wrong answers: a glow left in the tree, unlit, once it has faded, and an
