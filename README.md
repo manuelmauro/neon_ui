@@ -31,8 +31,9 @@ pastel_ui = { git = "https://github.com/manuelmauro/ui_kits", rev = "..." }
 `just ci` checks the format, lints the kits, their screens and the
 benchmarks with only the kits' own Bevy features, then with the tests
 (which turn on Bevy's `debug`, for component names) and the showcase (which
-turns on all of them), and runs the tests. It times nothing: that is
-`just bench`, by hand.
+turns on all of them), and runs the tests, the benchmarks' and the
+showcase's included. It times nothing: that is `just bench` and
+`just bench-render`, by hand.
 
 ## License
 

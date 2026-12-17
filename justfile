@@ -28,9 +28,12 @@ clippy:
     cargo clippy --all-targets -- -D warnings
     cargo clippy -p showcase --all-targets -- -D warnings
 
-# Run the kits' tests, and those that each benchmark does what its name
-# says. A snapshot that doesn't match fails, and nothing is written:
-# `just snapshots` to see and take the change.
+# A snapshot that doesn't match fails, and nothing is written: `just
+# snapshots` to see and take the change. The showcase's tests play what
+# `just bench-render` times, with no window. They build Bevy again with all
+# of its features, as `just clippy` only checks it: a long first build.
+#
+# Run the tests of the kits, the benchmarks and the showcase
 test:
     INSTA_UPDATE=no cargo test
     cargo test -p showcase
