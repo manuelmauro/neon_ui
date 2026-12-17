@@ -1,5 +1,6 @@
-# The kits' crates, for the recipes that name them: the showcase needs a
-# window and rendering, so it is left out
+# The kits' crates, for the recipes that name them, which look for mutants.
+# The showcase needs a window and rendering, so it is left out, and so is
+# ui_testkit: it is what the tests are written with, not what they check
 kits := "-p headless_ui -p neon_ui -p pastel_ui"
 
 # List available recipes

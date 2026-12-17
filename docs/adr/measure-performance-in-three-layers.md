@@ -21,8 +21,9 @@ Proposed
 
 The kits run every frame of a game, on phones first. Nothing measured what
 they cost: not the time a frame takes, not what it allocates, not how soon
-a touch shows. A kit that redraws a settled screen drains a battery and
-passes every test there was.
+a touch shows. A kit that redraws a settled screen drains a battery. Two
+tests pin that a settled skin and a finished fade write nothing more, but
+nothing looks at a whole screen.
 
 The questions need different instruments, and one harness can't answer all
 of them well:

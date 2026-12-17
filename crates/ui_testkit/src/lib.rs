@@ -24,7 +24,8 @@ use bevy::{
     window::{ExitCondition, PrimaryWindow, WindowPlugin, WindowResolution},
 };
 
-/// One frame, in seconds: the apps' time steps by exactly this.
+/// One frame, in seconds. The apps' time steps by exactly this each update
+/// but the first, which only starts the clock and takes no time.
 pub const DT: f32 = 1.0 / 60.0;
 
 /// A headless app (no layout, no window) whose clock steps a 60th of a
@@ -170,7 +171,9 @@ pub fn pointer() -> Pointer {
     Pointer::new(PointerId::Touch(1), location)
 }
 
-/// Triggers a drag by `delta` on `entity`, as picking would.
+/// Triggers a drag by `delta` on `entity`, as picking would. Unlike
+/// [`end_drag`] and [`cancel`] it writes no message: the kits observe drags
+/// where they bubble, and read only the ends from picking's messages.
 pub fn drag(app: &mut App, entity: Entity, delta: Vec2) {
     app.world_mut().trigger(PointerDrag {
         entity,
