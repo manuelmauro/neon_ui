@@ -11,7 +11,6 @@ use std::{
 
 use benches::{Kit, Moment, Scenario, bare_app, showing};
 use bevy::app::App;
-use ui_testkit::frames;
 
 /// The system's allocator, counting.
 struct Counting;
@@ -115,6 +114,27 @@ fn per_frame(name: &str, times: usize, mut frame: impl FnMut() -> (usize, usize)
     );
 }
 
+/// Prints what the app `build` makes holds once it has run a frame, and the
+/// most it held on the way.
+fn an_app(name: &str, build: impl Fn() -> App) {
+    let started = || {
+        let mut app = build();
+        app.update();
+        app
+    };
+    // Once before: what a program makes once and keeps would count for
+    // whichever app came first.
+    drop(started());
+    let before = held();
+    PEAK.store(before, Relaxed);
+    let _app = started();
+    println!(
+        "{name:<32} {:>10.0} {:>10.0}",
+        gained(before, held()),
+        gained(before, PEAK.load(Relaxed))
+    );
+}
+
 fn main() {
     println!("{:<32} {:>10} {:>10}", "each frame", "allocs", "KiB");
     for Scenario { id, ready } in benches::steady() {
@@ -132,23 +152,15 @@ fn main() {
         per_frame(&id, TIMES, || moment.frame(counted));
     }
 
-    println!("\n{:<32} {:>10} {:>10}", "an app, KiB", "held", "peak");
-    let start = |name: &str, build: &dyn Fn() -> App| {
-        let before = held();
-        PEAK.store(before, Relaxed);
-        let mut app = build();
-        frames(&mut app, 10);
-        println!(
-            "{name:<32} {:>10.0} {:>10.0}",
-            gained(before, held()),
-            gained(before, PEAK.load(Relaxed))
-        );
-    };
-    start("bare", &|| bare_app());
+    // The peak is an upper bound: a block that grows counts as two until it
+    // has, though the system may have grown it in place.
+    println!("\n{:<32} {:>10} {:>10}", "an app, KiB", "held", "peak, max");
+    an_app("startup/bare", bare_app);
     for kit in Kit::ALL {
-        start(kit.name(), &|| kit.app());
-        start(&format!("{} with its faces", kit.name()), &|| kit.ready());
-        start(&format!("{} tea party", kit.name()), &|| {
+        let name = kit.name();
+        an_app(&format!("startup/{name}"), || kit.app());
+        an_app(&format!("{name}, its faces loaded"), || kit.ready());
+        an_app(&format!("{name}, showing tea_party"), || {
             showing(kit.ready(), kit.tea_party())
         });
     }
