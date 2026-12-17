@@ -27,11 +27,13 @@ clippy:
     cargo clippy -- -D warnings
     cargo clippy --all-targets -- -D warnings
     cargo clippy -p showcase -- -D warnings
+    cargo clippy -p benches --all-targets -- -D warnings
 
 # Run the kits' tests. A snapshot that doesn't match fails, and nothing is
 # written: `just snapshots` to see and take the change.
 test:
     INSTA_UPDATE=no cargo test
+    cargo test -p benches
 
 # Run the tests, and review each changed snapshot (`tests/snapshots/`):
 # needs `cargo install cargo-insta`
@@ -51,6 +53,18 @@ mutants-diff:
 # The full mutation sweep: every survivor is a behaviour no test pins
 mutants:
     cargo mutants {{kits}}
+
+# `just bench idle` runs those whose name has "idle". To compare a change,
+# on one quiet machine: `just bench --save-baseline before`, then, with the
+# change, `just bench --baseline before`.
+#
+# Time whole frames, with nothing drawn
+bench *args:
+    cargo bench -p benches --bench frames -- {{args}}
+
+# Count what frames and screens allocate, with nothing drawn
+bench-memory:
+    cargo run --release -p benches --bin memory
 
 # Look at a showcase screen (pastel, neon or gallery; needs a window)
 showcase kit="pastel":

@@ -1,0 +1,35 @@
+[package]
+name = "benches"
+description = "What the kits cost: the time a frame takes, and the memory it and a screen take, with no renderer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+headless_ui.workspace = true
+neon_ui.workspace = true
+pastel_ui.workspace = true
+screens.workspace = true
+ui_testkit.workspace = true
+bevy.workspace = true
+
+[dev-dependencies]
+# Without its plots and its thread pool: it prints, and compares with the
+# run before.
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+# Names the components a test lists. It changes nothing a kit could lean on.
+bevy = { workspace = true, features = ["debug"] }
+
+[lib]
+# Criterion's arguments are not the test harness's.
+bench = false
+
+[[bin]]
+name = "memory"
+bench = false
+
+[[bench]]
+name = "frames"
+harness = false
