@@ -225,4 +225,12 @@ mod tests {
             .insert(Name::new("moved"));
         assert_eq!(all::<With<Node>>(&mut app), spawned);
     }
+
+    /// A wrong path fails at once and by name, not after a thousand frames.
+    #[test]
+    #[should_panic(expected = "fonts/missing.ttf failed to load")]
+    fn a_face_that_is_not_there_is_named() {
+        let mut app = layout_app(400, 300, ());
+        load_faces(&mut app, ["fonts/missing.ttf"]);
+    }
 }
