@@ -19,9 +19,9 @@ members = ["crates/benches", "crates/headless_ui", "crates/neon_ui", "crates/pas
 # Cargo adds features up across what it builds together: leave it out of
 # plain `cargo test` and `cargo clippy`, so the kits are checked without
 # them (`just clippy` checks them with their own features alone). Build it
-# with `-p showcase`. The benchmarks are left out too: they are
-# run by hand (`just bench`).
-default-members = ["crates/headless_ui", "crates/neon_ui", "crates/pastel_ui", "crates/screens", "crates/ui_testkit"]
+# with `-p showcase`. The benchmarks add none, so they are checked with the
+# kits; only their timings are run by hand (`just bench`).
+default-members = ["crates/benches", "crates/headless_ui", "crates/neon_ui", "crates/pastel_ui", "crates/screens", "crates/ui_testkit"]
 
 [workspace.package]
 version = "0.1.0"

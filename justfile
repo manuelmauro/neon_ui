@@ -27,13 +27,12 @@ clippy:
     cargo clippy -- -D warnings
     cargo clippy --all-targets -- -D warnings
     cargo clippy -p showcase -- -D warnings
-    cargo clippy -p benches --all-targets -- -D warnings
 
-# Run the kits' tests. A snapshot that doesn't match fails, and nothing is
+# Run the kits' tests, and those that each benchmark does what its name
+# says. A snapshot that doesn't match fails, and nothing is
 # written: `just snapshots` to see and take the change.
 test:
     INSTA_UPDATE=no cargo test
-    cargo test -p benches
 
 # Run the tests, and review each changed snapshot (`tests/snapshots/`):
 # needs `cargo install cargo-insta`
