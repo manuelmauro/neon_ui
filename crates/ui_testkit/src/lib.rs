@@ -221,20 +221,40 @@ pub fn cancel(app: &mut App, entity: Entity) {
     app.world_mut().write_message(cancel);
 }
 
-/// Runs a frame, and counts the UI entities (those with a [`Node`]) it
-/// wrote each component of, by the component's name: what Bevy must lay
-/// out, extract or draw again. It looks at every component there is, so a
-/// new one needs no listing here.
+/// Runs a frame, and lists the UI entities it wrote each component of, by
+/// the component's name: what Bevy must lay out, extract or draw again. It
+/// looks at every component there is, so a new one needs no listing here.
 ///
-/// A component written with the value it had counts too, as it does to
-/// Bevy's change detection. Names need Bevy's `debug` feature.
-pub fn changes_in_a_frame(app: &mut App) -> BTreeMap<String, usize> {
+/// It sees what is there once the frame is over, on entities that have a
+/// [`Node`] then, and that was added or written during it. A component
+/// written with the value it had counts too, as it does to Bevy's change
+/// detection.
+///
+/// It does not see:
+///
+/// - a component taken away, or one inserted and taken away in the frame;
+/// - anything on an entity despawned in the frame;
+/// - entities without a [`Node`], such as text spans, cameras and
+///   observers;
+/// - resources, assets and messages;
+/// - how often a component was written: many times in a frame is once.
+///
+/// # Panics
+///
+/// If Bevy's `debug` feature is off, without which components have no names
+/// to tell them apart by.
+pub fn written_in_a_frame(app: &mut App) -> BTreeMap<String, Vec<Entity>> {
+    assert!(
+        components_have_names(),
+        "components have no names without Bevy's `debug` feature: turn it on in the \
+         dev-dependencies of the crate that counts them"
+    );
     // Moved on, so what queued commands write as the frame starts is newer.
     let before = app.world_mut().increment_change_tick();
     app.update();
     let after = app.world_mut().change_tick();
     let world = app.world();
-    let mut changes = BTreeMap::new();
+    let mut written: BTreeMap<String, Vec<Entity>> = BTreeMap::new();
     for entity in world.iter_entities().filter(|e| e.contains::<Node>()) {
         for &id in entity.archetype().components() {
             let changed = entity
@@ -242,11 +262,32 @@ pub fn changes_in_a_frame(app: &mut App) -> BTreeMap<String, usize> {
                 .is_some_and(|ticks| ticks.is_changed(before, after));
             if changed {
                 let name = world.components().get_name(id).expect("it is on an entity");
-                *changes.entry(name.shortname().to_string()).or_default() += 1;
+                let name = name.shortname().to_string();
+                written.entry(name).or_default().push(entity.id());
             }
         }
     }
-    changes
+    written
+}
+
+/// Whether components have names, which Bevy's `debug` feature gives them.
+/// Without it every type goes by the same placeholder.
+fn components_have_names() -> bool {
+    DebugName::type_name::<Node>() != DebugName::type_name::<Text>()
+}
+
+/// Runs a frame, and counts the UI entities it wrote each component of, by
+/// the component's name. It sees what [`written_in_a_frame`] does, and
+/// misses what that misses.
+///
+/// # Panics
+///
+/// If Bevy's `debug` feature is off, as [`written_in_a_frame`] does.
+pub fn changes_in_a_frame(app: &mut App) -> BTreeMap<String, usize> {
+    written_in_a_frame(app)
+        .into_iter()
+        .map(|(component, entities)| (component, entities.len()))
+        .collect()
 }
 
 /// A finger on the screen at `at`, in dp, landing, moving or lifting in
@@ -292,13 +333,14 @@ mod tests {
         load_faces(&mut app, ["fonts/missing.ttf"]);
     }
 
-    /// Every way a frame writes a component counts, and nothing else does.
+    /// Every way a frame writes a component counts, for the entity it is on,
+    /// and nothing else does.
     ///
     /// Wrong answers: missing what commands queued before the frame write
     /// as it starts; counting what was written before it, or what is not
     /// on the UI; taking a value written again unchanged for no write.
     #[test]
-    fn a_frame_counts_what_it_wrote() {
+    fn a_frame_lists_what_it_wrote() {
         #[derive(Component)]
         struct Same;
         let mut app = App::new();
@@ -317,7 +359,24 @@ mod tests {
             .commands()
             .entity(queued)
             .insert(BackgroundColor(Color::WHITE));
-        let expected = [("BackgroundColor", 1), ("ZIndex", 1)].map(|(k, n)| (k.to_owned(), n));
-        assert_eq!(changes_in_a_frame(&mut app), BTreeMap::from(expected));
+        let expected = [("BackgroundColor", vec![queued]), ("ZIndex", vec![node])]
+            .map(|(component, entities)| (component.to_owned(), entities));
+        assert_eq!(written_in_a_frame(&mut app), BTreeMap::from(expected));
+    }
+
+    /// The counts are how many entities are listed, not how many components.
+    #[test]
+    fn a_frame_counts_the_entities_it_wrote() {
+        let mut app = App::new();
+        // Spawned first: spawning runs the commands queued before it.
+        let nodes = [(); 3].map(|()| app.world_mut().spawn(Node::default()).id());
+        for node in nodes {
+            app.world_mut()
+                .commands()
+                .entity(node)
+                .insert(BackgroundColor(Color::WHITE));
+        }
+        let changes = changes_in_a_frame(&mut app);
+        assert_eq!(changes.get("BackgroundColor"), Some(&3));
     }
 }
