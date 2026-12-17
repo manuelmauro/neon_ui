@@ -221,7 +221,7 @@ impl Steady {
 }
 
 /// A frame that does a lot at once, over and over: made ready, run, and put
-/// back as it was.
+/// back as it was. Its glyphs are drawn already, as after the first time.
 pub struct Moment {
     pub app: App,
     begin: Input,
@@ -234,11 +234,15 @@ impl Moment {
         begin: impl FnMut(&mut App) + 'static,
         end: impl FnMut(&mut App) + 'static,
     ) -> Self {
-        Self {
+        let mut moment = Self {
             app,
             begin: Box::new(begin),
             end: Box::new(end),
-        }
+        };
+        // Once before it is measured: the glyphs it shows are drawn the
+        // first time only, and would make that one dearer than the rest.
+        moment.frame(App::update);
+        moment
     }
 
     /// Makes the next frame the one to measure, has `measure` run it, then
@@ -253,12 +257,8 @@ impl Moment {
 
     /// The tea party appearing.
     pub fn screen_appears(kit: Kit) -> Self {
-        // Once before, so its glyphs are drawn already.
-        let mut app = showing(kit.ready(), kit.tea_party());
-        despawn_screens(&mut app);
-        frames(&mut app, SETTLE);
         Self::new(
-            app,
+            kit.ready(),
             move |app| {
                 app.world_mut().commands().spawn_scene(kit.tea_party());
             },
@@ -276,7 +276,8 @@ impl Moment {
     }
 
     /// The tea party's text growing by half, and everything around it
-    /// laid out again.
+    /// laid out again. Drawing the larger glyphs, which a player's first
+    /// change of size also waits for, is left out.
     pub fn text_grows(kit: Kit) -> Self {
         Self::new(
             showing(kit.ready(), kit.tea_party()),

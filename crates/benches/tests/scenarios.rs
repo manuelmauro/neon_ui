@@ -4,7 +4,10 @@
 use std::collections::BTreeMap;
 
 use benches::{Kit, Moment, Steady};
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    text::{FontAtlas, FontAtlasSet},
+};
 use headless_ui::scroll::Scroll;
 use ui_testkit::{all, changes_in_a_frame, one, rect};
 
@@ -61,6 +64,39 @@ fn the_finger_moves_the_content_every_frame() {
             assert!((moved - 10.0).abs() < 0.51, "frame {frame}: {moved} dp");
             at = now;
         }
+    }
+}
+
+/// The glyphs drawn so far, in every size.
+fn glyphs(app: &App) -> usize {
+    let atlases = app.world().resource::<FontAtlasSet>();
+    let glyphs = |atlas: &FontAtlas| atlas.glyph_to_atlas_index.len();
+    atlases.values().flatten().map(glyphs).sum()
+}
+
+/// No moment draws a glyph in the frame it measures: the first one would,
+/// and no other, so the first would cost more than the rest.
+#[test]
+fn a_moment_finds_its_glyphs_drawn() {
+    let of_each_kit = Kit::ALL.into_iter().flat_map(|kit| {
+        [
+            ("appears", Moment::screen_appears(kit)),
+            ("palette", Moment::palette_swaps(kit)),
+            ("text", Moment::text_grows(kit)),
+        ]
+    });
+    let of_neon = [
+        ("dropdown", Moment::dropdown_opens()),
+        ("chart", Moment::chart_redraws()),
+    ];
+    for (name, mut moment) in of_each_kit.chain(of_neon) {
+        let before = glyphs(&moment.app);
+        assert!(before > 0, "{name}");
+        let after = moment.frame(|app| {
+            app.update();
+            glyphs(app)
+        });
+        assert_eq!(after, before, "{name}");
     }
 }
 
