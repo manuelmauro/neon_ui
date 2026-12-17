@@ -72,13 +72,12 @@ enum Mode {
     Bench(String),
 }
 
+/// Where to save the picture: there is one only for [`Mode::Screenshot`].
 #[derive(Resource)]
-struct ScreenshotTo(Option<String>);
+struct ScreenshotTo(String);
 
-/// The picture a screenshot is drawn into: a phone's screen at 2×. Kept
-/// with its scale: Bevy takes the same image at another for another target.
-#[derive(Resource)]
-struct Picture(RenderTarget);
+/// How many frames the screen is drawn for before its picture is taken.
+const SETTLE: u32 = 600;
 
 /// The window's size, in dp.
 const SIZE: (u32, u32) = (412, 900);
@@ -160,10 +159,6 @@ fn main() -> AppExit {
         Mode::Bench(_) => bench::SIZE,
         _ => SIZE,
     };
-    let screenshot = match &mode {
-        Mode::Screenshot(path) => Some(path.clone()),
-        _ => None,
-    };
 
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -176,10 +171,8 @@ fn main() -> AppExit {
             ..default()
         }),
         ..default()
-    }))
-    .insert_resource(ScreenshotTo(screenshot))
-    .add_systems(Startup, spawn_camera)
-    .add_systems(Update, take_screenshot);
+    }));
+    add_camera(&mut app, &mode);
     show(&mut app, screen);
     #[cfg(not(target_arch = "wasm32"))]
     if let Mode::Bench(path) = mode {
@@ -218,11 +211,25 @@ fn show(app: &mut App, screen: Screen) {
     };
 }
 
+/// Adds the camera the UI is drawn with, and, if `mode` asks for a
+/// picture, what takes it.
+fn add_camera(app: &mut App, mode: &Mode) {
+    app.add_systems(Startup, spawn_camera);
+    if let Mode::Screenshot(path) = mode {
+        app.insert_resource(ScreenshotTo(path.clone()))
+            .add_systems(Update, take_screenshot);
+    }
+}
+
 /// The camera the UI is drawn with: into the window, or, for a
 /// screenshot, into a picture of a phone's screen at 2× (a window that
 /// isn't shown may never be drawn).
-fn spawn_camera(to: Res<ScreenshotTo>, mut images: ResMut<Assets<Image>>, mut commands: Commands) {
-    if to.0.is_none() {
+fn spawn_camera(
+    to: Option<Res<ScreenshotTo>>,
+    mut images: ResMut<Assets<Image>>,
+    mut commands: Commands,
+) {
+    if to.is_none() {
         commands.spawn(Camera2d);
         return;
     }
@@ -234,38 +241,36 @@ fn spawn_camera(to: Res<ScreenshotTo>, mut images: ResMut<Assets<Image>>, mut co
     });
     // Bevy gives the UI to a camera that draws into the window, unless one
     // is marked.
-    commands.spawn((Camera2d, IsDefaultUiCamera, target.clone()));
-    commands.insert_resource(Picture(target));
+    commands.spawn((Camera2d, IsDefaultUiCamera, target));
 }
 
 /// Saves the picture once it has drawn for a while (shaders compiled,
 /// fonts and images in), and quits once the picture is on disk.
 fn take_screenshot(
     to: Res<ScreenshotTo>,
-    picture: Option<Res<Picture>>,
+    // The camera's own target: Bevy takes the same image at another scale
+    // for another target, which nothing is drawn into.
+    target: Single<&RenderTarget, With<IsDefaultUiCamera>>,
     time: Res<Time>,
     mut frames: Local<u32>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let (Some(path), Some(picture)) = (&to.0, picture) else {
-        return;
-    };
     *frames += 1;
-    if *frames == 600 {
+    if *frames == SETTLE {
         info!("screenshot at {:.1}s", time.elapsed_secs());
         commands
-            .spawn(Screenshot(picture.0.clone()))
-            .observe(save_to_disk(path.clone()));
+            .spawn(Screenshot(target.clone()))
+            .observe(save_to_disk(to.0.clone()));
     }
-    if *frames > 660 && std::path::Path::new(path).exists() {
+    if *frames > SETTLE + 60 && std::path::Path::new(&to.0).exists() {
         exit.write(AppExit::Success);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use bevy::{ecs::system::RunSystemOnce, ui::DefaultUiCamera};
+    use bevy::{ecs::system::RunSystemOnce, ui::DefaultUiCamera, window::WindowRef};
 
     use super::*;
 
@@ -307,16 +312,36 @@ mod tests {
         }
     }
 
-    /// An app that was asked for a screenshot, with nothing drawn. The
-    /// path is never written to.
-    fn screenshot_app() -> App {
+    /// An app that was asked for `mode`, with nothing drawn.
+    fn camera_app(mode: &Mode) -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Image>()
-            .insert_resource(ScreenshotTo(Some("never-written.png".to_owned())))
-            .add_systems(Startup, spawn_camera)
-            .add_systems(Update, take_screenshot);
+            .init_asset::<Image>();
+        add_camera(&mut app, mode);
         app
+    }
+
+    /// An app that was asked for a screenshot. The path is never written to.
+    fn screenshot_app() -> App {
+        camera_app(&Mode::Screenshot("never-written.png".to_owned()))
+    }
+
+    /// Runs `app` for as long as a screen is drawn before its picture is
+    /// taken, and returns the screenshots asked for by then.
+    fn settle(app: &mut App) -> Vec<RenderTarget> {
+        for _ in 0..SETTLE {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut screenshots = world.query::<&Screenshot>();
+        screenshots.iter(world).map(|s| s.0.clone()).collect()
+    }
+
+    /// What the app's only camera draws into.
+    fn drawn(app: &mut App) -> RenderTarget {
+        let world = app.world_mut();
+        let mut cameras = world.query_filtered::<&RenderTarget, With<Camera2d>>();
+        cameras.single(world).unwrap().clone()
     }
 
     /// The screens draw into the picture: they name no camera, so they go
@@ -340,23 +365,38 @@ mod tests {
         assert_eq!(chosen, Some(camera));
     }
 
-    /// A screenshot is of what the camera draws into. Bevy tells targets
-    /// apart by their scale as well as their image.
+    /// A screenshot is of what the camera draws into: a phone's screen, at
+    /// 2×. Bevy tells targets apart by their scale as well as their image.
     ///
-    /// Wrong answer: the same image at a scale of 1, which nothing is drawn
-    /// into: the picture saved is black.
+    /// Wrong answers: the same image at a scale of 1, which nothing is
+    /// drawn into, so that the picture saved is black; and a camera at a
+    /// scale of 1 too, which lays the screen out for a tablet.
     #[test]
     fn a_screenshot_is_of_what_the_camera_draws_into() {
         let mut app = screenshot_app();
-        let world = app.world_mut();
-        let mut cameras = world.query_filtered::<&RenderTarget, With<Camera2d>>();
-        let mut screenshots = world.query::<&Screenshot>();
-        for _ in 0..600 {
-            app.update();
-        }
-        let drawn = cameras.single(app.world()).unwrap().normalize(None);
-        let saved = screenshots.single(app.world()).unwrap().0.normalize(None);
-        assert!(drawn.is_some());
-        assert_eq!(saved, drawn);
+        let saved = settle(&mut app);
+        let drawn = drawn(&mut app);
+        assert_eq!(saved.len(), 1, "one picture, once the screen has settled");
+        assert_eq!(saved[0].normalize(None), drawn.normalize(None));
+        let RenderTarget::Image(picture) = drawn else {
+            panic!("the camera draws into {drawn:?}");
+        };
+        assert_eq!(picture.scale_factor, 2.0);
+        let images = app.world().resource::<Assets<Image>>();
+        let size = images.get(&picture.handle).unwrap().size();
+        assert_eq!(size, UVec2::new(824, 1800));
+    }
+
+    /// A screen that is only shown is drawn into the window, and no picture
+    /// is taken of it.
+    #[test]
+    fn a_screen_to_look_at_is_drawn_into_the_window() {
+        let mut app = camera_app(&Mode::Show);
+        assert!(settle(&mut app).is_empty());
+        let drawn = drawn(&mut app);
+        assert!(
+            matches!(drawn, RenderTarget::Window(WindowRef::Primary)),
+            "{drawn:?}"
+        );
     }
 }
