@@ -300,6 +300,24 @@ mod tests {
         assert_eq!(o.pulled(start), 0.0);
         assert_eq!(o.scroll(90.0, 100.0, 30.0, start, end), 100.0);
         assert_eq!(o.pulled(end), 20.0, "past the bottom");
+        assert_eq!(o.scroll(100.0, 100.0, -15.0, start, end), 100.0);
+        assert_eq!(o.pulled(end), 5.0);
+        assert_eq!(o.scroll(100.0, 100.0, -15.0, start, end), 90.0);
+        assert_eq!(o.pulled(end), 0.0);
+    }
+
+    /// A list can grow while a drag holds it past an end, which is then no
+    /// longer where the scroll is: the drag scrolls on into what is new.
+    ///
+    /// Wrong answer: adding to a pull there already is, wherever the scroll.
+    #[test]
+    fn a_pulled_scroll_goes_on_into_what_is_new() {
+        for (edge, by, to) in [(Edge::Top, -30.0, 20.0), (Edge::Bottom, 30.0, 80.0)] {
+            let mut o = Overscroll::default();
+            o.set(edge, 20.0);
+            let at = o.scroll(50.0, 100.0, by, Edge::Top, Edge::Bottom);
+            assert_eq!(at, to, "{edge:?}");
+        }
     }
 
     #[test]
