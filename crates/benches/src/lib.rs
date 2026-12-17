@@ -6,13 +6,15 @@
 
 use bevy::{app::Plugins, input::touch::TouchPhase, prelude::*, ui::InteractionDisabled};
 use headless_ui::{
+    anim::{AfterFade, FadeOut},
     headless::{Carousel, Dropdown},
     interaction::Interactive,
+    safe_area::SafeAreaRoot,
     scroll::Scroll,
     tokens::TextScale,
 };
 use neon_ui::chart::NeonChart;
-use ui_testkit::{all, frames, layout_app, load_faces, one, rect, touch};
+use ui_testkit::{DT, all, frames, layout_app, load_faces, one, rect, touch};
 
 /// The window every scenario is laid out in, in dp: a phone's.
 const WINDOW: (u32, u32) = (412, 900);
@@ -190,6 +192,37 @@ impl Steady {
         let finger = rect(&app, scroll).center();
         // Away from the top first, where it would pull on the edge.
         Self::stroking(app, finger, Vec2::NEG_Y)
+    }
+
+    /// A finger pulling a list of `rows` controls past its top, more and
+    /// less, so the edge glows and is lit anew each frame.
+    pub fn overscrolling(kit: Kit, rows: usize) -> Self {
+        let mut app = showing(kit.ready(), kit.list(rows));
+        let scroll = one::<Scroll>(&mut app);
+        let finger = rect(&app, scroll).center();
+        Self::stroking(app, finger, Vec2::Y)
+    }
+
+    /// A list of `rows` controls fading out, and never done: each frame
+    /// finds it a little fainter than the last, or a little less faint.
+    pub fn fading(kit: Kit, rows: usize) -> Self {
+        let mut app = showing(kit.ready(), kit.list(rows));
+        let root = one::<SafeAreaRoot>(&mut app);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        app.update();
+        let mut elapsed = DT;
+        let mut further = true;
+        Self::new(app, move |app| {
+            // A fade moves with the time it has run for: lengthened as that
+            // grows, it stays about half way, however long it is measured.
+            elapsed += DT;
+            let gone = if further { 0.6 } else { 0.4 };
+            further = !further;
+            let mut fade = app.world_mut().get_mut::<FadeOut>(root);
+            fade.as_mut().expect("the list fades").seconds = elapsed / gone;
+        })
     }
 
     /// A finger panning the neon gallery's carousel from side to side.

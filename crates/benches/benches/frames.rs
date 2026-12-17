@@ -66,6 +66,10 @@ fn moving(c: &mut Criterion) {
         }
         let id = BenchmarkId::new(name, 100);
         steady(c, "scrolling", id, Steady::scrolling(kit, 100));
+        let id = BenchmarkId::new(name, 100);
+        steady(c, "overscrolling", id, Steady::overscrolling(kit, 100));
+        let id = BenchmarkId::new(name, 100);
+        steady(c, "fading", id, Steady::fading(kit, 100));
     }
     let id = BenchmarkId::from_parameter("neon");
     steady(c, "panning", id, Steady::panning());

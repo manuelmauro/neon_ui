@@ -8,7 +8,11 @@ use bevy::{
     prelude::*,
     text::{FontAtlas, FontAtlasSet},
 };
-use headless_ui::{headless::DropdownPopup, scroll::Scroll};
+use headless_ui::{
+    headless::DropdownPopup,
+    overscroll::{Edge, Overscroll},
+    scroll::Scroll,
+};
 use ui_testkit::{all, changes_in_a_frame, one, rect};
 
 /// The `component`s a measured frame of `moment` writes.
@@ -42,6 +46,54 @@ fn every_row_eases_for_as_long_as_it_is_timed() {
         }
         let changes = changes_in_a_frame(&mut screen.app);
         assert_eq!(changes.get("SkinState"), Some(&7), "{kit:?}: {changes:?}");
+    }
+}
+
+/// Every node of the list that shows something is faded anew in each frame,
+/// and never all the way.
+#[test]
+fn every_row_fades_for_as_long_as_it_is_timed() {
+    for kit in Kit::ALL {
+        let mut screen = Steady::fading(kit, 7);
+        let texts = all::<With<Text>>(&mut screen.app);
+        assert_eq!(texts.len(), 7, "{kit:?}");
+        let alpha = |app: &App| app.world().get::<TextColor>(texts[6]).unwrap().0.alpha();
+        for frame in 0..300 {
+            let before = alpha(&screen.app);
+            let changes = screen.frame(changes_in_a_frame);
+            assert_eq!(changes.get("TextColor"), Some(&7), "{kit:?}: {changes:?}");
+            let now = alpha(&screen.app);
+            assert!(now > 0.1 && now < 0.9, "{kit:?}, frame {frame}: {now}");
+            assert!((now - before).abs() > 0.1, "{kit:?}, frame {frame}: {now}");
+        }
+    }
+}
+
+/// The pull keeps the top edge lit, by another amount each frame, while the
+/// list stays where it is.
+#[test]
+fn the_edge_glows_anew_every_frame() {
+    for kit in Kit::ALL {
+        let mut screen = Steady::overscrolling(kit, 100);
+        let scroll = one::<Scroll>(&mut screen.app);
+        let row = screen.app.world().get::<Children>(scroll).unwrap()[0];
+        let at = rect(&screen.app, row);
+        let lit = |app: &App| {
+            app.world()
+                .get::<Overscroll>(scroll)
+                .unwrap()
+                .glow(Edge::Top)
+        };
+        for frame in 0..200 {
+            let before = lit(&screen.app);
+            let changes = screen.frame(changes_in_a_frame);
+            let now = lit(&screen.app);
+            assert!(before > 0.0 && now > 0.0, "{kit:?}, frame {frame}");
+            assert_ne!(now, before, "{kit:?}, frame {frame}");
+            let written = ["Node", "BackgroundGradient"].map(|name| changes.get(name).copied());
+            assert_eq!(written, [Some(1); 2], "{kit:?}: {changes:?}");
+        }
+        assert_eq!(rect(&screen.app, row), at, "{kit:?}");
     }
 }
 
