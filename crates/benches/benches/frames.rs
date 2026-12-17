@@ -10,13 +10,22 @@ use std::{
 };
 
 use benches::{Kit, Moment, Steady, bare_app};
+use bevy::app::App;
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use pastel_ui::{calligraphy::Swash, pattern::Pattern};
 
-/// Times the frames of a steady screen.
+/// Runs a frame, and says how long it took.
+fn timed(app: &mut App) -> Duration {
+    let start = Instant::now();
+    app.update();
+    start.elapsed()
+}
+
+/// Times the frames of a steady screen, and not the player's input.
 fn steady(c: &mut Criterion, group: &str, id: BenchmarkId, mut screen: Steady) {
-    c.benchmark_group(group)
-        .bench_function(id, |b| b.iter(|| screen.frame()));
+    c.benchmark_group(group).bench_function(id, |b| {
+        b.iter_custom(|times| (0..times).map(|_| screen.frame(timed)).sum());
+    });
 }
 
 /// Times the one frame of a moment, and not what readies it or puts it
@@ -26,17 +35,7 @@ fn moment(c: &mut Criterion, group: &str, id: &str, mut moment: Moment) {
         // Each is followed by a second of frames that aren't timed.
         .sample_size(30)
         .bench_function(id, |b| {
-            b.iter_custom(|times| {
-                let mut spent = Duration::ZERO;
-                for _ in 0..times {
-                    moment.begin();
-                    let start = Instant::now();
-                    moment.app.update();
-                    spent += start.elapsed();
-                    moment.end();
-                }
-                spent
-            });
+            b.iter_custom(|times| (0..times).map(|_| moment.frame(timed)).sum());
         });
 }
 

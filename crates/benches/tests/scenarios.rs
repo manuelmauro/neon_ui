@@ -10,8 +10,7 @@ use ui_testkit::{all, changes_in_a_frame, one, rect};
 
 /// The `component`s a measured frame of `moment` writes.
 fn written(moment: &mut Moment, component: &str) -> usize {
-    moment.begin();
-    let changes = changes_in_a_frame(&mut moment.app);
+    let changes = moment.frame(changes_in_a_frame);
     changes.get(component).copied().unwrap_or_default()
 }
 
@@ -36,7 +35,7 @@ fn every_row_eases_for_as_long_as_it_is_timed() {
     for kit in Kit::ALL {
         let mut screen = Steady::easing(kit, 7);
         for _ in 0..300 {
-            screen.frame();
+            screen.frame(App::update);
         }
         let changes = changes_in_a_frame(&mut screen.app);
         assert_eq!(changes.get("SkinState"), Some(&7), "{kit:?}: {changes:?}");
@@ -56,7 +55,7 @@ fn the_finger_moves_the_content_every_frame() {
     for (mut screen, content) in scrolling.into_iter().chain([(panning, page)]) {
         let mut at = rect(&screen.app, content).min;
         for frame in 0..200 {
-            screen.frame();
+            screen.frame(App::update);
             let now = rect(&screen.app, content).min;
             let moved = (now - at).length();
             assert!((moved - 10.0).abs() < 0.51, "frame {frame}: {moved} dp");
@@ -84,7 +83,6 @@ fn a_moment_happens_in_its_frame_each_time() {
         let first = written(&mut moment, writes);
         assert!(first > 0, "{name}");
         for _ in 0..2 {
-            moment.end();
             assert_eq!(
                 changes_in_a_frame(&mut moment.app).get(writes),
                 None,

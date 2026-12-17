@@ -149,10 +149,11 @@ impl Steady {
         }
     }
 
-    /// Runs the next frame.
-    pub fn frame(&mut self) {
+    /// Lets the player act, then has `measure` run the next frame, so what
+    /// the script costs is left out of it.
+    pub fn frame<T>(&mut self, measure: impl FnOnce(&mut App) -> T) -> T {
         (self.input)(&mut self.app);
-        self.app.update();
+        measure(&mut self.app)
     }
 
     /// Bevy alone, with one empty node: what the others are measured
@@ -240,15 +241,14 @@ impl Moment {
         }
     }
 
-    /// Makes the next frame the one to measure.
-    pub fn begin(&mut self) {
+    /// Makes the next frame the one to measure, has `measure` run it, then
+    /// puts everything back and lets it come to rest.
+    pub fn frame<T>(&mut self, measure: impl FnOnce(&mut App) -> T) -> T {
         (self.begin)(&mut self.app);
-    }
-
-    /// Puts everything back, and lets it come to rest.
-    pub fn end(&mut self) {
+        let measured = measure(&mut self.app);
         (self.end)(&mut self.app);
         frames(&mut self.app, SETTLE);
+        measured
     }
 
     /// The tea party appearing.
