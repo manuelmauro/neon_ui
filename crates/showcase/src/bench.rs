@@ -236,7 +236,7 @@ fn add_session(app: &mut App, screen: &'static str, path: String, started: Insta
         // read them, so both see one in the same frame.
         .add_systems(
             First,
-            (begin_frame, move_finger, open_dropdowns)
+            (begin_frame, choose_button, move_finger, open_dropdowns)
                 .chain()
                 .after(MessageUpdateSystems)
                 .before(PickingSystems::Input),
@@ -268,8 +268,8 @@ struct Session {
     second_update: Option<Instant>,
     /// Whether [`finish`] was through with it.
     finished: bool,
-    /// What the button tapped says.
-    button: Option<String>,
+    /// The button to tap, once the script comes to it.
+    button: Option<Tapped>,
     /// Whether the window is covered now, as far as the system told.
     hidden: bool,
     /// Whether it was covered in a frame that was measured: the times are no
@@ -277,6 +277,13 @@ struct Session {
     covered: bool,
     /// What each phase came to, in the order of [`Phase::ALL`].
     measured: [Measured; Phase::ALL.len()],
+}
+
+/// The button the finger taps.
+struct Tapped {
+    entity: Entity,
+    /// What it says.
+    label: Option<String>,
 }
 
 /// What a phase came to.
@@ -409,6 +416,29 @@ fn first_button(buttons: &PlainButtons) -> Option<Entity> {
         .map(|(button, ..)| button)
 }
 
+/// Chooses the button to tap as the presses begin, and scrolls it into view:
+/// the finger lands a frame later, when it is there.
+fn choose_button(
+    mut session: ResMut<Session>,
+    buttons: PlainButtons,
+    children: Query<&Children>,
+    texts: Query<&Text>,
+    mut commands: Commands,
+) {
+    if session.step().phase() != Some(Phase::Press) || session.button.is_some() {
+        return;
+    }
+    let Some(entity) = first_button(&buttons) else {
+        return;
+    };
+    commands.trigger(ScrollIntoView { entity });
+    let label = children
+        .iter_descendants(entity)
+        .find_map(|part| texts.get(part).ok())
+        .map(|text| text.0.clone());
+    session.button = Some(Tapped { entity, label });
+}
+
 /// The script's finger.
 #[derive(Default)]
 struct Finger {
@@ -416,38 +446,22 @@ struct Finger {
     phase: Option<Phase>,
     /// Where it is, in dp, while it is down.
     down: Option<Vec2>,
-    /// The button it taps.
-    button: Option<Entity>,
 }
 
 /// Moves the finger to where the script has it in this frame.
-///
-/// It taps the [`first_button`], scrolled into view as the phase begins.
 fn move_finger(
-    mut session: ResMut<Session>,
+    session: Res<Session>,
     window: Single<(Entity, &Window), With<PrimaryWindow>>,
-    buttons: PlainButtons,
-    (children, texts): (Query<&Children>, Query<&Text>),
+    nodes: Query<(&ComputedNode, &UiGlobalTransform)>,
     mut finger: Local<Finger>,
     mut touches: MessageWriter<TouchInput>,
     mut events: MessageWriter<WindowEvent>,
-    mut commands: Commands,
 ) {
     let (entity, window) = *window;
     let step = session.step();
     let next = if step.phase() != finger.phase {
         // It lifts between phases, so each starts with a touch of its own.
         finger.phase = step.phase();
-        if finger.phase == Some(Phase::Press) {
-            finger.button = first_button(&buttons);
-            if let Some(button) = finger.button {
-                commands.trigger(ScrollIntoView { entity: button });
-                session.button = children
-                    .iter_descendants(button)
-                    .find_map(|part| texts.get(part).ok())
-                    .map(|text| text.0.clone());
-            }
-        }
         None
     } else {
         match step {
@@ -457,7 +471,8 @@ fn move_finger(
             }
             // Where it landed, while it is down.
             Step::Playing(Phase::Press, at) if down(at) => finger.down.or_else(|| {
-                let (_, node, at) = buttons.get(finger.button?).ok()?;
+                let button = session.button.as_ref()?.entity;
+                let (node, at) = nodes.get(button).ok()?;
                 Some(middle(node, at))
             }),
             _ => None,
@@ -576,7 +591,7 @@ fn finish(
         }
         let mut report = measured.report(phase);
         if phase == Phase::Press {
-            report["button"] = json!(session.button);
+            report["button"] = json!(session.button.as_ref().map(|button| &button.label));
         }
         phases.insert(phase.name().to_owned(), report);
         faults.extend(measured.fault(phase));
