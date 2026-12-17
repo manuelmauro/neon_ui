@@ -19,7 +19,7 @@ bevy.workspace = true
 # Without its plots and its thread pool: it prints, and compares with the
 # run before.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
-# Names the components a test lists. It changes nothing a kit could lean on.
+# Names the components a test lists.
 # The reports are built with it too, so they measure a Bevy that keeps its
 # names, as a game's release build usually doesn't.
 bevy = { workspace = true, features = ["debug"] }
