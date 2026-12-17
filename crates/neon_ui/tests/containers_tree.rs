@@ -122,3 +122,30 @@ fn settings_narrow_and_wide() {
     }
     insta::assert_snapshot!(out);
 }
+
+/// A screen is the window's height however tall its content, so what
+/// overflows scrolls: on a desktop too, where no safe area pins the root.
+///
+/// Wrong answer: a root `percent(100)` tall in the flow. Bevy lays roots
+/// out in a grid whose row grows with them, so that is the window's height
+/// at least, and the scroll in it never overflows.
+#[test]
+fn a_screen_taller_than_the_window_scrolls() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @containers::screen_root()
+        Children [
+            @neon_ui::scroll::NeonScroll
+            Node { flex_grow: 1., min_height: px(0) }
+            Children [ Node { height: px(1000), flex_shrink: 0. } ]
+        ]
+    });
+    ui_testkit::frames(&mut app, 3);
+    let scroll = ui_testkit::one::<neon_ui::scroll::NeonScroll>(&mut app);
+    let node = app.world().get::<ComputedNode>(scroll).unwrap();
+    assert_eq!(
+        ui_testkit::rect(&app, scroll),
+        Rect::new(0.0, 0.0, 400.0, 300.0)
+    );
+    assert_eq!(node.content_size.y * node.inverse_scale_factor, 1000.0);
+}

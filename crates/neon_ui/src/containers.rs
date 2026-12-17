@@ -23,6 +23,9 @@ pub fn screen_root() -> impl Scene {
         SafeAreaRoot
         TabGroup
         Node {
+            // Bevy lays roots out in a grid whose row grows with them: in the
+            // flow, 100% would be the window's height at least.
+            position_type: PositionType::Absolute,
             width: percent(100),
             height: percent(100),
             flex_direction: FlexDirection::Column,

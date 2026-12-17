@@ -24,7 +24,6 @@ fn spawn(mut commands: Commands) {
         @theme::paper()
         Children [
             @screen_root()
-            Node { position_type: PositionType::Absolute }
             Children [
                 @PastelScroll
                 Node {
