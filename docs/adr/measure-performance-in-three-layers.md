@@ -51,7 +51,7 @@ suits it.
   They run in `just test` and fail like any test.
 - **Time and memory, headless, in `crates/benches`.** Criterion times
   whole frames (`App::update`) of realistic screens, with layout, text and
-  picking but no renderer. A separate binary counts allocations with its
+  picking but no renderer. A second benchmark counts allocations with its
   own global allocator. The crate turns on no Bevy feature the kits lack,
   so it is a default member: `just ci` lints it and runs its tests, which
   pin that each scenario does what its name says.

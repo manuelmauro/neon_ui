@@ -1,8 +1,9 @@
 //! What the benchmarks run: screens that stay in one state frame after
 //! frame ([`Steady`]), and single frames that do a lot at once
 //! ([`Moment`]). The frame times and the memory report run the same ones,
-//! from [`steady`] and [`moments`], under the same ids, and `tests/scenarios.rs` pins that each does what its name says, so none
-//! quietly measures an idle screen.
+//! from [`steady`] and [`moments`], under the same ids. `tests/scenarios.rs`
+//! pins that each does what its name says, so none quietly measures an idle
+//! screen.
 
 use bevy::{
     app::Plugins, input::touch::TouchPhase, prelude::*, ui::InteractionDisabled,
