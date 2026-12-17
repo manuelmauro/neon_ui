@@ -26,6 +26,7 @@ use bevy::{
         render_resource::TextureFormat,
         view::screenshot::{Screenshot, save_to_disk},
     },
+    ui::IsDefaultUiCamera,
     ui_widgets::checkbox_self_update,
     window::WindowResolution,
 };
@@ -74,9 +75,10 @@ enum Mode {
 #[derive(Resource)]
 struct ScreenshotTo(Option<String>);
 
-/// The picture a screenshot is drawn into: a phone's screen at 2×.
+/// The picture a screenshot is drawn into: a phone's screen at 2×. Kept
+/// with its scale: Bevy takes the same image at another for another target.
 #[derive(Resource)]
-struct Picture(Handle<Image>);
+struct Picture(RenderTarget);
 
 /// The window's size, in dp.
 const SIZE: (u32, u32) = (412, 900);
@@ -226,15 +228,14 @@ fn spawn_camera(to: Res<ScreenshotTo>, mut images: ResMut<Assets<Image>>, mut co
     }
     let image =
         Image::new_target_texture(SIZE.0 * 2, SIZE.1 * 2, TextureFormat::Bgra8UnormSrgb, None);
-    let handle = images.add(image);
-    commands.spawn((
-        Camera2d,
-        RenderTarget::Image(ImageRenderTarget {
-            handle: handle.clone(),
-            scale_factor: 2.0,
-        }),
-    ));
-    commands.insert_resource(Picture(handle));
+    let target = RenderTarget::Image(ImageRenderTarget {
+        handle: images.add(image),
+        scale_factor: 2.0,
+    });
+    // Bevy gives the UI to a camera that draws into the window, unless one
+    // is marked.
+    commands.spawn((Camera2d, IsDefaultUiCamera, target.clone()));
+    commands.insert_resource(Picture(target));
 }
 
 /// Saves the picture once it has drawn for a while (shaders compiled,
@@ -254,7 +255,7 @@ fn take_screenshot(
     if *frames == 600 {
         info!("screenshot at {:.1}s", time.elapsed_secs());
         commands
-            .spawn(Screenshot::image(picture.0.clone()))
+            .spawn(Screenshot(picture.0.clone()))
             .observe(save_to_disk(path.clone()));
     }
     if *frames > 660 && std::path::Path::new(path).exists() {
@@ -264,6 +265,8 @@ fn take_screenshot(
 
 #[cfg(test)]
 mod tests {
+    use bevy::{ecs::system::RunSystemOnce, ui::DefaultUiCamera};
+
     use super::*;
 
     fn asked(line: &str) -> Result<(Screen, Mode), String> {
@@ -302,5 +305,58 @@ mod tests {
         ] {
             assert!(asked(line).is_err(), "{line}");
         }
+    }
+
+    /// An app that was asked for a screenshot, with nothing drawn. The
+    /// path is never written to.
+    fn screenshot_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .insert_resource(ScreenshotTo(Some("never-written.png".to_owned())))
+            .add_systems(Startup, spawn_camera)
+            .add_systems(Update, take_screenshot);
+        app
+    }
+
+    /// The screens draw into the picture: they name no camera, so they go
+    /// to Bevy's default one.
+    ///
+    /// Wrong answer: a camera Bevy doesn't choose, as it looks only at
+    /// those that draw into the window: the picture has the background
+    /// alone.
+    #[test]
+    fn the_screens_are_drawn_into_the_picture() {
+        let mut app = screenshot_app();
+        app.update();
+        let world = app.world_mut();
+        let camera = world
+            .query_filtered::<Entity, With<Camera2d>>()
+            .single(world)
+            .unwrap();
+        let chosen = world
+            .run_system_once(|ui: DefaultUiCamera| ui.get())
+            .unwrap();
+        assert_eq!(chosen, Some(camera));
+    }
+
+    /// A screenshot is of what the camera draws into. Bevy tells targets
+    /// apart by their scale as well as their image.
+    ///
+    /// Wrong answer: the same image at a scale of 1, which nothing is drawn
+    /// into: the picture saved is black.
+    #[test]
+    fn a_screenshot_is_of_what_the_camera_draws_into() {
+        let mut app = screenshot_app();
+        let world = app.world_mut();
+        let mut cameras = world.query_filtered::<&RenderTarget, With<Camera2d>>();
+        let mut screenshots = world.query::<&Screenshot>();
+        for _ in 0..600 {
+            app.update();
+        }
+        let drawn = cameras.single(app.world()).unwrap().normalize(None);
+        let saved = screenshots.single(app.world()).unwrap().0.normalize(None);
+        assert!(drawn.is_some());
+        assert_eq!(saved, drawn);
     }
 }
