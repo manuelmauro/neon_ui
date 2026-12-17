@@ -172,8 +172,9 @@ fn changes_in_and_around(app: &mut App, widget: Entity) -> [BTreeMap<String, usi
 /// back. What each frame writes is listed whole, so nothing is added to it
 /// unnoticed.
 ///
-/// Neither kit lays anything out or measures anything: nothing is written
-/// around the button, and no `ContentSize` in it.
+/// Neither kit lays anything out or measures anything: as the button eases,
+/// nothing is written around it but what Bevy writes every frame, and no
+/// `ContentSize` in it.
 ///
 /// Wrong answers: the press read a frame late; an ease that repaints any
 /// part of another widget while one moves, or never quite arrives; and the
@@ -261,11 +262,12 @@ fn image_colours(app: &mut App) -> BTreeMap<Entity, Color> {
 }
 
 /// Runs a frame, and returns the images it gave another colour. Asserts
-/// those are the ones it has drawn again, and that it lays nothing out.
+/// those are the ones it marks to be drawn again, and that it lays nothing
+/// out.
 ///
 /// Bevy's renderer draws an image again when its `ImageNode` or its
-/// `ImageNodeSize` is written. Its layout measures one again when its
-/// `ImageNode` is, through its `ContentSize`.
+/// `ImageNodeSize` is marked as changed. Its layout takes one for resized
+/// when its `ImageNode` is, through its `ContentSize`.
 fn recoloured_without_layout(app: &mut App) -> Vec<Entity> {
     let before = image_colours(app);
     let written = written_in_a_frame(app);
@@ -277,7 +279,7 @@ fn recoloured_without_layout(app: &mut App) -> Vec<Entity> {
         .collect();
     let mut drawn = written.get("ImageNodeSize").cloned().unwrap_or_default();
     drawn.sort();
-    assert_eq!(drawn, recoloured, "drawn again");
+    assert_eq!(drawn, recoloured, "marked to be drawn again");
     for laid_out in ["ContentSize", "ComputedTextBlock", "ComputedNode"] {
         assert_eq!(written.get(laid_out), None, "{laid_out}");
     }

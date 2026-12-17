@@ -49,9 +49,13 @@ pub struct InkMark;
 /// Bevy takes any change to an [`ImageNode`] for one of its size, and lays
 /// the screen out again: for an image whose colour eases, every frame of
 /// the ease. So the colour is written without marking the [`ImageNode`] as
-/// changed, and its [`ImageNodeSize`] is marked instead, which Bevy's
-/// renderer also draws an image again for and its layout doesn't read.
-/// `Changed<ImageNode>` doesn't see the new colour.
+/// changed, and its [`ImageNodeSize`] is marked instead. Bevy's renderer
+/// draws an image again for a mark on either, and its layout doesn't look
+/// for one on the size. `Changed<ImageNode>` doesn't see the new colour.
+///
+/// No test here draws, so look at these again when Bevy is upgraded:
+/// `extract_uinode_changes`, `extract_ui_texture_slices` (for sliced and
+/// tiled images) and `update_image_content_size_system`.
 ///
 /// An image that has the colour already is left alone.
 pub fn tint_image(image: &mut Mut<ImageNode>, size: &mut Mut<ImageNodeSize>, color: Color) {
