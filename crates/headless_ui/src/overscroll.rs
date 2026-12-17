@@ -12,7 +12,7 @@
 use bevy::{
     picking::Pickable,
     prelude::*,
-    ui::{UiGlobalTransform, UiSystems},
+    ui::{ComputedUiTargetCamera, UiGlobalTransform, UiSystems},
 };
 
 /// How deep the glow reaches into the area from its edge, in dp.
@@ -166,16 +166,21 @@ impl Plugin for OverscrollPlugin {
 struct EdgeGlow;
 
 /// Lights, places and fades every area's edge glows, from the area's
-/// size and place this frame.
+/// size, place and camera this frame.
 fn glow_edges(
     time: Res<Time>,
     color: Res<OverscrollGlow>,
-    mut areas: Query<(&mut Overscroll, &ComputedNode, &UiGlobalTransform)>,
-    mut glows: Query<(&mut Node, &mut BackgroundGradient), With<EdgeGlow>>,
+    mut areas: Query<(
+        &mut Overscroll,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &ComputedUiTargetCamera,
+    )>,
+    mut glows: Query<(&mut Node, &mut BackgroundGradient, Option<&UiTargetCamera>), With<EdgeGlow>>,
     mut commands: Commands,
 ) {
     let seconds = time.delta_secs();
-    for (mut overscroll, node, transform) in &mut areas {
+    for (mut overscroll, node, transform, camera) in &mut areas {
         if !overscroll.held && overscroll.glow == [0.0; 4] && overscroll.nodes == [None; 4] {
             // Nothing lit, and nothing drawn.
             continue;
@@ -198,10 +203,12 @@ fn glow_edges(
                 continue;
             };
             let gradient = glow_gradient(edge, color.0, glow, width, height);
-            match overscroll.nodes[i].and_then(|e| glows.get_mut(e).ok()) {
-                Some((mut node, mut fill)) => {
+            let lit = overscroll.nodes[i].and_then(|e| Some((e, glows.get_mut(e).ok()?)));
+            let (entity, drawn_by) = match lit {
+                Some((entity, (mut node, mut fill, drawn_by))) => {
                     *node = place;
                     *fill = gradient;
+                    (entity, drawn_by.map(UiTargetCamera::entity))
                 }
                 None => {
                     let entity = commands
@@ -214,7 +221,15 @@ fn glow_edges(
                         ))
                         .id();
                     overscroll.nodes[i] = Some(entity);
+                    (entity, None)
                 }
+            };
+            // The glow is a root of its own, which the default camera would
+            // draw wherever the area is.
+            if let Some(camera) = camera.get()
+                && drawn_by != Some(camera)
+            {
+                commands.entity(entity).insert(UiTargetCamera(camera));
             }
         }
     }
