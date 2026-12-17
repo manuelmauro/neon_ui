@@ -18,14 +18,15 @@ use bevy::{
     input::touch::{TouchInput, TouchPhase},
     picking::PickingSystems,
     prelude::*,
-    ui_widgets::Button,
+    ui::InteractionDisabled,
+    ui_widgets::{Button, ScrollIntoView},
     window::{PresentMode, PrimaryWindow, WindowEvent, WindowOccluded},
     winit::WinitSettings,
 };
 use headless_ui::{
-    headless::{Dropdown, DropdownPopup},
+    headless::{Dropdown, DropdownOption, DropdownPopup, PagerStep, StepperKey},
     interaction::VisualState,
-    scroll::{DRAG_SLOP, Scroll},
+    scroll::{DRAG_SLOP, HeldByScroll, Scroll},
 };
 use serde_json::{Value, json};
 use std::{f64::consts::TAU, time::Instant};
@@ -201,6 +202,7 @@ fn add_session(app: &mut App, screen: &'static str, path: String, started: Insta
             started,
             frame: None,
             first_frame: None,
+            button: None,
             covered: false,
             measured: default(),
         })
@@ -231,6 +233,8 @@ struct Session {
     /// When the second frame began: the first was laid out and handed to
     /// the renderer by then.
     first_frame: Option<Instant>,
+    /// What the button tapped says.
+    button: Option<String>,
     /// Whether the window was ever covered: its times are no good then.
     covered: bool,
     /// What each phase came to, in the order of [`Phase::ALL`].
@@ -316,6 +320,44 @@ fn begin_frame(
     session.begin_frame(clock.0);
 }
 
+/// The buttons whose tap changes nothing on the screen: not a key of a
+/// stepper or a pager, which turns a number and is disabled at its end, nor
+/// a dropdown, which opens. One the scroll holds off as the finger lifts is
+/// enabled again by the time it is tapped.
+type PlainButtons<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static ComputedNode, &'static UiGlobalTransform),
+    (
+        With<Button>,
+        Or<(Without<InteractionDisabled>, With<HeldByScroll>)>,
+        Without<StepperKey>,
+        Without<PagerStep>,
+        Without<Dropdown>,
+        Without<DropdownOption>,
+    ),
+>;
+
+/// The middle of a node, in dp.
+fn middle(node: &ComputedNode, at: &UiGlobalTransform) -> Vec2 {
+    at.translation * node.inverse_scale_factor
+}
+
+/// The topmost of the `buttons`, or the leftmost of those beside it.
+fn first_button(buttons: &PlainButtons) -> Option<Entity> {
+    let placed = || {
+        buttons
+            .iter()
+            .map(|(button, node, at)| (button, node, middle(node, at)))
+    };
+    let (_, top, at) = placed().min_by(|(.., a), (.., b)| a.y.total_cmp(&b.y))?;
+    let below = at.y + top.size().y * top.inverse_scale_factor / 2.0;
+    placed()
+        .filter(|(.., at)| at.y < below)
+        .min_by(|(.., a), (.., b)| a.x.total_cmp(&b.x))
+        .map(|(button, ..)| button)
+}
+
 /// The script's finger.
 #[derive(Default)]
 struct Finger {
@@ -323,26 +365,38 @@ struct Finger {
     phase: Option<Phase>,
     /// Where it is, in dp, while it is down.
     down: Option<Vec2>,
+    /// The button it taps.
+    button: Option<Entity>,
 }
 
 /// Moves the finger to where the script has it in this frame.
+///
+/// It taps the [`first_button`], scrolled into view as the phase begins.
 fn move_finger(
-    session: Res<Session>,
+    mut session: ResMut<Session>,
     window: Single<(Entity, &Window), With<PrimaryWindow>>,
-    // Not a dropdown's own button: its tap would open the popup.
-    buttons: Query<
-        (&VisualState, &ComputedNode, &UiGlobalTransform),
-        (With<Button>, Without<Dropdown>),
-    >,
+    buttons: PlainButtons,
+    (children, texts): (Query<&Children>, Query<&Text>),
     mut finger: Local<Finger>,
     mut touches: MessageWriter<TouchInput>,
     mut events: MessageWriter<WindowEvent>,
+    mut commands: Commands,
 ) {
     let (entity, window) = *window;
     let step = session.step();
     let next = if step.phase() != finger.phase {
         // It lifts between phases, so each starts with a touch of its own.
         finger.phase = step.phase();
+        if finger.phase == Some(Phase::Press) {
+            finger.button = first_button(&buttons);
+            if let Some(button) = finger.button {
+                commands.trigger(ScrollIntoView { entity: button });
+                session.button = children
+                    .iter_descendants(button)
+                    .find_map(|part| texts.get(part).ok())
+                    .map(|text| text.0.clone());
+            }
+        }
         None
     } else {
         match step {
@@ -352,11 +406,8 @@ fn move_finger(
             }
             // Where it landed, while it is down.
             Step::Playing(Phase::Press, at) if down(at) => finger.down.or_else(|| {
-                buttons
-                    .iter()
-                    .filter(|(state, ..)| **state == VisualState::Idle)
-                    .map(|(_, node, at)| at.translation * node.inverse_scale_factor)
-                    .find(|at| Rect::from_corners(Vec2::ZERO, window.size()).contains(*at))
+                let (_, node, at) = buttons.get(finger.button?).ok()?;
+                Some(middle(node, at))
             }),
             _ => None,
         }
@@ -448,7 +499,10 @@ fn finish(
             continue;
         }
         match measured.report(phase) {
-            Ok(report) => {
+            Ok(mut report) => {
+                if phase == Phase::Press {
+                    report["button"] = json!(session.button);
+                }
                 phases.insert(phase.name().to_owned(), report);
             }
             Err(fault) => faults.push(fault),
@@ -484,6 +538,7 @@ mod tests {
 
     use bevy::{ecs::message::MessageCursor, picking::events::PointerClick};
     use headless_ui::{
+        headless::{Pager, Stepper},
         overscroll::{Edge, Overscroll},
         scroll::ScrollDrag,
     };
@@ -608,6 +663,37 @@ mod tests {
                 lifted |= now.phase() == Some(Phase::Press);
             });
             assert!(lifted, "{screen:?}");
+        }
+    }
+
+    /// Every screen has a button to tap, the same one each time, and its
+    /// taps show but change nothing else: no popup, no other number or page.
+    ///
+    /// Wrong answers: tapping whichever button comes first, which may be a
+    /// stepper's key that is disabled at the end of its range; only looking
+    /// among those in view, of which pastel has none.
+    #[test]
+    fn taps_land_on_a_button_that_changes_nothing() {
+        for (screen, button) in [
+            (Screen::Pastel, "Later"),
+            (Screen::Neon, "LATER"),
+            (Screen::Gallery, "FIRST"),
+        ] {
+            let mut before = None;
+            let (_, report) = run(screen, |app, now| {
+                let world = app.world_mut();
+                let mut numbers = world.query::<AnyOf<(&Stepper, &Pager)>>();
+                let numbers: Vec<_> = numbers
+                    .iter(world)
+                    .map(|(stepper, pager)| (stepper.copied(), pager.copied()))
+                    .collect();
+                assert!(!numbers.is_empty(), "{screen:?}");
+                let before = before.get_or_insert_with(|| numbers.clone());
+                assert_eq!(*before, numbers, "{screen:?} {now:?}");
+            });
+            let press = &report["phases"]["press"];
+            assert_eq!(press["presses_shown"], 4.0, "{screen:?}");
+            assert_eq!(press["button"], button, "{screen:?}");
         }
     }
 
