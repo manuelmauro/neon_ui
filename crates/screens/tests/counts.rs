@@ -10,14 +10,11 @@ use bevy::{
 use headless_ui::{headless::Dropdown, interaction::VisualState, scroll::Scroll};
 use ui_testkit::{
     all, changes_in_a_frame, frames, layout_app, load_faces, one, rect, showing, touch,
+    written_in_a_frame,
 };
 
 /// Frames an ease may take to end: a second.
 const SETTLE_LIMIT: usize = 60;
-
-/// Components written when text or boxes are laid out again, rather than
-/// repainted.
-const LAYOUT: [&str; 4] = ["Node", "ComputedNode", "Text", "TextFont"];
 
 /// Frames for a screen to be in place: a chart draws its parts a frame after
 /// it is laid out.
@@ -101,44 +98,129 @@ fn a_settled_screen_writes_nothing() {
     }
 }
 
+/// `counts` by component, as the testkit gives them.
+fn counts(counts: &[(&str, usize)]) -> BTreeMap<String, usize> {
+    counts.iter().map(|&(c, n)| (c.to_owned(), n)).collect()
+}
+
+/// `one` and `other`, added up.
+fn sum(
+    mut one: BTreeMap<String, usize>,
+    other: &BTreeMap<String, usize>,
+) -> BTreeMap<String, usize> {
+    for (component, n) in other {
+        *one.entry(component.clone()).or_default() += n;
+    }
+    one
+}
+
+/// Runs a frame, and counts what it wrote on `widget` and everything in it,
+/// and what it wrote on the rest of the screen.
+fn changes_in_and_around(app: &mut App, widget: Entity) -> [BTreeMap<String, usize>; 2] {
+    let written = written_in_a_frame(app);
+    let mut parents = app.world_mut().query::<&ChildOf>();
+    let parents = parents.query(app.world());
+    let is_inside = |e: Entity| e == widget || parents.iter_ancestors(e).any(|up| up == widget);
+    let [mut inside, mut around] = [BTreeMap::new(), BTreeMap::new()];
+    for (component, entities) in written {
+        for entity in entities {
+            let side = if is_inside(entity) {
+                &mut inside
+            } else {
+                &mut around
+            };
+            *side.entry(component.clone()).or_default() += 1;
+        }
+    }
+    [inside, around]
+}
+
 /// A finger on a button shows in the frame it lands, repaints that button
-/// alone, lays nothing out, and leaves the screen still once it has eased
-/// there and, lifted, back.
+/// alone, and leaves the screen still once it has eased there and, lifted,
+/// back. What each frame writes is listed whole, so nothing is added to it
+/// unnoticed.
 ///
-/// Wrong answers: the press read a frame late; an ease that repaints every
-/// widget while one moves, or never quite arrives.
+/// Neon lays nothing out and measures nothing. Pastel does not move or
+/// resize a box either (no `Node` or `ComputedNode`), but it is not free of
+/// layout: easing the colour of the button's printed pattern writes its
+/// `ImageNode`, and Bevy measures a changed image again. That runs layout,
+/// which asks the screen's wrapping texts for their size again, outside the
+/// button too.
+///
+/// Wrong answers: the press read a frame late; an ease that repaints any
+/// part of another widget while one moves, or never quite arrives.
 #[test]
 fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
     let bare = bare(1);
+    let repaint = counts(&[
+        ("BackgroundColor", 1),
+        ("BorderColor", 1),
+        ("BoxShadow", 1),
+        ("ContentInk", 1),
+        ("SkinState", 1),
+        ("TextColor", 1),
+        ("UiTransform", 1),
+    ]);
+    let paper = counts(&[
+        ("ContentSize", 1),
+        ("ImageNode", 1),
+        ("ImageNodeSize", 1),
+        // The sheet lifts and tilts, and takes its pattern and label along.
+        // Screen readers are told where the button and the label are now.
+        ("UiGlobalTransform", 3),
+        ("AccessibilityNode", 2),
+    ]);
+    let measured_around = counts(&[("ComputedTextBlock", 2)]);
+    let landing = counts(&[
+        ("PickingInteraction", 1),
+        ("Pressed", 1),
+        ("PressedBy", 1),
+        ("TouchPress", 1),
+        ("VisualState", 1),
+    ]);
+    let lifting = counts(&[("PickingInteraction", 1), ("VisualState", 1)]);
+    // The scroll the button is in hears the finger leave.
+    let let_go = counts(&[("ScrollDrag", 1)]);
+
     for (name, mut app) in tea_parties(1200) {
+        let (inside, around) = match name {
+            "pastel" => (
+                sum(repaint.clone(), &paper),
+                sum(bare.clone(), &measured_around),
+            ),
+            _ => (repaint.clone(), bare.clone()),
+        };
         let button = all::<With<Button>>(&mut app)
             .into_iter()
             .find(|&b| app.world().get::<VisualState>(b) == Some(&VisualState::Idle))
             .expect("a button to press");
         let at = rect(&app, button).center();
-        for (phase, state) in [
-            (TouchPhase::Started, VisualState::Pressed),
-            (TouchPhase::Ended, VisualState::Idle),
+        for (phase, state, first_inside, first_around) in [
+            (
+                TouchPhase::Started,
+                VisualState::Pressed,
+                &landing,
+                &BTreeMap::new(),
+            ),
+            (TouchPhase::Ended, VisualState::Idle, &lifting, &let_go),
         ] {
             touch(&mut app, phase, at);
-            let first = changes_in_a_frame(&mut app);
+            let first = changes_in_and_around(&mut app, button);
             assert_eq!(app.world().get::<VisualState>(button), Some(&state));
-            assert_eq!(first.get("BackgroundColor"), Some(&1), "{name}: {first:?}");
-            for part in LAYOUT {
-                assert_eq!(first.get(part), None, "{name}: {first:?}");
-            }
+            let expected = [
+                sum(inside.clone(), first_inside),
+                sum(around.clone(), first_around),
+            ];
+            assert_eq!(first, expected, "{name}, {phase:?}");
             let mut eased = 0;
             loop {
-                let changes = changes_in_a_frame(&mut app);
-                if changes == bare {
+                let changes = changes_in_and_around(&mut app, button);
+                if changes == [BTreeMap::new(), bare.clone()] {
                     break;
                 }
                 eased += 1;
                 assert!(eased < SETTLE_LIMIT, "{name} never settles: {changes:?}");
-                assert_eq!(changes.get("BackgroundColor"), Some(&1), "{name}");
-                for part in LAYOUT {
-                    assert_eq!(changes.get(part), None, "{name}: {changes:?}");
-                }
+                assert_eq!(changes, [inside.clone(), around.clone()], "{name}");
             }
             assert!(eased > 0, "{name}: it eases, so it is not there at once");
         }
