@@ -306,3 +306,25 @@ fn a_screen_on_paper_scrolls() {
     let scroll = one::<PastelScroll>(&mut app);
     assert_eq!(rect(&app, scroll), Rect::new(0.0, 0.0, 400.0, 800.0));
 }
+
+/// A paper that is itself the UI root is the window's size however large
+/// its content, so a scroll laid straight on it scrolls.
+///
+/// Wrong answer: `percent(100)` alone. Bevy lays roots out in a grid whose
+/// tracks grow with them, so that is the window's size at least.
+#[test]
+fn a_paper_larger_than_the_window_scrolls() {
+    let mut app = app();
+    app.world_mut().commands().spawn_scene(bsn! {
+        @theme::paper()
+        Node { flex_direction: FlexDirection::Column }
+        Children [
+            @PastelScroll
+            Node { flex_grow: 1., min_height: px(0) }
+            Children [ Node { width: px(1000), height: px(1000), flex_shrink: 0. } ]
+        ]
+    });
+    frames(&mut app, 3);
+    let scroll = one::<PastelScroll>(&mut app);
+    assert_eq!(rect(&app, scroll), Rect::new(0.0, 0.0, 400.0, 800.0));
+}
