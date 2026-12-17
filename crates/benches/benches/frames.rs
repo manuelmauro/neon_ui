@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use benches::{Kit, Moment, Steady};
+use benches::{Kit, Moment, Steady, bare_app};
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use pastel_ui::{calligraphy::Swash, pattern::Pattern};
 
@@ -90,7 +90,7 @@ fn startup(c: &mut Criterion) {
     group.sample_size(30);
     group.bench_function("bare", |b| {
         b.iter_with_large_drop(|| {
-            let mut app = ui_testkit::layout_app(412, 900, ());
+            let mut app = bare_app();
             app.update();
             app
         });

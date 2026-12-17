@@ -4,7 +4,7 @@
 //! and `tests/scenarios.rs` pins that each does what its name says, so none
 //! quietly measures an idle screen.
 
-use bevy::{input::touch::TouchPhase, prelude::*, ui::InteractionDisabled};
+use bevy::{app::Plugins, input::touch::TouchPhase, prelude::*, ui::InteractionDisabled};
 use headless_ui::{
     headless::{Carousel, Dropdown},
     interaction::Interactive,
@@ -23,8 +23,18 @@ const SETTLE: usize = 60;
 /// How far the finger goes up and down each frame, in dp.
 const STROKE: f32 = 10.0;
 
+/// An app with no kit, its start-up not yet run.
+pub fn bare_app() -> App {
+    app_with(())
+}
+
+fn app_with<M>(plugins: impl Plugins<M>) -> App {
+    let (width, height) = WINDOW;
+    layout_app(width, height, plugins)
+}
+
 /// One of the kits, to run the same scenario in each.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub enum Kit {
     Neon,
     Pastel,
@@ -42,10 +52,9 @@ impl Kit {
 
     /// An app with the kit, its start-up not yet run.
     pub fn app(self) -> App {
-        let (width, height) = WINDOW;
         match self {
-            Kit::Neon => layout_app(width, height, neon_ui::NeonUiPlugins),
-            Kit::Pastel => layout_app(width, height, pastel_ui::PastelUiPlugins),
+            Kit::Neon => app_with(neon_ui::NeonUiPlugins),
+            Kit::Pastel => app_with(pastel_ui::PastelUiPlugins),
         }
     }
 
@@ -149,7 +158,7 @@ impl Steady {
     /// Bevy alone, with one empty node: what the others are measured
     /// against.
     pub fn bare() -> Self {
-        let mut app = layout_app(WINDOW.0, WINDOW.1, ());
+        let mut app = bare_app();
         app.world_mut().spawn(Node::default());
         frames(&mut app, SETTLE);
         Self::new(app, |_| {})
@@ -308,7 +317,7 @@ impl Moment {
 }
 
 /// Despawns every UI root, and all that is in it.
-pub fn despawn_screens(app: &mut App) {
+fn despawn_screens(app: &mut App) {
     for root in all::<(With<Node>, Without<ChildOf>)>(app) {
         app.world_mut().despawn(root);
     }

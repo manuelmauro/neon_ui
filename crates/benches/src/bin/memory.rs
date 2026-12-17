@@ -9,8 +9,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
-use benches::{Kit, Moment, Steady, showing};
-use ui_testkit::{frames, layout_app};
+use benches::{Kit, Moment, Steady, bare_app, showing};
+use ui_testkit::frames;
 
 /// The system's allocator, counting.
 struct Counting;
@@ -140,7 +140,7 @@ fn main() {
             gained(before, PEAK.load(Relaxed))
         );
     };
-    start("bare", &|| layout_app(412, 900, ()));
+    start("bare", &|| bare_app());
     for kit in Kit::ALL {
         start(kit.name(), &|| kit.app());
         start(&format!("{} with its faces", kit.name()), &|| kit.ready());
