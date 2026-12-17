@@ -1,6 +1,6 @@
 [package]
 name = "showcase"
-description = "The kits' screens, to look at: `cargo run -p showcase -- pastel` (or `neon`)"
+description = "The kits' screens, to look at: `cargo run -p showcase -- pastel` (or `neon`, or `gallery`)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,5 +15,5 @@ screens.workspace = true
 bevy = { version = "0.20.1" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-# The page's query, which picks the kit on the web.
+# The page's query, which picks the screen on the web.
 web-sys = { version = "0.3", features = ["Location", "Window"] }

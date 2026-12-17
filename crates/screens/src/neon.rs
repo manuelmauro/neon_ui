@@ -1,5 +1,6 @@
 //! Neon over deep space: the tea party's settings, as pastel has them, and
-//! a gallery of what only this kit has.
+//! a gallery of what they leave out: the display widgets and the dropdown,
+//! which only this kit has, and a carousel of the shared headless parts.
 
 use bevy::{math::DVec2, prelude::*, ui::InteractionDisabled};
 use neon_ui::{

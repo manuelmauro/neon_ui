@@ -46,7 +46,7 @@ mutants-diff:
 mutants:
     cargo mutants {{kits}}
 
-# Look at a kit's showcase screen (pastel or neon; needs a window)
+# Look at a showcase screen (pastel, neon or gallery; needs a window)
 showcase kit="pastel":
     cargo run -p showcase -- {{kit}}
 
@@ -57,7 +57,7 @@ web:
     wasm-bindgen --target web --no-typescript --out-dir target/web --out-name showcase target/wasm32-unknown-unknown/debug/showcase.wasm
     cp web/index.html target/web/
 
-# Screenshot a kit's showcase in headless Chrome, at 2× on a phone-width
+# Screenshot a showcase screen in headless Chrome, at 2× on a phone-width
 # page tall enough for the whole screen: `just screenshot neon`
 screenshot kit="pastel" out="target/web/showcase.png" height="1080": web
     scripts/screenshot.sh {{kit}} {{out}} {{height}}

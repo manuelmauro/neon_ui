@@ -1,13 +1,15 @@
 //! The kits' screens, to look at, and to compare: the same settings screen
-//! drawn by pastel_ui and by neon_ui, over the same headless parts.
+//! drawn by pastel_ui and by neon_ui, over the same headless parts, and
+//! neon's gallery of the widgets the settings have no use for.
 //!
 //! ```text
 //! cargo run -p showcase -- pastel
 //! cargo run -p showcase -- neon
+//! cargo run -p showcase -- gallery
 //! cargo run -p showcase -- pastel --screenshot pastel.png
 //! ```
 //!
-//! On the web (`just web`), the page's query picks the kit
+//! On the web (`just web`), the page's query picks the screen
 //! (`index.html?neon`), and `just screenshot` captures it in headless
 //! Chrome, where a desktop without a display can't draw a window.
 //!
@@ -78,6 +80,12 @@ fn main() {
     .add_systems(Startup, spawn_camera)
     .add_systems(Update, take_screenshot);
     match kit.as_str() {
+        "gallery" => app
+            .add_plugins(neon_ui::NeonUiPlugins)
+            .insert_resource(ClearColor(neon_ui::theme::neon::VOID))
+            .add_systems(Startup, |mut commands: Commands| {
+                commands.spawn_scene(screens::neon::gallery());
+            }),
         "neon" => app
             .add_plugins(neon_ui::NeonUiPlugins)
             .insert_resource(ClearColor(neon_ui::theme::neon::VOID))
