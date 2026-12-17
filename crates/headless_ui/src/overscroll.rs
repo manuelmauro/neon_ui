@@ -369,7 +369,7 @@ mod tests {
     #[test]
     fn the_glow_shines_from_the_middle_of_its_edge() {
         let color = Color::srgb(0.2, 0.4, 0.6);
-        // Half lit, so a glow that ignores how lit it is shows.
+        // Half lit, to tell it from a glow that is always at full strength.
         let stops = [(0.45, 0), (0.175, 40), (0.0, 100)]
             .map(|(alpha, at)| ColorStop::new(color.with_alpha(alpha), percent(at)));
         for (edge, width, height, position, rx, ry) in [
