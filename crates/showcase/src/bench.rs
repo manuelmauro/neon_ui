@@ -2,12 +2,23 @@
 //! took (`just bench-render`).
 //!
 //! It draws as fast as it can, with vsync off, so the times say what a
-//! frame costs rather than how often the screen refreshes. Keep its window
-//! in view and leave the machine alone: a covered window may not be drawn.
+//! frame costs rather than how often the screen refreshes. Where a system
+//! can't present without vsync, Bevy falls back to it and doesn't say so to
+//! the app: frame times that all sit at the screen's refresh are its, and
+//! not the kit's.
 //!
-//! A frame's time is from its beginning to the next one's, so it covers the
-//! renderer and the wait for the screen to take the picture. The update's
-//! is the app's own share: input, the kit, layout and text.
+//! Keep the window in view and leave the machine alone: a covered window
+//! may not be drawn. A run whose window was covered while it was timed is
+//! refused where the system tells. Windows, Wayland and Android don't, and
+//! macOS tells only of a change, so a window that opens covered and stays
+//! so may pass.
+//!
+//! A frame's time is from its beginning to the next one's: the pace of
+//! frames, not the work of one. The renderer draws a frame while the app
+//! updates the next, so the pace is about that of the slower of the two,
+//! and what a frame costs to draw can show in the time of the one after.
+//! The update's time is the app's own share: input, the kit, layout and
+//! text.
 //!
 //! The script runs on the clock, not on frames, so a slow machine plays the
 //! same session in fewer of them.
@@ -164,22 +175,27 @@ fn percentile(sorted: &[f64], percent: f64) -> f64 {
     sorted[rank.clamp(1, sorted.len()) - 1]
 }
 
-/// Percentiles of `times`, in milliseconds, and how many were over the
-/// budget of a 60 and a 120 Hz screen; none if there are none.
+/// Percentiles of `times`, in milliseconds, and what share of them, in
+/// percent, were over the budget of a 60 and a 120 Hz screen; none if there
+/// are none. A phase lasts as long however fast it is drawn, so how many
+/// were over would not compare.
 fn summary(mut times: Vec<f64>) -> Value {
     if times.is_empty() {
         return Value::Null;
     }
     times.sort_by(f64::total_cmp);
-    let over = |budget: f64| times.iter().filter(|&&time| time > budget).count();
+    let over = |budget: f64| {
+        let over = times.iter().filter(|&&time| time > budget).count();
+        100.0 * over as f64 / times.len() as f64
+    };
     json!({
         "count": times.len(),
         "p50_ms": percentile(&times, 50.0),
         "p95_ms": percentile(&times, 95.0),
         "p99_ms": percentile(&times, 99.0),
         "max_ms": times[times.len() - 1],
-        "over_60hz": over(1000.0 / 60.0),
-        "over_120hz": over(1000.0 / 120.0),
+        "over_60hz_percent": over(1000.0 / 60.0),
+        "over_120hz_percent": over(1000.0 / 120.0),
     })
 }
 
@@ -209,8 +225,9 @@ fn add_session(app: &mut App, screen: &'static str, path: String, started: Insta
             path,
             started,
             frame: None,
-            first_frame: None,
+            second_update: None,
             button: None,
+            hidden: false,
             covered: false,
             measured: default(),
         })
@@ -244,12 +261,16 @@ struct Session {
     started: Instant,
     /// When the frame under way began, and where the script is in it.
     frame: Option<(Instant, Step)>,
-    /// When the second frame began: the first was laid out and handed to
-    /// the renderer by then.
-    first_frame: Option<Instant>,
+    /// When the second frame began, and the script with it. The app has
+    /// started and laid the screen out by then, but the first picture may
+    /// not be drawn yet, nor its pipelines compiled.
+    second_update: Option<Instant>,
     /// What the button tapped says.
     button: Option<String>,
-    /// Whether the window was ever covered: its times are no good then.
+    /// Whether the window is covered now, as far as the system told.
+    hidden: bool,
+    /// Whether it was covered in a frame that was measured: the times are no
+    /// good then.
     covered: bool,
     /// What each phase came to, in the order of [`Phase::ALL`].
     measured: [Measured; Phase::ALL.len()],
@@ -301,18 +322,23 @@ impl Measured {
 
 impl Session {
     /// Begins a frame at `now`. The time since the one before began is that
-    /// frame's, and is put down to the phase it was in.
+    /// frame's, and is put down to the phase it was in, and so is what
+    /// `occlusions` tells, each time the window was covered or uncovered
+    /// since.
     ///
     /// The script starts with the second frame.
-    fn begin_frame(&mut self, now: Instant) {
+    fn begin_frame(&mut self, now: Instant, occlusions: &[bool]) {
+        let covered = self.hidden || occlusions.contains(&true);
+        self.hidden = occlusions.last().copied().unwrap_or(self.hidden);
         let step = match self.frame {
             None => Step::WarmUp,
             Some((before, step)) => {
                 if let Some(phase) = step.phase() {
                     let took = (now - before).as_secs_f64() * 1000.0;
                     self.measured[phase as usize].frames.push(took);
+                    self.covered |= covered;
                 }
-                let start = *self.first_frame.get_or_insert(now);
+                let start = *self.second_update.get_or_insert(now);
                 Step::at((now - start).as_secs_f64())
             }
         };
@@ -338,8 +364,8 @@ fn begin_frame(
     mut session: ResMut<Session>,
     mut occluded: MessageReader<WindowOccluded>,
 ) {
-    session.covered |= occluded.read().any(|window| window.occluded);
-    session.begin_frame(clock.0);
+    let occlusions: Vec<bool> = occluded.read().map(|window| window.occluded).collect();
+    session.begin_frame(clock.0, &occlusions);
 }
 
 /// The buttons whose tap changes nothing on the screen: not a key of a
@@ -506,6 +532,17 @@ fn end_frame(
     measured.count += count;
 }
 
+/// Why the times in `window` don't compare with another run's, if it isn't
+/// the size asked for: a system may give it another, or a hand resize it.
+fn window_fault(window: &Window) -> Option<String> {
+    // Within a dp: a window has whole pixels, at any scale.
+    let asked = Vec2::new(SIZE.0 as f32, SIZE.1 as f32);
+    if (window.size() - asked).abs().max_element() < 1.0 {
+        return None;
+    }
+    Some(format!("the window is {} dp, not {asked}", window.size()))
+}
+
 /// The memory the system holds for the program, in MiB, where it says.
 fn memory_mib() -> Option<f64> {
     memory_stats::memory_stats().map(|memory| memory.physical_mem as f64 / (1024.0 * 1024.0))
@@ -515,6 +552,7 @@ fn memory_mib() -> Option<f64> {
 /// error if its times are no good.
 fn finish(
     session: Res<Session>,
+    window: Single<&Window, With<PrimaryWindow>>,
     dropdowns: Query<(), With<Dropdown>>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -525,6 +563,7 @@ fn finish(
     if session.covered {
         faults.push("the window was covered".to_owned());
     }
+    faults.extend(window_fault(&window));
     let mut phases = serde_json::Map::new();
     for (phase, measured) in Phase::ALL.into_iter().zip(&session.measured) {
         // With no dropdown to open, its phase is another idle one.
@@ -538,14 +577,19 @@ fn finish(
         phases.insert(phase.name().to_owned(), report);
         faults.extend(measured.fault(phase));
     }
-    let first_frame = session
-        .first_frame
-        .map(|first| (first - session.started).as_secs_f64() * 1000.0);
+    let second_update = session
+        .second_update
+        .map(|second| (second - session.started).as_secs_f64() * 1000.0);
     let report = json!({
         "screen": session.screen,
         "optimized": !cfg!(debug_assertions),
+        "window": {
+            "physical_width": window.physical_width(),
+            "physical_height": window.physical_height(),
+            "scale_factor": window.scale_factor(),
+        },
         "faults": faults,
-        "first_frame_ms": first_frame,
+        "second_update_ms": second_update,
         "process_memory_mib": memory_mib(),
         "phases": phases,
     });
@@ -578,7 +622,9 @@ mod tests {
         time::Duration,
     };
 
-    use bevy::{ecs::message::MessageCursor, picking::events::PointerClick};
+    use bevy::{
+        ecs::message::MessageCursor, picking::events::PointerClick, window::WindowResolution,
+    };
     use headless_ui::{
         headless::{Pager, Stepper},
         overscroll::{Edge, Overscroll},
@@ -777,6 +823,70 @@ mod tests {
         assert_eq!(app.should_exit(), Some(AppExit::error()));
     }
 
+    /// A window covered while it was timed spoils the run; one that was
+    /// uncovered again before doesn't.
+    ///
+    /// Wrong answers: holding a covering in the warm-up against the run;
+    /// forgetting one that the system told of before the timing started, or
+    /// one over within a frame.
+    #[test]
+    fn a_covering_counts_only_while_the_window_is_timed() {
+        // What the system tells in the frame that ends at each time.
+        let covered = |told: [(f64, &[bool]); 4]| {
+            let started = Instant::now();
+            let mut app = App::new();
+            add_session(&mut app, "none", String::new(), started);
+            let mut session = app.world_mut().remove_resource::<Session>().unwrap();
+            for (at, occlusions) in told {
+                session.begin_frame(started + Duration::from_secs_f64(at), occlusions);
+            }
+            session.covered
+        };
+        let (timed, later) = (WARM_UP + 1.0, WARM_UP + 1.1);
+        assert!(!covered([
+            (0.0, &[]),
+            (0.1, &[]),
+            (timed, &[]),
+            (later, &[])
+        ]));
+        assert!(!covered([
+            (0.0, &[]),
+            (0.1, &[true]),
+            (timed, &[false]),
+            (later, &[])
+        ]));
+        assert!(covered([
+            (0.0, &[]),
+            (0.1, &[true]),
+            (timed, &[]),
+            (later, &[])
+        ]));
+        assert!(covered([
+            (0.0, &[]),
+            (0.1, &[]),
+            (timed, &[]),
+            (later, &[true, false])
+        ]));
+    }
+
+    /// A window of another size is a fault, whatever its scale; a rounding
+    /// to whole pixels isn't.
+    #[test]
+    fn a_window_of_another_size_is_a_fault() {
+        let window = |width, height, scale| {
+            let resolution = WindowResolution::new(width, height).with_scale_factor_override(scale);
+            window_fault(&Window {
+                resolution,
+                ..default()
+            })
+        };
+        assert_eq!(window(412, 480, 1.0), None);
+        assert_eq!(window(824, 960, 2.0), None);
+        assert_eq!(window(618, 721, 1.5), None);
+        assert!(window(412, 480, 2.0).is_some());
+        assert!(window(412, 470, 1.0).is_some());
+    }
+
     /// Phases follow one another from the end of the warm-up, each starting
     /// anew, and nothing is measured before or after.
     #[test]
@@ -805,9 +915,9 @@ mod tests {
         add_session(&mut app, "none", String::new(), started);
         let mut session = app.world_mut().remove_resource::<Session>().unwrap();
         // The script starts with the second frame, a second in.
-        session.begin_frame(started);
+        session.begin_frame(started, &[]);
         let mut begin = |at: f64| {
-            session.begin_frame(started + Duration::from_secs_f64(1.0 + at));
+            session.begin_frame(started + Duration::from_secs_f64(1.0 + at), &[]);
             session.step()
         };
         assert_eq!(begin(0.0), Step::WarmUp);
@@ -847,8 +957,8 @@ mod tests {
 
     /// Nearest rank: a time that was measured, never one between two.
     ///
-    /// Wrong answers: rounding the rank down, which hides the one slow frame
-    /// in a hundred; taking the times unsorted.
+    /// Wrong answer: rounding the rank down, which hides the slowest of a
+    /// few.
     #[test]
     fn percentiles_are_measured_times() {
         let hundred: Vec<f64> = (1..=100).map(f64::from).collect();
@@ -860,13 +970,15 @@ mod tests {
     }
 
     /// A frame is over a budget only past it, and an empty phase says so.
+    ///
+    /// Wrong answer: taking the times as they come, unsorted.
     #[test]
-    fn a_summary_counts_the_frames_over_each_budget() {
+    fn a_summary_gives_the_share_of_frames_over_each_budget() {
         let times = vec![20.0, 1.0, 10.0, 1000.0 / 120.0, 2.0];
         let summary = summary(times);
         assert_eq!(summary["count"], 5);
-        assert_eq!(summary["over_60hz"], 1);
-        assert_eq!(summary["over_120hz"], 2);
+        assert_eq!(summary["over_60hz_percent"], 20.0);
+        assert_eq!(summary["over_120hz_percent"], 40.0);
         assert_eq!(summary["max_ms"], 20.0);
         assert_eq!(summary["p50_ms"], 1000.0 / 120.0);
         assert_eq!(super::summary(Vec::new()), Value::Null);
