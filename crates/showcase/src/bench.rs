@@ -20,7 +20,7 @@ use bevy::{
     prelude::*,
     ui::InteractionDisabled,
     ui_widgets::{Button, ScrollIntoView},
-    window::{PresentMode, PrimaryWindow, WindowEvent, WindowOccluded},
+    window::{ExitSystems, PresentMode, PrimaryWindow, WindowEvent, WindowOccluded},
     winit::WinitSettings,
 };
 use headless_ui::{
@@ -223,7 +223,13 @@ fn add_session(app: &mut App, screen: &'static str, path: String, started: Insta
                 .after(MessageUpdateSystems)
                 .before(PickingSystems::Input),
         )
-        .add_systems(Last, (end_frame, finish).chain());
+        .add_systems(
+            Last,
+            (end_frame, finish, refuse_early_exit)
+                .chain()
+                // Which quit as the window is closed.
+                .after(ExitSystems),
+        );
 }
 
 /// When the frame under way began. It is read once a frame, so nothing in
@@ -456,6 +462,17 @@ fn open_dropdowns(session: Res<Session>, mut dropdowns: Query<&mut Dropdown>) {
     }
 }
 
+/// Makes sure a report can be written to `path`, and that none is there:
+/// one left from an earlier run could be taken for this one's.
+///
+/// # Errors
+///
+/// If `path` can't be written to.
+pub fn clear(path: &str) -> std::io::Result<()> {
+    std::fs::File::create(path)?;
+    std::fs::remove_file(path)
+}
+
 /// Takes the time of the update that is ending, and counts what it did of
 /// what its phase is there to do.
 fn end_frame(
@@ -543,6 +560,15 @@ fn finish(
     } else {
         AppExit::error()
     });
+}
+
+/// Quitting before the session is over, as closing the window does, leaves
+/// no report: that is an error, not a success.
+fn refuse_early_exit(session: Res<Session>, mut exits: ResMut<Messages<AppExit>>) {
+    if session.step() != Step::Over && !exits.is_empty() {
+        error!("quit before the session was over: nothing is written");
+        exits.write(AppExit::error());
+    }
 }
 
 #[cfg(test)]
@@ -713,6 +739,42 @@ mod tests {
             assert_eq!(press["presses_shown"], 4.0, "{screen:?}");
             assert_eq!(press["button"], button, "{screen:?}");
         }
+    }
+
+    /// An app that quits before the session is over, as one whose window is
+    /// closed does, quits with an error, and writes nothing.
+    #[test]
+    fn quitting_early_is_an_error() {
+        let path = report_path();
+        let mut app = playing(Screen::Neon, &path);
+        frames(&mut app, 10);
+        assert_eq!(app.should_exit(), None);
+        app.world_mut().write_message(AppExit::Success);
+        step(&mut app);
+        assert_eq!(app.should_exit(), Some(AppExit::error()));
+        assert!(!std::path::Path::new(&path).exists());
+    }
+
+    /// The report of a run before is gone once the next one starts, and a
+    /// path that can't be written is known before the session is played.
+    #[test]
+    fn a_run_starts_without_a_report() {
+        let path = report_path();
+        std::fs::write(&path, "the run before").unwrap();
+        assert!(clear(&path).is_ok());
+        assert!(!std::path::Path::new(&path).exists());
+        assert!(clear(&path).is_ok(), "nothing to remove");
+        assert!(clear(&format!("{path}/in/no/directory.json")).is_err());
+    }
+
+    /// A report that can't be written is an error, however good its times.
+    #[test]
+    fn a_report_that_is_not_written_is_an_error() {
+        let mut app = playing(Screen::Gallery, "/no/such/directory/report.json");
+        while app.should_exit().is_none() {
+            step(&mut app);
+        }
+        assert_eq!(app.should_exit(), Some(AppExit::error()));
     }
 
     /// Phases follow one another from the end of the warm-up, each starting

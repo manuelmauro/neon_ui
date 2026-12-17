@@ -70,10 +70,14 @@ bench-memory:
     cargo bench -p benches --bench memory
 
 # Opens a window for about twenty seconds: keep it in view, and leave the
-# machine alone. Writes frame times, start-up and memory to `out`.
+# machine alone. Writes frame times, start-up and memory to `out`, a file
+# for each screen. To compare a change, on one quiet machine:
+# `just bench-render neon before.json`, then, with the change,
+# `just bench-render neon after.json`.
 #
 # Time a screen (pastel, neon or gallery) drawn for real
-bench-render screen="pastel" out="target/bench-render.json":
+bench-render screen="pastel" out=("target/bench-render-" + screen + ".json"):
+    @mkdir -p {{parent_directory(out)}}
     cargo run --release -p showcase -- {{screen}} --bench {{out}}
     cat {{out}}
 

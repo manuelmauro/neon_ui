@@ -146,6 +146,13 @@ fn main() -> AppExit {
             return AppExit::error();
         }
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Mode::Bench(path) = &mode
+        && let Err(error) = bench::clear(path)
+    {
+        eprintln!("{path}: {error}");
+        return AppExit::error();
+    }
     let size = match &mode {
         #[cfg(not(target_arch = "wasm32"))]
         Mode::Bench(_) => bench::SIZE,
