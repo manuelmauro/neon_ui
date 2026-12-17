@@ -20,16 +20,20 @@ bevy.workspace = true
 # run before.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 # Names the components a test lists. It changes nothing a kit could lean on.
+# The reports are built with it too, so they measure a Bevy that keeps its
+# names, as a game's release build usually doesn't.
 bevy = { workspace = true, features = ["debug"] }
 
 [lib]
 # Criterion's arguments are not the test harness's.
 bench = false
 
-[[bin]]
-name = "memory"
-bench = false
-
 [[bench]]
 name = "frames"
+harness = false
+
+# Not a binary: those are built without the dev-dependencies, so it would
+# count another build of Bevy than the one `frames` times.
+[[bench]]
+name = "memory"
 harness = false

@@ -66,7 +66,7 @@ bench *args:
 
 # Count what frames and screens allocate, with nothing drawn
 bench-memory:
-    cargo run --release -p benches --bin memory
+    cargo bench -p benches --bench memory
 
 # Look at a showcase screen (pastel, neon or gallery; needs a window)
 showcase kit="pastel":
