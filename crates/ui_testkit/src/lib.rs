@@ -10,6 +10,7 @@ use bevy::{
     app::Plugins,
     asset::LoadState,
     camera::{CameraPlugin, NormalizedRenderTarget, RenderTargetInfo},
+    ecs::query::QueryFilter,
     input::InputPlugin,
     input_focus::InputFocusPlugin,
     picking::{
@@ -138,14 +139,13 @@ pub fn one<C: Component>(app: &mut App) -> Entity {
         .unwrap()
 }
 
-/// Every entity with a `C`, in spawn order.
-pub fn all<C: Component>(app: &mut App) -> Vec<Entity> {
+/// Every entity matching `F`, by index: in spawn order, as long as none was
+/// despawned before them, since a later spawn may take its index again.
+pub fn all<F: QueryFilter>(app: &mut App) -> Vec<Entity> {
     let world = app.world_mut();
-    let mut found: Vec<Entity> = world
-        .query_filtered::<Entity, With<C>>()
-        .iter(world)
-        .collect();
-    found.sort();
+    let mut found: Vec<Entity> = world.query_filtered::<Entity, F>().iter(world).collect();
+    // `Entity`'s own order compares opaque bits, which run against the index.
+    found.sort_by_key(|entity| entity.index_u32());
     found
 }
 
@@ -204,4 +204,25 @@ pub fn cancel(app: &mut App, entity: Entity) {
     };
     app.world_mut().trigger(cancel.clone());
     app.world_mut().write_message(cancel);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Entity`'s own order runs against the order of spawning: sorting by
+    /// it lists the last one first.
+    #[test]
+    fn all_lists_in_spawn_order() {
+        let mut app = App::new();
+        let spawned: Vec<Entity> = (0..4)
+            .map(|_| app.world_mut().spawn(Node::default()).id())
+            .collect();
+        // Moved to another table, the first is no longer the first a query
+        // meets.
+        app.world_mut()
+            .entity_mut(spawned[0])
+            .insert(Name::new("moved"));
+        assert_eq!(all::<With<Node>>(&mut app), spawned);
+    }
 }

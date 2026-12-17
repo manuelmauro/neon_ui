@@ -20,7 +20,7 @@ use pastel_ui::{
     skin::{self, Skin},
     theme::{self, Palette, TARGET_MIN, Tint},
 };
-use ui_testkit::{frames, layout_app, load_faces};
+use ui_testkit::{all, frames, layout_app, load_faces};
 
 /// An app laying out its UI in a 400 × 800 dp window at scale 2, its clock
 /// stepping a 60th of a second a frame, with the kit and its faces loaded.
@@ -32,11 +32,6 @@ fn app() -> App {
         [theme::FONT_BODY, theme::FONT_HAND, theme::FONT_FLOURISH],
     );
     app
-}
-
-fn all<F: bevy::ecs::query::QueryFilter>(app: &mut App) -> Vec<Entity> {
-    let world = app.world_mut();
-    world.query_filtered::<Entity, F>().iter(world).collect()
 }
 
 fn size(app: &App, entity: Entity) -> Vec2 {

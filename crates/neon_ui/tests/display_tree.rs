@@ -101,7 +101,7 @@ fn dots_follow_a_position() {
     let mut app = app();
     show(&mut app, bsn! { @NeonDots { @count: 3 } });
     let row_entity = support::one::<NeonDots>(&mut app);
-    let mut dots = support::all::<Dot>(&mut app);
+    let mut dots = ui_testkit::all::<With<Dot>>(&mut app);
     dots.sort_by_key(|&d| app.world().get::<Dot>(d).unwrap().index);
     let columns = [
         Column("at", 5, Right),
