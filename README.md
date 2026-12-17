@@ -28,7 +28,8 @@ pastel_ui = { git = "https://github.com/manuelmauro/ui_kits", rev = "..." }
 ```
 
 `just ci` checks the format, lints the kits with only their own Bevy
-features (and the showcase with all of them) and runs the tests.
+features, then with the tests (which turn on Bevy's `debug`, for component
+names) and the showcase (which turns on all of them), and runs the tests.
 
 ## License
 

@@ -15,10 +15,14 @@ fmt-check:
 fmt:
     cargo fmt --all
 
-# Run clippy on the kits, then on the showcase: the kits build with only
-# their own Bevy features (the default members leave the showcase out), so
-# they must not lean on ones a game turns on
+# The kits must not lean on a Bevy feature a game may not turn on. The
+# first run builds them with only their own: the default members leave the
+# showcase out, and without `--all-targets` so are the dev-dependencies,
+# which turn on `debug`. The tests and the showcase are linted after.
+#
+# Run clippy on the kits alone, on their tests, and on the showcase
 clippy:
+    cargo clippy -- -D warnings
     cargo clippy --all-targets -- -D warnings
     cargo clippy -p showcase -- -D warnings
 
