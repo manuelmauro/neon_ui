@@ -28,8 +28,9 @@ use headless_ui::{
 };
 use serde_json::{Value, json};
 
-/// The window's size, in dp: short enough for every screen to scroll.
-pub const SIZE: (u32, u32) = (412, 600);
+/// The window's size, in dp: short enough for every screen to have more
+/// than a [`STROKE`] to scroll, or it would time the glow of its edge.
+pub const SIZE: (u32, u32) = (412, 480);
 
 /// Seconds at the start that aren't measured: pipelines compile, and faces
 /// and patterns load.
