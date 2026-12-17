@@ -9,7 +9,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
-use benches::{Kit, Moment, Steady, bare_app, showing};
+use benches::{Kit, Moment, Scenario, bare_app, showing};
 use bevy::app::App;
 use ui_testkit::frames;
 
@@ -75,6 +75,9 @@ static ALLOCATOR: Counting = Counting;
 /// Frames the steady screens are averaged over: ten seconds' worth.
 const FRAMES: usize = 600;
 
+/// Times a moment is averaged over.
+const TIMES: usize = 10;
+
 /// Times a screen is shown and despawned to see whether it grows.
 const SHOWINGS: usize = 50;
 
@@ -106,50 +109,37 @@ fn per_frame(name: &str, times: usize, mut frame: impl FnMut() -> (usize, usize)
         .map(|_| frame())
         .fold((0, 0), |sum, frame| (sum.0 + frame.0, sum.1 + frame.1));
     println!(
-        "{name:<24} {:>10.1} {:>10.1}",
+        "{name:<32} {:>10.1} {:>10.1}",
         made as f64 / times as f64,
         kib(asked) / times as f64
     );
 }
 
-/// Prints what each frame of a steady screen allocates.
-fn steady(name: &str, mut screen: Steady) {
-    // Tables and queues grow to their size in the first few.
-    for _ in 0..60 {
-        screen.frame(App::update);
-    }
-    per_frame(name, FRAMES, || screen.frame(counted));
-}
-
 fn main() {
-    println!("{:<24} {:>10} {:>10}", "each frame", "allocs", "KiB");
-    steady("bare", Steady::bare());
-    for kit in Kit::ALL {
-        let name = kit.name();
-        steady(&format!("{name} idle"), Steady::idle(kit, kit.tea_party()));
-        steady(
-            &format!("{name} idle, 1000 rows"),
-            Steady::idle(kit, kit.list(1000)),
-        );
-        steady(
-            &format!("{name} easing, 100 rows"),
-            Steady::easing(kit, 100),
-        );
-        steady(
-            &format!("{name} scrolling, 100"),
-            Steady::scrolling(kit, 100),
-        );
+    println!("{:<32} {:>10} {:>10}", "each frame", "allocs", "KiB");
+    for Scenario { id, ready } in benches::steady() {
+        let mut screen = ready();
+        // Tables and queues grow to their size in the first few.
+        for _ in 0..60 {
+            screen.frame(App::update);
+        }
+        per_frame(&id, FRAMES, || screen.frame(counted));
     }
-    steady("neon panning", Steady::panning());
 
-    println!("\n{:<24} {:>10} {:>10}", "an app, KiB", "held", "peak");
+    println!("\n{:<32} {:>10} {:>10}", "one frame", "allocs", "KiB");
+    for Scenario { id, ready } in benches::moments() {
+        let mut moment = ready();
+        per_frame(&id, TIMES, || moment.frame(counted));
+    }
+
+    println!("\n{:<32} {:>10} {:>10}", "an app, KiB", "held", "peak");
     let start = |name: &str, build: &dyn Fn() -> App| {
         let before = held();
         PEAK.store(before, Relaxed);
         let mut app = build();
         frames(&mut app, 10);
         println!(
-            "{name:<24} {:>10.0} {:>10.0}",
+            "{name:<32} {:>10.0} {:>10.0}",
             gained(before, held()),
             gained(before, PEAK.load(Relaxed))
         );
@@ -163,7 +153,7 @@ fn main() {
         });
     }
 
-    println!("\n{:<24} {:>10}", "shown again, KiB", "a showing");
+    println!("\n{:<32} {:>10}", "shown again, KiB", "a showing");
     for kit in Kit::ALL {
         let mut screen = Moment::screen_appears(kit);
         let mut show = |times| {
@@ -175,6 +165,9 @@ fn main() {
         // Tables and queues grow to their size in the first few.
         let before = show(SHOWINGS);
         let grown = gained(before, show(SHOWINGS)) / SHOWINGS as f64;
-        println!("{:<24} {grown:>+10.2}", kit.name());
+        println!(
+            "{:<32} {grown:>+10.2}",
+            format!("screen_appears/{}", kit.name())
+        );
     }
 }

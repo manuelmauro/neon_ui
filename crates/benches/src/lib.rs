@@ -1,7 +1,7 @@
 //! What the benchmarks run: screens that stay in one state frame after
 //! frame ([`Steady`]), and single frames that do a lot at once
 //! ([`Moment`]). The frame times and the memory report run the same ones,
-//! and `tests/scenarios.rs` pins that each does what its name says, so none
+//! from [`steady`] and [`moments`], under the same ids, and `tests/scenarios.rs` pins that each does what its name says, so none
 //! quietly measures an idle screen.
 
 use bevy::{app::Plugins, input::touch::TouchPhase, prelude::*, ui::InteractionDisabled};
@@ -125,6 +125,82 @@ impl Kit {
             }
         }
     }
+}
+
+/// A scenario, by the id both reports give it. It is made ready only when
+/// it is run, so one that is filtered out costs nothing.
+pub struct Scenario<S> {
+    pub id: String,
+    pub ready: Box<dyn Fn() -> S>,
+}
+
+impl<S> Scenario<S> {
+    fn new(id: impl Into<String>, ready: impl Fn() -> S + 'static) -> Self {
+        Self {
+            id: id.into(),
+            ready: Box::new(ready),
+        }
+    }
+}
+
+/// Readies a list of so many rows.
+type OfList = fn(Kit, usize) -> Steady;
+
+/// Every steady screen that is measured.
+pub fn steady() -> Vec<Scenario<Steady>> {
+    let mut all = vec![
+        Scenario::new("idle/bare", Steady::bare),
+        Scenario::new("panning/neon", Steady::panning),
+    ];
+    for kit in Kit::ALL {
+        let name = kit.name();
+        all.push(Scenario::new(format!("idle/{name}/tea_party"), move || {
+            Steady::idle(kit, kit.tea_party())
+        }));
+        for rows in [10, 100, 1000] {
+            all.push(Scenario::new(format!("idle/{name}/{rows}"), move || {
+                Steady::idle(kit, kit.list(rows))
+            }));
+        }
+        for rows in [10, 100] {
+            all.push(Scenario::new(format!("easing/{name}/{rows}"), move || {
+                Steady::easing(kit, rows)
+            }));
+        }
+        let of_a_list: [(&str, OfList); 3] = [
+            ("fading", Steady::fading),
+            ("scrolling", Steady::scrolling),
+            ("overscrolling", Steady::overscrolling),
+        ];
+        for (does, ready) in of_a_list {
+            all.push(Scenario::new(format!("{does}/{name}/100"), move || {
+                ready(kit, 100)
+            }));
+        }
+    }
+    all
+}
+
+type OfKit = fn(Kit) -> Moment;
+
+/// Every moment that is measured.
+pub fn moments() -> Vec<Scenario<Moment>> {
+    let mut all = vec![
+        Scenario::new("popup_spawns/neon", Moment::popup_spawns),
+        Scenario::new("chart_redraws/neon", Moment::chart_redraws),
+    ];
+    for kit in Kit::ALL {
+        let of_a_kit: [(&str, OfKit); 3] = [
+            ("screen_appears", Moment::screen_appears),
+            ("palette_swaps", Moment::palette_swaps),
+            ("text_grows", Moment::text_grows),
+        ];
+        for (does, ready) in of_a_kit {
+            let id = format!("{does}/{}", kit.name());
+            all.push(Scenario::new(id, move || ready(kit)));
+        }
+    }
+    all
 }
 
 /// Shows `scene` in `app` and lets it come to rest.
