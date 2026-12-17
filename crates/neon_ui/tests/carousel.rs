@@ -2,21 +2,10 @@
 //! pages are plain nodes with plain Bevy buttons, and its width is set by
 //! hand where layout would set it.
 
-use std::time::Duration;
-
 use bevy::{
-    camera::NormalizedRenderTarget,
-    input::InputPlugin,
-    input_focus::{InputFocus, InputFocusPlugin, tab_navigation::TabGroup},
-    picking::{
-        Pickable,
-        backend::HitData,
-        events::{Pointer, PointerCancel, PointerDrag, PointerDragEnd},
-        pointer::{Location, PointerButton, PointerId},
-    },
+    input_focus::{InputFocus, tab_navigation::TabGroup},
+    picking::Pickable,
     prelude::*,
-    time::TimeUpdateStrategy,
-    ui::UiScale,
     ui_widgets::{Activate, Button},
 };
 use neon_ui::{
@@ -27,6 +16,7 @@ use neon_ui::{
     overscroll::{Edge, Overscroll},
     scroll::DRAG_SLOP,
 };
+use ui_testkit::{cancel, end_drag, frames, headless_app};
 
 /// The carousel's width in the tests, in dp.
 const WIDTH: f32 = 400.0;
@@ -36,22 +26,14 @@ const WIDTH: f32 = 400.0;
 struct Committed(Vec<usize>);
 
 fn app() -> App {
-    let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        InputPlugin,
-        InputFocusPlugin,
-        bevy::ui_widgets::ButtonPlugin,
-        HeadlessPlugin,
-    ))
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
-        1.0 / 60.0,
-    )))
-    .init_resource::<UiScale>()
-    .init_resource::<Committed>()
-    .add_observer(
-        |changed: On<PageChanged>, mut committed: ResMut<Committed>| committed.0.push(changed.page),
-    );
+    let mut app = headless_app();
+    app.add_plugins((bevy::ui_widgets::ButtonPlugin, HeadlessPlugin))
+        .init_resource::<Committed>()
+        .add_observer(
+            |changed: On<PageChanged>, mut committed: ResMut<Committed>| {
+                committed.0.push(changed.page)
+            },
+        );
     app
 }
 
@@ -91,25 +73,8 @@ fn carousel(app: &mut App, page: usize, pages: usize) -> Entity {
     carousel
 }
 
-fn pointer() -> Pointer {
-    let location = Location {
-        target: NormalizedRenderTarget::None {
-            width: 400,
-            height: 800,
-        },
-        position: Vec2::ZERO,
-    };
-    Pointer::new(PointerId::Touch(1), location)
-}
-
 fn move_by(app: &mut App, on: Entity, dx: f32) {
-    app.world_mut().trigger(PointerDrag {
-        entity: on,
-        pointer: pointer(),
-        button: PointerButton::Primary,
-        distance: Vec2::ZERO,
-        delta: Vec2::new(dx, 0.0),
-    });
+    ui_testkit::drag(app, on, Vec2::new(dx, 0.0));
     app.update();
 }
 
@@ -135,21 +100,8 @@ fn drag(app: &mut App, on: Entity, dx: f32) {
 }
 
 fn lift(app: &mut App, on: Entity) {
-    let end = PointerDragEnd {
-        entity: on,
-        pointer: pointer(),
-        button: PointerButton::Primary,
-        distance: Vec2::ZERO,
-    };
-    app.world_mut().trigger(end.clone());
-    app.world_mut().write_message(end);
+    end_drag(app, on);
     app.update();
-}
-
-fn frames(app: &mut App, count: usize) {
-    for _ in 0..count {
-        app.update();
-    }
 }
 
 fn pan(app: &App, carousel: Entity) -> f32 {
@@ -377,16 +329,7 @@ fn past_the_ends_it_resists_and_lights_the_edge() {
     assert!(committed(&app).is_empty());
 
     drag(&mut app, on, -300.0);
-    app.world_mut().trigger(PointerCancel {
-        entity: on,
-        pointer: pointer(),
-        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-    });
-    app.world_mut().write_message(PointerCancel {
-        entity: on,
-        pointer: pointer(),
-        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-    });
+    cancel(&mut app, on);
     frames(&mut app, 60);
     assert_eq!(
         (page(&app, carousel), pan(&app, carousel)),
