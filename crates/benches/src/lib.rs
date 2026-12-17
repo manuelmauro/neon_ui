@@ -68,14 +68,8 @@ impl Kit {
     pub fn ready(self) -> App {
         let mut app = self.app();
         match self {
-            Kit::Neon => {
-                use neon_ui::theme::{FONT, FONT_DISPLAY};
-                load_faces(&mut app, [FONT, FONT_DISPLAY]);
-            }
-            Kit::Pastel => {
-                use pastel_ui::theme::{FONT_BODY, FONT_FLOURISH, FONT_HAND};
-                load_faces(&mut app, [FONT_BODY, FONT_HAND, FONT_FLOURISH]);
-            }
+            Kit::Neon => load_faces(&mut app, neon_ui::theme::FACES),
+            Kit::Pastel => load_faces(&mut app, pastel_ui::theme::FACES),
         }
         app
     }
@@ -216,10 +210,8 @@ pub fn moments() -> Vec<Scenario<Moment>> {
 }
 
 /// Shows `scene` in `app` and lets it come to rest.
-pub fn showing(mut app: App, scene: impl Scene) -> App {
-    app.world_mut().commands().spawn_scene(scene);
-    frames(&mut app, SETTLE);
-    app
+pub fn showing(app: App, scene: impl Scene) -> App {
+    ui_testkit::showing(app, scene, SETTLE)
 }
 
 /// The face of the neon list's labels, for an app without the kit.
