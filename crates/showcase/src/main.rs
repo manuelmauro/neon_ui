@@ -7,6 +7,7 @@
 //! cargo run -p showcase -- neon
 //! cargo run -p showcase -- gallery
 //! cargo run -p showcase -- pastel --screenshot pastel.png
+//! cargo run --release -p showcase -- pastel --bench pastel.json
 //! ```
 //!
 //! On the web (`just web`), the page's query picks the screen
@@ -14,7 +15,9 @@
 //! Chrome, where a desktop without a display can't draw a window.
 //!
 //! With `--screenshot`, it saves the window once the fonts and patterns
-//! are in, and quits.
+//! are in, and quits. With `--bench`, it plays a scripted session as fast
+//! as it can draw, writes how long its frames took, and quits (see
+//! [`bench`]).
 
 use bevy::{
     camera::{ImageRenderTarget, RenderTarget},
@@ -27,6 +30,8 @@ use bevy::{
     window::WindowResolution,
 };
 use headless_ui::headless::stepper_self_update;
+
+mod bench;
 
 #[derive(Resource)]
 struct ScreenshotTo(Option<String>);
@@ -55,18 +60,23 @@ fn args() -> Vec<String> {
 }
 
 fn main() {
+    let started = bevy::platform::time::Instant::now();
     let args = args();
     let kit = args.get(1).cloned().unwrap_or_else(|| "pastel".into());
-    let screenshot = args
-        .iter()
-        .position(|a| a == "--screenshot")
-        .and_then(|i| args.get(i + 1).cloned());
+    let path_after = |flag: &str| {
+        let at = args.iter().position(|arg| arg == flag)?;
+        let path = args.get(at + 1).cloned();
+        Some(path.unwrap_or_else(|| panic!("{flag} needs a path to write to")))
+    };
+    let screenshot = path_after("--screenshot");
+    let bench = path_after("--bench");
+    let size = if bench.is_some() { bench::SIZE } else { SIZE };
 
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: format!("{kit} — showcase"),
-            resolution: WindowResolution::new(SIZE.0, SIZE.1),
+            resolution: WindowResolution::new(size.0, size.1),
             canvas: Some("#showcase".into()),
             // On the web, the page's size: a screenshot picks it.
             fit_canvas_to_parent: true,
@@ -99,6 +109,13 @@ fn main() {
                 commands.spawn_scene(screens::pastel::tea_party());
             }),
     };
+    if let Some(path) = bench {
+        app.add_plugins(bench::BenchPlugin {
+            screen: kit,
+            path,
+            started,
+        });
+    }
     app.run();
 }
 
