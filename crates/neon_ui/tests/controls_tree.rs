@@ -24,7 +24,7 @@ use neon_ui::{
 use support::Line;
 
 fn app() -> App {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
     support::load_fonts(&mut app);
     app
 }
@@ -173,7 +173,7 @@ fn pager_and_stepper_at_their_first() {
 fn the_focus_ring_shows_after_the_keyboard() {
     let mut app = app();
     tree_of(&mut app, bsn! { @NeonTextButton { @label: "PLAY" } });
-    let button = support::one::<Button>(&mut app);
+    let button = ui_testkit::one::<Button>(&mut app);
     app.world_mut()
         .resource_mut::<InputFocus>()
         .set(button, FocusCause::Navigated);

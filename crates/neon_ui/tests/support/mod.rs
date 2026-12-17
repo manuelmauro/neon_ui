@@ -1,6 +1,7 @@
 //! What the snapshot tests share, over `ui_testkit`'s apps on a fixed 60 fps
-//! clock and scripted drags: the kit's own apps, per-frame tables sampled down to the rows that matter,
-//! and one-line-an-entity trees of what layout made of a widget.
+//! clock and scripted drags: the kit's own apps, per-frame tables sampled
+//! down to the rows that matter, and one-line-an-entity trees of what layout
+//! made of a widget.
 //!
 //! Every snapshot is plain text, written the same each run: numbers to a
 //! fixed precision (never "-0"), no entity ids, no `Debug` dumps. Review a
@@ -23,8 +24,7 @@ use bevy::{
     scene::ScenePlugin,
     ui::{Checked, InteractionDisabled, Pressed},
 };
-#[allow(unused_imports)]
-pub use ui_testkit::*;
+use ui_testkit::{headless_app, load_faces, rect};
 
 /// `x` to `places` decimals, without a "-0".
 pub fn fixed(x: f32, places: usize) -> String {

@@ -18,7 +18,7 @@ use neon_ui::{
 use support::Line;
 
 fn app() -> App {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
     support::load_fonts(&mut app);
     app
 }
@@ -116,7 +116,7 @@ fn settings_narrow_and_wide() {
             app.update();
         }
         support::options_hold_their_labels(&mut app);
-        let setting = support::one::<NeonSetting>(&mut app);
+        let setting = ui_testkit::one::<NeonSetting>(&mut app);
         out.push_str(if wide { "\nwide:\n" } else { "narrow:\n" });
         out.push_str(&support::tree(&app, setting, &describe));
     }

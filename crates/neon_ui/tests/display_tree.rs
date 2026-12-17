@@ -16,7 +16,7 @@ use neon_ui::{
 use support::{Align::*, Column, Line, Row, fixed, hex};
 
 fn app() -> App {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
     support::load_fonts(&mut app);
     app
 }
@@ -52,9 +52,9 @@ fn row(frame: usize, cells: Vec<String>) -> Row {
 fn a_meter_over_its_values() {
     let mut app = app();
     show(&mut app, bsn! { @NeonMeter { @label: "SCORE" } });
-    let meter = support::one::<NeonMeter>(&mut app);
-    let fill = support::one::<BarFill>(&mut app);
-    let readout = support::one::<MeterReadout>(&mut app);
+    let meter = ui_testkit::one::<NeonMeter>(&mut app);
+    let fill = ui_testkit::one::<BarFill>(&mut app);
+    let readout = ui_testkit::one::<MeterReadout>(&mut app);
     let track = app.world().get::<ChildOf>(fill).unwrap().parent();
     let values = [
         Some(0.0),
@@ -84,8 +84,8 @@ fn a_meter_over_its_values() {
             i,
             vec![
                 value.map_or("none".to_owned(), |v| fixed(v, 3)),
-                fixed(support::rect(&app, track).width(), 1),
-                fixed(support::rect(&app, fill).width(), 1),
+                fixed(ui_testkit::rect(&app, track).width(), 1),
+                fixed(ui_testkit::rect(&app, fill).width(), 1),
                 text,
             ],
         ));
@@ -100,7 +100,7 @@ fn a_meter_over_its_values() {
 fn dots_follow_a_position() {
     let mut app = app();
     show(&mut app, bsn! { @NeonDots { @count: 3 } });
-    let row_entity = support::one::<NeonDots>(&mut app);
+    let row_entity = ui_testkit::one::<NeonDots>(&mut app);
     let mut dots = ui_testkit::all::<With<Dot>>(&mut app);
     dots.sort_by_key(|&d| app.world().get::<Dot>(d).unwrap().index);
     let columns = [
@@ -121,7 +121,7 @@ fn dots_follow_a_position() {
         app.update();
         let mut cells = vec![fixed(at, 2)];
         for &dot in &dots {
-            let r = support::rect(&app, dot);
+            let r = ui_testkit::rect(&app, dot);
             let color = app.world().get::<BackgroundColor>(dot).unwrap().0;
             cells.push(format!(
                 "x{} w{} {}",
@@ -177,13 +177,13 @@ fn a_table_and_its_columns() {
     let mut app = app();
     let shown = table.clone();
     show(&mut app, bsn! { shown Children [ {full} ] });
-    let entity = support::one::<NeonTable>(&mut app);
+    let entity = ui_testkit::one::<NeonTable>(&mut app);
     let mut out = support::tree(&app, entity, &describe);
     let mut app = self::app();
     let empty = table.rows(Vec::new());
     let shown = table.clone();
     show(&mut app, bsn! { shown Children [ {empty} ] });
-    let entity = support::one::<NeonTable>(&mut app);
+    let entity = ui_testkit::one::<NeonTable>(&mut app);
     out.push_str("\nempty:\n");
     out.push_str(&support::tree(&app, entity, &describe));
     insta::assert_snapshot!(out);
@@ -199,7 +199,7 @@ fn stat_tiles() {
             &mut app,
             bsn! { @NeonStat { @caption: "ROUND", @caption_above: above } NeonStat { value: "3/24" } },
         );
-        let stat = support::one::<NeonStat>(&mut app);
+        let stat = ui_testkit::one::<NeonStat>(&mut app);
         out.push_str(&support::tree(&app, stat, &describe));
     }
     insta::assert_snapshot!(out);

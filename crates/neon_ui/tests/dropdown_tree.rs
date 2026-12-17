@@ -14,7 +14,7 @@ use neon_ui::{
 use support::{Align::*, Column, Line, Row, fixed};
 
 fn app() -> App {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
     support::load_fonts(&mut app);
     app
 }
@@ -39,7 +39,7 @@ fn screen(app: &mut App, options: usize, top: f32) -> Entity {
     for _ in 0..3 {
         app.update();
     }
-    support::one::<NeonDropdown>(app)
+    ui_testkit::one::<NeonDropdown>(app)
 }
 
 fn describe(app: &App, e: bevy::ecs::world::EntityRef) -> Option<Line> {
@@ -91,7 +91,7 @@ fn the_dropdown_closed_and_open() {
     for _ in 0..6 {
         app.update();
     }
-    let layer = support::one::<PopupOf>(&mut app);
+    let layer = ui_testkit::one::<PopupOf>(&mut app);
     out.push_str(&format!(
         "\nopen:\n{}{}",
         support::tree(&app, dropdown, &describe),
@@ -111,8 +111,8 @@ fn a_tall_popup_low_on_the_screen() {
     for _ in 0..6 {
         app.update();
     }
-    let layer = support::one::<PopupOf>(&mut app);
-    let popup = support::one::<DropdownPopup>(&mut app);
+    let layer = ui_testkit::one::<PopupOf>(&mut app);
+    let popup = ui_testkit::one::<DropdownPopup>(&mut app);
     // Only the frame and its list, not every row.
     let shallow = |app: &App, e: bevy::ecs::world::EntityRef| {
         let line = describe(app, e)?;
@@ -174,7 +174,7 @@ fn the_popup_opens_frame_by_frame() {
         let (popup, scroll) = match popup {
             None => ("-".to_owned(), "-".to_owned()),
             Some((e, visibility, y)) => {
-                let at = support::rect(&app, e);
+                let at = ui_testkit::rect(&app, e);
                 let shown = if visibility == Visibility::Hidden {
                     "hidden"
                 } else {

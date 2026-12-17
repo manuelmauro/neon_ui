@@ -20,7 +20,8 @@ use neon_ui::{
     overscroll::{Edge, Overscroll},
     scroll::DRAG_SLOP,
 };
-use support::{Align::*, Column, DT, Row, fixed};
+use support::{Align::*, Column, Row, fixed};
+use ui_testkit::DT;
 
 /// The carousel's width, in dp.
 const WIDTH: f32 = 400.0;
@@ -29,7 +30,7 @@ const WIDTH: f32 = 400.0;
 const SETTLE_LIMIT: usize = 120;
 
 fn app() -> App {
-    let mut app = support::headless_app();
+    let mut app = ui_testkit::headless_app();
     app.add_plugins(HeadlessPlugin);
     app
 }
@@ -147,7 +148,7 @@ fn trace(app: &mut App, carousel: Entity, steps: &[Step], every: usize) -> Strin
             Slide { dx, frames } => {
                 let each = dx / frames as f32;
                 for _ in 0..frames {
-                    support::drag(app, carousel, Vec2::new(each, 0.0));
+                    ui_testkit::drag(app, carousel, Vec2::new(each, 0.0));
                     record(app, format!("move {}", fixed(each, 1)), &mut rows);
                 }
             }
@@ -157,7 +158,7 @@ fn trace(app: &mut App, carousel: Entity, steps: &[Step], every: usize) -> Strin
                 }
             }
             Lift => {
-                support::end_drag(app, carousel);
+                ui_testkit::end_drag(app, carousel);
                 record(app, "lift".to_owned(), &mut rows);
             }
             Settle => {
@@ -440,12 +441,12 @@ fn a_flick_takes_the_focus_along() {
             1 => -DRAG_SLOP,
             2..=5 => -10.0,
             6 => {
-                support::end_drag(app, carousel);
+                ui_testkit::end_drag(app, carousel);
                 return Some("lift".to_owned());
             }
             _ => return None,
         };
-        support::drag(app, carousel, Vec2::new(dx, 0.0));
+        ui_testkit::drag(app, carousel, Vec2::new(dx, 0.0));
         Some(format!("move {}", fixed(dx, 1)))
     });
     insta::assert_snapshot!(snapshot);
