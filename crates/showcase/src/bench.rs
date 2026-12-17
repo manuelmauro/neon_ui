@@ -226,6 +226,7 @@ fn add_session(app: &mut App, screen: &'static str, path: String, started: Insta
             started,
             frame: None,
             second_update: None,
+            finished: false,
             button: None,
             hidden: false,
             covered: false,
@@ -265,6 +266,8 @@ struct Session {
     /// started and laid the screen out by then, but the first picture may
     /// not be drawn yet, nor its pipelines compiled.
     second_update: Option<Instant>,
+    /// Whether [`finish`] was through with it.
+    finished: bool,
     /// What the button tapped says.
     button: Option<String>,
     /// Whether the window is covered now, as far as the system told.
@@ -551,7 +554,7 @@ fn memory_mib() -> Option<f64> {
 /// Writes what the session came to once it is over, and quits: with an
 /// error if its times are no good.
 fn finish(
-    session: Res<Session>,
+    mut session: ResMut<Session>,
     window: Single<&Window, With<PrimaryWindow>>,
     dropdowns: Query<(), With<Dropdown>>,
     mut exit: MessageWriter<AppExit>,
@@ -559,6 +562,7 @@ fn finish(
     if session.step() != Step::Over {
         return;
     }
+    session.finished = true;
     let mut faults = Vec::new();
     if session.covered {
         faults.push("the window was covered".to_owned());
@@ -609,7 +613,7 @@ fn finish(
 /// Quitting before the session is over, as closing the window does, leaves
 /// no report: that is an error, not a success.
 fn refuse_early_exit(session: Res<Session>, mut exits: ResMut<Messages<AppExit>>) {
-    if session.step() != Step::Over && !exits.is_empty() {
+    if !session.finished && !exits.is_empty() {
         error!("quit before the session was over: nothing is written");
         exits.write(AppExit::error());
     }
@@ -630,7 +634,7 @@ mod tests {
         overscroll::{Edge, Overscroll},
         scroll::ScrollDrag,
     };
-    use ui_testkit::{DT, frames, layout_app, load_faces};
+    use ui_testkit::{DT, frames, layout_app, load_faces, one};
 
     use super::*;
     use crate::Screen;
@@ -799,6 +803,17 @@ mod tests {
         step(&mut app);
         assert_eq!(app.should_exit(), Some(AppExit::error()));
         assert!(!std::path::Path::new(&path).exists());
+
+        // Even in the frame the session ends in, whose window is gone.
+        let mut app = playing(Screen::Neon, &path);
+        frames(&mut app, 2);
+        app.world_mut().resource_mut::<Clock>().0 += Duration::from_secs(60);
+        let window = one::<PrimaryWindow>(&mut app);
+        app.world_mut().despawn(window);
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+        assert_eq!(app.world().resource::<Session>().step(), Step::Over);
+        assert_eq!(app.should_exit(), Some(AppExit::error()));
     }
 
     /// The report of a run before is gone once the next one starts, and a
