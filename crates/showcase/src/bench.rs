@@ -29,7 +29,7 @@ use headless_ui::{
     scroll::{DRAG_SLOP, HeldByScroll, Scroll},
 };
 use serde_json::{Value, json};
-use std::{f64::consts::TAU, time::Instant};
+use std::{f64::consts::TAU, ops::RangeInclusive, time::Instant};
 
 /// The window's size, in dp: short enough for every screen to have more
 /// than [`LEAD`] and [`STROKE`] to scroll, or the finger would pull on its
@@ -92,14 +92,22 @@ impl Phase {
         }
     }
 
-    /// What [`end_frame`] counts in the phase, as the report names it; none
-    /// for the one that does nothing.
-    fn counts(self) -> Option<&'static str> {
+    /// What [`end_frame`] counts in the phase, as the report names it, and
+    /// how much of it the script comes to; none for the phase that does
+    /// nothing.
+    fn due(self) -> Option<(&'static str, RangeInclusive<f64>)> {
+        let beats = PHASE / (2.0 * BEAT);
         match self {
             Phase::Idle => None,
-            Phase::Scroll => Some("scrolled_dp"),
-            Phase::Press => Some("presses_shown"),
-            Phase::Dropdown => Some("popups_shown"),
+            Phase::Scroll => {
+                // A slow machine draws no frame at the very turn of a
+                // stroke, and some of the lead is lost to the slop. The
+                // content never goes further than the finger.
+                let strokes = 2.0 * STROKE * STROKES;
+                Some(("scrolled_dp", 0.95 * strokes..=strokes + LEAD))
+            }
+            Phase::Press => Some(("presses_shown", beats..=beats)),
+            Phase::Dropdown => Some(("popups_shown", beats..=beats)),
         }
     }
 }
@@ -248,32 +256,40 @@ struct Measured {
     frames: Vec<f64>,
     /// How long the app's update took in each of them.
     updates: Vec<f64>,
-    /// How much of what it [counts](Phase::counts) was seen.
+    /// How much of what is [due](Phase::due) in it was seen.
     count: f64,
 }
 
 impl Measured {
     /// What the report says of `phase`.
-    ///
-    /// # Errors
-    ///
-    /// If it did not do what it is named after: its times are those of some
-    /// other phase.
-    fn report(&self, phase: Phase) -> Result<Value, String> {
+    fn report(&self, phase: Phase) -> Value {
         let mut report = json!({
             "frame": summary(self.frames.clone()),
             "update": summary(self.updates.clone()),
         });
-        if let Some(counted) = phase.counts() {
-            report[counted] = json!(self.count.round());
-            if self.count == 0.0 {
-                return Err(format!("{}: no {counted}", phase.name()));
-            }
+        if let Some((counted, _)) = phase.due() {
+            report[counted] = json!((self.count * 10.0).round() / 10.0);
         }
+        report
+    }
+
+    /// Why the times of `phase` are not to be trusted, if they aren't: it
+    /// had none, or did less or more than its script, so that they are
+    /// partly those of some other phase.
+    fn fault(&self, phase: Phase) -> Option<String> {
+        let name = phase.name();
         if self.frames.is_empty() {
-            return Err(format!("{}: no frames", phase.name()));
+            return Some(format!("{name}: no frames"));
         }
-        Ok(report)
+        let (counted, due) = phase.due()?;
+        if due.contains(&self.count) {
+            return None;
+        }
+        let (least, most) = due.into_inner();
+        Some(format!(
+            "{name}: {counted} came to {:.1}, not {least:.0} to {most:.0}",
+            self.count
+        ))
     }
 }
 
@@ -498,15 +514,12 @@ fn finish(
         if phase == Phase::Dropdown && dropdowns.is_empty() {
             continue;
         }
-        match measured.report(phase) {
-            Ok(mut report) => {
-                if phase == Phase::Press {
-                    report["button"] = json!(session.button);
-                }
-                phases.insert(phase.name().to_owned(), report);
-            }
-            Err(fault) => faults.push(fault),
+        let mut report = measured.report(phase);
+        if phase == Phase::Press {
+            report["button"] = json!(session.button);
         }
+        phases.insert(phase.name().to_owned(), report);
+        faults.extend(measured.fault(phase));
     }
     let first_frame = session
         .first_frame
@@ -534,7 +547,10 @@ fn finish(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
 
     use bevy::{ecs::message::MessageCursor, picking::events::PointerClick};
     use headless_ui::{
@@ -573,16 +589,18 @@ mod tests {
         app.update();
     }
 
-    /// A path of this test's own to write a report to.
-    fn report_path(test: &str) -> String {
-        let file = format!("showcase-{}-{test}.json", std::process::id());
+    /// A path no other run writes its report to.
+    fn report_path() -> String {
+        static RUNS: AtomicUsize = AtomicUsize::new(0);
+        let run = RUNS.fetch_add(1, Ordering::Relaxed);
+        let file = format!("showcase-{}-{run}.json", std::process::id());
         std::env::temp_dir().join(file).display().to_string()
     }
 
     /// Runs the session until the app quits, `look`ing at each frame, and
     /// returns how it quit and what it wrote.
     fn run(screen: Screen, mut look: impl FnMut(&mut App, Step)) -> (AppExit, Value) {
-        let path = report_path(screen.name());
+        let path = report_path();
         let mut app = playing(screen, &path);
         let exit = loop {
             step(&mut app);
@@ -792,23 +810,37 @@ mod tests {
         assert_eq!(super::summary(Vec::new()), Value::Null);
     }
 
-    /// A phase that did nothing it is named after is a fault, not a number;
-    /// the idle one has nothing to show for itself.
+    /// A phase that did less than its script, or more, is a fault, and its
+    /// times are still reported; the idle one has nothing to show.
+    ///
+    /// Wrong answer: taking anything but nothing for enough.
     #[test]
-    fn a_phase_that_did_nothing_is_a_fault() {
+    fn a_phase_that_strays_from_its_script_is_a_fault() {
         let measured = |count| Measured {
             frames: vec![2.0],
             updates: vec![1.0],
             count,
         };
-        assert!(measured(0.0).report(Phase::Idle).is_ok());
-        let scrolled = measured(120.4).report(Phase::Scroll).unwrap();
-        assert_eq!(scrolled["scrolled_dp"], 120.0);
-        assert_eq!(scrolled["frame"]["p50_ms"], 2.0);
-        assert_eq!(scrolled["update"]["p50_ms"], 1.0);
-        let fault = measured(0.0).report(Phase::Scroll);
-        assert_eq!(fault, Err("scroll: no scrolled_dp".to_owned()));
-        let never = Measured::default().report(Phase::Idle);
-        assert_eq!(never, Err("idle: no frames".to_owned()));
+        let faulty = |phase, counts: &[f64]| -> Vec<bool> {
+            let fault = |&count| measured(count).fault(phase).is_some();
+            counts.iter().map(fault).collect()
+        };
+        assert_eq!(faulty(Phase::Idle, &[0.0]), [false]);
+        for phase in [Phase::Press, Phase::Dropdown] {
+            let faults = faulty(phase, &[0.0, 1.0, 3.0, 4.0, 5.0]);
+            assert_eq!(faults, [true, true, true, false, true], "{phase:?}");
+        }
+        let faults = faulty(Phase::Scroll, &[0.0, 0.3, 450.0, 460.0, 500.0, 510.0]);
+        assert_eq!(faults, [true, true, true, false, false, true]);
+
+        let short = measured(120.44);
+        let fault = "scroll: scrolled_dp came to 120.4, not 456 to 504";
+        assert_eq!(short.fault(Phase::Scroll).as_deref(), Some(fault));
+        let report = short.report(Phase::Scroll);
+        assert_eq!(report["scrolled_dp"], 120.4);
+        assert_eq!(report["frame"]["p50_ms"], 2.0);
+        assert_eq!(report["update"]["p50_ms"], 1.0);
+        let never = Measured::default().fault(Phase::Idle);
+        assert_eq!(never.as_deref(), Some("idle: no frames"));
     }
 }
