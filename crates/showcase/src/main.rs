@@ -19,12 +19,15 @@
 //! as it can draw, writes how long its frames took, and quits (see
 //! [`bench`]).
 
+use std::{error::Error, io::Cursor, path::Path};
+
 use bevy::{
     camera::{ImageRenderTarget, RenderTarget},
+    image::ImageFormat,
     prelude::*,
     render::{
         render_resource::TextureFormat,
-        view::screenshot::{Screenshot, save_to_disk},
+        view::screenshot::{Screenshot, ScreenshotCaptured},
     },
     ui::IsDefaultUiCamera,
     ui_widgets::checkbox_self_update,
@@ -154,6 +157,12 @@ fn main() -> AppExit {
         eprintln!("{path}: {error}");
         return AppExit::error();
     }
+    if let Mode::Screenshot(path) = &mode
+        && let Err(error) = clear_picture(path)
+    {
+        eprintln!("{path}: {error}");
+        return AppExit::error();
+    }
     let size = match &mode {
         #[cfg(not(target_arch = "wasm32"))]
         Mode::Bench(_) => bench::SIZE,
@@ -244,32 +253,77 @@ fn spawn_camera(
     commands.spawn((Camera2d, IsDefaultUiCamera, target));
 }
 
-/// Saves the picture once it has drawn for a while (shaders compiled,
-/// fonts and images in), and quits once the picture is on disk.
+/// Takes the picture once the screen has drawn for a while (shaders
+/// compiled, fonts and images in).
 fn take_screenshot(
-    to: Res<ScreenshotTo>,
     // The camera's own target: Bevy takes the same image at another scale
     // for another target, which nothing is drawn into.
     target: Single<&RenderTarget, With<IsDefaultUiCamera>>,
     time: Res<Time>,
     mut frames: Local<u32>,
     mut commands: Commands,
-    mut exit: MessageWriter<AppExit>,
 ) {
     *frames += 1;
     if *frames == SETTLE {
         info!("screenshot at {:.1}s", time.elapsed_secs());
         commands
             .spawn(Screenshot(target.clone()))
-            .observe(save_to_disk(to.0.clone()));
+            .observe(finish_screenshot);
     }
-    if *frames > SETTLE + 60 && std::path::Path::new(&to.0).exists() {
-        exit.write(AppExit::Success);
-    }
+}
+
+/// Saves the picture taken, and quits: with an error if it can't be saved.
+fn finish_screenshot(
+    captured: On<ScreenshotCaptured>,
+    to: Res<ScreenshotTo>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    exit.write(match save_picture(&captured.image, &to.0) {
+        Ok(()) => AppExit::Success,
+        Err(error) => {
+            error!("{}: {error}", to.0);
+            AppExit::error()
+        }
+    });
+}
+
+/// Makes sure a picture can be saved to `path`, by saving a small one, and
+/// that none is there: one left from an earlier run could be taken for this
+/// one's.
+///
+/// # Errors
+///
+/// If a picture can't be saved to `path`.
+fn clear_picture(path: &str) -> Result<(), Box<dyn Error>> {
+    save_picture(&Image::default(), path)?;
+    Ok(std::fs::remove_file(path)?)
+}
+
+/// Saves `image` to `path`, in the format its extension names.
+///
+/// Bevy's own `save_to_disk` only logs what goes wrong, and leaves an empty
+/// file where it has no encoder for the format.
+///
+/// # Errors
+///
+/// If there is no such format, or `path` can't be written to.
+fn save_picture(image: &Image, path: &str) -> Result<(), Box<dyn Error>> {
+    let format = Path::new(path)
+        .extension()
+        .and_then(|extension| ImageFormat::from_extension(extension.to_str()?))
+        .and_then(|format| format.as_image_crate_format())
+        .ok_or("no picture can be written in that format: try .png")?;
+    let mut bytes = Cursor::new(Vec::new());
+    // Without the alpha, which isn't how see-through the screen is.
+    let picture = image.clone().try_into_dynamic()?.to_rgb8();
+    picture.write_to(&mut bytes, format)?;
+    Ok(std::fs::write(path, bytes.into_inner())?)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use bevy::{ecs::system::RunSystemOnce, ui::DefaultUiCamera, window::WindowRef};
 
     use super::*;
@@ -385,6 +439,70 @@ mod tests {
         let images = app.world().resource::<Assets<Image>>();
         let size = images.get(&picture.handle).unwrap().size();
         assert_eq!(size, UVec2::new(824, 1800));
+    }
+
+    /// A path in a new directory of its own, for a file of this `name`.
+    fn new_path(name: &str) -> String {
+        static PATHS: AtomicUsize = AtomicUsize::new(0);
+        let n = PATHS.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("showcase-picture-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(name).display().to_string()
+    }
+
+    /// Has an app asked for a screenshot at `path` take it, as the renderer
+    /// hands it over, and returns how it quits.
+    fn capture(path: &str) -> Option<AppExit> {
+        let mut app = camera_app(&Mode::Screenshot(path.to_owned()));
+        assert_eq!(settle(&mut app).len(), 1);
+        let world = app.world_mut();
+        let entity = world
+            .query_filtered::<Entity, With<Screenshot>>()
+            .single(world)
+            .unwrap();
+        let image = Image::default();
+        world.trigger(ScreenshotCaptured { entity, image });
+        app.update();
+        app.should_exit()
+    }
+
+    /// Wrong answer: waiting for a file to be there, which quits as if all
+    /// were well on an empty one or an earlier one, and never without one.
+    #[test]
+    fn it_quits_as_the_picture_was_saved_or_not() {
+        let path = new_path("out.png");
+        assert_eq!(capture(&path), Some(AppExit::Success));
+        assert!(std::fs::metadata(&path).unwrap().len() > 0);
+
+        let nowhere = format!("{path}/in/no/directory.png");
+        assert_eq!(capture(&nowhere), Some(AppExit::error()));
+    }
+
+    /// An earlier picture is gone once the next one is asked for, and what
+    /// can't be saved is known before the screen is drawn.
+    #[test]
+    fn a_picture_starts_without_an_earlier_one() {
+        let path = new_path("out.png");
+        std::fs::write(&path, "the picture before").unwrap();
+        assert!(clear_picture(&path).is_ok());
+        assert!(!Path::new(&path).exists());
+        assert!(clear_picture(&path).is_ok(), "nothing to remove");
+        assert!(clear_picture(&format!("{path}/in/no/directory.png")).is_err());
+    }
+
+    /// Bevy is built without an encoder for JPEG, and there is no telling
+    /// what to write to a path that doesn't say. What is there isn't ours
+    /// then: it stays as it was.
+    #[test]
+    fn a_path_of_no_known_format_is_refused_and_left_alone() {
+        for name in ["out.jpg", "out.txt", "out"] {
+            let path = new_path(name);
+            assert!(clear_picture(&path).is_err(), "{name}");
+            assert!(!Path::new(&path).exists(), "{name}");
+            std::fs::write(&path, "something else").unwrap();
+            assert!(clear_picture(&path).is_err(), "{name}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"something else", "{name}");
+        }
     }
 
     /// A screen that is only shown is drawn into the window, and no picture
