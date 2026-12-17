@@ -327,15 +327,56 @@ mod tests {
         assert_eq!(o.glow(Edge::Right), 0.0);
     }
 
+    /// Each glow is a box of its own along its edge, out of the flow.
     #[test]
     fn the_glow_lies_along_its_edge() {
         let corner = Vec2::new(10.0, 20.0);
         let size = Vec2::new(300.0, 200.0);
-        let right = glow_node(Edge::Right, corner, size);
-        assert_eq!(right.left, px(10.0 + 300.0 - GLOW_DEPTH));
-        assert_eq!((right.width, right.height), (px(GLOW_DEPTH), px(200.0)));
-        let bottom = glow_node(Edge::Bottom, corner, size);
-        assert_eq!(bottom.top, px(20.0 + 200.0 - GLOW_DEPTH));
-        assert_eq!(bottom.width, px(300.0));
+        for (edge, left, top, width, height) in [
+            (Edge::Left, 10.0, 20.0, 32.0, 200.0),
+            (Edge::Top, 10.0, 20.0, 300.0, 32.0),
+            (Edge::Right, 278.0, 20.0, 32.0, 200.0),
+            (Edge::Bottom, 10.0, 188.0, 300.0, 32.0),
+        ] {
+            let along = Node {
+                position_type: PositionType::Absolute,
+                left: px(left),
+                top: px(top),
+                width: px(width),
+                height: px(height),
+                ..default()
+            };
+            assert_eq!(glow_node(edge, corner, size), along, "{edge:?}");
+        }
+    }
+
+    /// The light is brightest at the middle of its edge, and is out where
+    /// its box ends: at its depth into the area, and at the edge's ends.
+    ///
+    /// Wrong answers: a gradient centred on the box, as Bevy's is unless
+    /// told, and one whose radii are the whole box's, cut off at its ends.
+    #[test]
+    fn the_glow_shines_from_the_middle_of_its_edge() {
+        let color = Color::srgb(0.2, 0.4, 0.6);
+        // Half lit, so a glow that ignores how lit it is shows.
+        let stops = [(0.45, 0), (0.175, 40), (0.0, 100)]
+            .map(|(alpha, at)| ColorStop::new(color.with_alpha(alpha), percent(at)));
+        for (edge, width, height, position, rx, ry) in [
+            (Edge::Left, 32.0, 200.0, UiPosition::LEFT, 32.0, 100.0),
+            (Edge::Top, 300.0, 32.0, UiPosition::TOP, 150.0, 32.0),
+            (Edge::Right, 32.0, 200.0, UiPosition::RIGHT, 32.0, 100.0),
+            (Edge::Bottom, 300.0, 32.0, UiPosition::BOTTOM, 150.0, 32.0),
+        ] {
+            let light = RadialGradient::new(
+                position,
+                RadialGradientShape::Ellipse(px(rx), px(ry)),
+                stops.to_vec(),
+            );
+            assert_eq!(
+                glow_gradient(edge, color, 0.5, width, height),
+                light.into(),
+                "{edge:?}"
+            );
+        }
     }
 }
