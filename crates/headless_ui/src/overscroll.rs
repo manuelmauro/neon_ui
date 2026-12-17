@@ -327,16 +327,27 @@ mod tests {
         assert_eq!(o.glow(Edge::Right), 0.0);
     }
 
-    /// Each glow is a box of its own along its edge, out of the flow.
+    /// Each glow is a box of its own along its edge, out of the flow. In an
+    /// area too short or too narrow for two whole glows, those of opposite
+    /// edges meet in the middle.
+    ///
+    /// Wrong answer: a glow as deep whatever the area, which would lie over
+    /// the one across from it, or reach out of the area.
     #[test]
     fn the_glow_lies_along_its_edge() {
         let corner = Vec2::new(10.0, 20.0);
-        let size = Vec2::new(300.0, 200.0);
-        for (edge, left, top, width, height) in [
-            (Edge::Left, 10.0, 20.0, 32.0, 200.0),
-            (Edge::Top, 10.0, 20.0, 300.0, 32.0),
-            (Edge::Right, 278.0, 20.0, 32.0, 200.0),
-            (Edge::Bottom, 10.0, 188.0, 300.0, 32.0),
+        let roomy = Vec2::new(300.0, 200.0);
+        let short = Vec2::new(300.0, 40.0);
+        let narrow = Vec2::new(40.0, 200.0);
+        for (size, edge, left, top, width, height) in [
+            (roomy, Edge::Left, 10.0, 20.0, 32.0, 200.0),
+            (roomy, Edge::Top, 10.0, 20.0, 300.0, 32.0),
+            (roomy, Edge::Right, 278.0, 20.0, 32.0, 200.0),
+            (roomy, Edge::Bottom, 10.0, 188.0, 300.0, 32.0),
+            (short, Edge::Top, 10.0, 20.0, 300.0, 20.0),
+            (short, Edge::Bottom, 10.0, 40.0, 300.0, 20.0),
+            (narrow, Edge::Left, 10.0, 20.0, 20.0, 200.0),
+            (narrow, Edge::Right, 30.0, 20.0, 20.0, 200.0),
         ] {
             let along = Node {
                 position_type: PositionType::Absolute,
@@ -346,7 +357,7 @@ mod tests {
                 height: px(height),
                 ..default()
             };
-            assert_eq!(glow_node(edge, corner, size), along, "{edge:?}");
+            assert_eq!(glow_node(edge, corner, size), along, "{edge:?} of {size}");
         }
     }
 
