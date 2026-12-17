@@ -1,5 +1,5 @@
-//! The overscroll glow under Bevy's real UI layout, at scale 2: where it
-//! lands on the screen, and when it goes.
+//! The overscroll glow under Bevy's real UI layout: where it lands on the
+//! screen, which camera draws it, and when it goes.
 
 mod support;
 
@@ -13,8 +13,8 @@ use neon_ui::{
     overscroll::{Edge, Overscroll},
 };
 
-/// An app with an area 200 × 120 dp at (30, 50), held 80 dp past `edge`,
-/// and its glow laid out.
+/// An app at scale 2 with an area 200 × 120 dp at (30, 50), held 80 dp past
+/// `edge`, and its glow laid out.
 fn pulled(edge: Edge) -> (App, Entity) {
     let mut app = support::layout_app(400, 300, NeonUiPlugin);
     let area = spawn_pulled(&mut app, edge);
