@@ -8,7 +8,7 @@ use bevy::{
     input_focus::{AcquireFocus, FocusCause, FocusedInput, InputFocus, InputFocusVisible},
     picking::{Pickable, events::PointerPress},
     prelude::*,
-    ui::{ComputedUiTargetCamera, InteractionDisabled, UiSystems},
+    ui::{InteractionDisabled, UiSystems},
     ui_widgets::{Activate, ValueChange},
 };
 
@@ -490,7 +490,7 @@ fn popup_keys(
     }
 }
 
-/// The dropdowns, with their popups, lock and camera.
+/// The dropdowns, with their popups and lock.
 type DropdownsWithPopups<'w, 's> = Query<
     'w,
     's,
@@ -499,7 +499,6 @@ type DropdownsWithPopups<'w, 's> = Query<
         &'static mut Dropdown,
         Option<&'static Popups>,
         Has<InteractionDisabled>,
-        Option<&'static ComputedUiTargetCamera>,
     ),
 >;
 
@@ -531,10 +530,9 @@ fn is_shown(entity: Entity, nodes: &Shown, parents: &Query<&ChildOf>) -> bool {
     visible.unwrap_or(true)
 }
 
-/// What [`sync_popups`] reads of the open popups: their camera, their
-/// options and whether focus is on something still there.
+/// What [`sync_popups`] reads of the open popups: their options and
+/// whether focus is on something still there.
 type PopupParts<'w, 's> = (
-    Query<'w, 's, Option<&'static UiTargetCamera>, With<DropdownLayer>>,
     Query<'w, 's, &'static Children>,
     Query<'w, 's, (&'static DropdownOption, Has<SelectedOption>)>,
     Query<'w, 's, ()>,
@@ -542,8 +540,9 @@ type PopupParts<'w, 's> = (
 
 /// Opens or closes each dropdown's popup as its state asks. A locked or
 /// hidden dropdown closes. Focus inside a popup that closes goes back to
-/// its dropdown. An open popup follows its dropdown in place: its camera,
-/// its selected option, and focus, if it was on an option that went.
+/// its dropdown. An open popup follows its dropdown in place: its selected
+/// option, and focus, if it was on an option that went. (It follows its
+/// dropdown's camera as every popup does.)
 fn sync_popups(
     mut dropdowns: DropdownsWithPopups,
     (nodes, parents, layers, tree): (
@@ -552,11 +551,11 @@ fn sync_popups(
         Query<(), With<DropdownLayer>>,
         UiTree,
     ),
-    (cameras, children, options, alive): PopupParts,
+    (children, options, alive): PopupParts,
     mut focus: ResMut<InputFocus>,
     mut commands: Commands,
 ) {
-    for (entity, mut dropdown, popups, locked, camera) in &mut dropdowns {
+    for (entity, mut dropdown, popups, locked) in &mut dropdowns {
         if dropdown.open && (locked || !is_shown(entity, &nodes, &parents)) {
             dropdown.open = false;
         }
@@ -576,22 +575,12 @@ fn sync_popups(
             }
             continue;
         }
-        let camera = camera.and_then(ComputedUiTargetCamera::get);
         if shown().next().is_none() {
             let selected = dropdown.selected;
-            commands.queue(move |world: &mut World| open_popup(world, entity, selected, camera));
+            commands.queue(move |world: &mut World| open_popup(world, entity, selected));
             continue;
         }
         for layer in shown() {
-            // Worked out after it opened, or moved since.
-            if let Ok(drawn_by) = cameras.get(layer)
-                && drawn_by.map(|c| c.0) != camera
-            {
-                match camera {
-                    Some(camera) => commands.entity(layer).insert(UiTargetCamera(camera)),
-                    None => commands.entity(layer).remove::<UiTargetCamera>(),
-                };
-            }
             for row in children.iter_descendants(layer) {
                 let Ok((option, marked)) = options.get(row) else {
                     continue;
@@ -618,7 +607,7 @@ fn sync_popups(
 
 /// Spawns the popup of `dropdown`, its option `selected` selected, has the
 /// look fill it, and moves focus into it.
-fn open_popup(world: &mut World, dropdown: Entity, selected: usize, camera: Option<Entity>) {
+fn open_popup(world: &mut World, dropdown: Entity, selected: usize) {
     if world.get_entity(dropdown).is_err() {
         return;
     }
@@ -637,9 +626,6 @@ fn open_popup(world: &mut World, dropdown: Entity, selected: usize, camera: Opti
         GlobalZIndex(DROPDOWN_Z),
         PopupOf(dropdown),
     ));
-    if let Some(camera) = camera {
-        layer.insert(UiTargetCamera(camera));
-    }
     layer
         .observe(close_on_outside_press)
         .observe(keep_focus_in_popup)

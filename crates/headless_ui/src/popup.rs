@@ -11,14 +11,22 @@
 //! the popups of what is under it, and makes them inert, as it does what
 //! is under it in the tree. And a popup goes with its owner.
 
-use bevy::{ecs::system::SystemParam, prelude::*};
+use bevy::{
+    ecs::system::SystemParam,
+    prelude::*,
+    ui::{ComputedUiTargetCamera, UiSystems},
+};
 
 /// A popup of the node it names: a UI root of its own, drawn for that
-/// node, its owner, and under it for what lies under a node (see the
-/// [module](self)). It is despawned with its owner. Given a parent too, it
+/// node, its owner, by its owner's UI camera, and under it for what lies
+/// under a node (see the [module](self)). It is despawned with its owner. Given a parent too, it
 /// is no root: Bevy lays it out, draws it and sends its input in that
 /// parent, and it is under that parent for the kit as well, its owner
 /// only despawning it.
+///
+/// Bevy's visibility doesn't reach a popup that is a root from its owner:
+/// what spawns one closes or hides it while its owner is hidden, as a
+/// [`Dropdown`](crate::headless::Dropdown) closes.
 ///
 /// A node can't be its own popup's owner, nor be under it: a `PopupOf`
 /// naming what is under the popup is taken off as it is put on, with a
@@ -42,7 +50,8 @@ impl Plugin for PopupPlugin {
         if app.is_plugin_added::<PopupPlugin>() {
             return;
         }
-        app.add_observer(refuse_loop);
+        app.add_observer(refuse_loop)
+            .add_systems(PostUpdate, follow_owners_cameras.before(UiSystems::Prepare));
     }
 
     fn is_unique(&self) -> bool {
@@ -69,6 +78,27 @@ fn refuse_loop(insert: On<Insert<PopupOf>>, tree: UiTree, mut commands: Commands
              the PopupOf has been removed"
         );
         commands.entity(entity).remove::<PopupOf>();
+    }
+}
+
+/// Has each popup that is a root drawn by its owner's UI camera, as a
+/// child is drawn by its parent's: its `UiTargetCamera` follows the
+/// camera worked out for the owner. Before the UI's own cameras are worked
+/// out, from the owner's of the frame before, so one opened in `Update`
+/// is drawn by it from its first frame.
+fn follow_owners_cameras(
+    popups: Query<(Entity, &PopupOf, Option<&UiTargetCamera>), Without<ChildOf>>,
+    owners: Query<&ComputedUiTargetCamera>,
+    mut commands: Commands,
+) {
+    for (popup, &PopupOf(owner), drawn_by) in &popups {
+        let camera = owners.get(owner).ok().and_then(ComputedUiTargetCamera::get);
+        if drawn_by.map(|c| c.0) != camera {
+            match camera {
+                Some(camera) => commands.entity(popup).insert(UiTargetCamera(camera)),
+                None => commands.entity(popup).remove::<UiTargetCamera>(),
+            };
+        }
     }
 }
 
