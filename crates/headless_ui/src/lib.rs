@@ -88,6 +88,7 @@ impl Plugin for HeadlessUiPlugin {
             .add_observer(interaction::track_touch_presses)
             .add_observer(interaction::show_disabled_cursor)
             .add_observer(interaction::show_enabled_cursor)
+            .add_observer(a11y::hide_new_nodes)
             .configure_sets(
                 Update,
                 (
