@@ -1,13 +1,10 @@
 //! Animations a widget plays once: a fade out.
 
-use bevy::{
-    ecs::component::Mutable,
-    picking::Pickable,
-    prelude::*,
-    text::{StrikethroughColor, TextCursorStyle, UnderlineColor},
-};
+mod colours;
 
-use crate::redraw::{ImageRedraw, ImageRedrawItem};
+use bevy::{picking::Pickable, prelude::*};
+
+use colours::{ColourTracks, Painted};
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -103,274 +100,24 @@ struct Fading {
     elapsed: f32,
 }
 
-/// A node under a fade: what to put back when the fade is taken away, and
-/// each colour it draws as it would be without the fade.
+/// A node under a fade: what the fade holds back of it, to put back when
+/// the fade is taken away.
 #[derive(Component, Debug)]
 struct Faded {
     /// Whether the node took the pointer before the fade.
     pickable: Option<Pickable>,
-    /// How much of their alpha the fades left the colours when they last
-    /// painted them.
-    left: f32,
-    /// Each colour the node draws, in the order [`Painted`] lists them.
-    colours: Vec<Track>,
-    /// Room for the colours listed anew, kept so that fading allocates
-    /// nothing from frame to frame.
-    spare: Vec<Track>,
+    /// Each colour it draws, as it would be without the fade.
+    colours: ColourTracks,
 }
 
 impl Faded {
     fn new(pickable: Option<Pickable>) -> Self {
         Faded {
             pickable,
-            left: 1.0,
-            colours: Vec::new(),
-            spare: Vec::new(),
+            colours: ColourTracks::default(),
         }
     }
 }
-
-/// A colour being faded: what it would be without the fade. Each colour
-/// is tracked on its own, so a write to one leaves the others as the fade
-/// has them. A colour found other than the fade left it was written by
-/// someone else, such as a kit's look easing to another look: that is the
-/// colour faded from then on, so the fade fades whatever the node would
-/// show, and nothing paints it back. A clear colour is tracked too: a fade
-/// that is over leaves every colour clear, and only its place tells it
-/// from one that was clear before.
-#[derive(Clone, Copy, Debug)]
-struct Track {
-    /// Which of the components in [`Painted`] draws it.
-    component: u8,
-    /// Which of the component's colours it is.
-    slot: u32,
-    base: Color,
-}
-
-/// `colour` with `left` of its alpha.
-fn dim(colour: Color, left: f32) -> Color {
-    colour.with_alpha(colour.alpha() * left)
-}
-
-/// The colours Bevy's UI draws from a component.
-trait Colours: Component<Mutability = Mutable> {
-    /// Hands each of them to `paint`, in an order that holds while the
-    /// component keeps its shape.
-    fn each(&mut self, paint: impl FnMut(&mut Color));
-}
-
-/// Goes over a node's colours, component by component in the order of
-/// [`Painted`], and fades each, or puts it back. While every colour stands
-/// as the fade left it, as from frame to frame of a fade no one else
-/// paints over, the colours found are kept as they are; the first that
-/// doesn't sets the brush to list them anew.
-struct Brush<'a> {
-    /// How much of their alpha the fades around the node leave, or `None`
-    /// where no fade is left, to put the colours back.
-    left: Option<f32>,
-    /// How much they left when they last painted the node.
-    was: f32,
-    /// The node's colours as the fade last found them, in the order it
-    /// paints them.
-    found: &'a [Track],
-    /// Whether they still stand: if so, the colours found now are those
-    /// in `found` before `next`, and `listed` is empty.
-    keep: bool,
-    /// The node's colours as found now, once they are listed anew.
-    listed: &'a mut Vec<Track>,
-    component: u8,
-    /// Which of the component's colours comes next.
-    slot: u32,
-    /// Where the colour to come, or the next after it, is in `found`.
-    next: usize,
-}
-
-impl<'a> Brush<'a> {
-    fn new(left: Option<f32>, faded: &'a Faded, listed: &'a mut Vec<Track>) -> Self {
-        Brush {
-            left,
-            was: faded.left,
-            found: &faded.colours,
-            keep: true,
-            listed,
-            component: 0,
-            slot: 0,
-            next: 0,
-        }
-    }
-
-    /// How many of the colours found still stand, if they all do but for
-    /// any after them.
-    fn kept(&self) -> Option<usize> {
-        self.keep.then_some(self.next)
-    }
-
-    /// Moves on to the next component.
-    fn next_component(&mut self) {
-        self.component += 1;
-        self.slot = 0;
-    }
-
-    /// Fades `colour`, or puts it back, and says whether that changed it.
-    /// Inlined: called for each colour of each node, a call would cost more
-    /// than the work does when the colour stands as the fade left it, as
-    /// nearly every one does from frame to frame of a fade.
-    #[inline(always)]
-    fn stroke(&mut self, colour: &mut Color) -> bool {
-        let key = (self.component, self.slot);
-        self.slot += 1;
-        let was = self.was;
-        let in_place = self
-            .found
-            .get(self.next)
-            .filter(|t| (t.component, t.slot) == key && dim(t.base, was) == *colour);
-        let found = match in_place {
-            Some(t) => {
-                self.next += 1;
-                Some(t.base)
-            }
-            None => self.moved(key, *colour),
-        };
-        let to = match (self.left, found) {
-            (Some(left), found) => {
-                let base = found.unwrap_or(*colour);
-                if found.is_none() {
-                    // A colour the fade has not seen: listed anew.
-                    self.renew();
-                }
-                if !self.keep {
-                    let (component, slot) = key;
-                    self.listed.push(Track {
-                        component,
-                        slot,
-                        base,
-                    });
-                }
-                dim(base, left)
-            }
-            (None, Some(base)) => base,
-            (None, None) => return false,
-        };
-        let changed = *colour != to;
-        *colour = to;
-        changed
-    }
-
-    /// What `colour`, the colour of the component and place `key`, would
-    /// be without the fade, if it was not found in its place as the fade
-    /// left it: the one of the component's colours the fade left as
-    /// `colour`, moved, as a shadow is when one before it is taken away.
-    /// The colours found that it passes over, gone or written since, and
-    /// one it finds moved, set the brush to list the colours anew. A
-    /// colour someone else writes just as the fade left one is taken for
-    /// the fade's: no one can tell them apart.
-    #[cold]
-    #[inline(never)]
-    fn moved(&mut self, key: (u8, u32), colour: Color) -> Option<Color> {
-        // Colours no longer there, of a component the node no longer has
-        // or that has fewer colours, and the colour in this place, which
-        // someone else has written.
-        while self
-            .found
-            .get(self.next)
-            .is_some_and(|t| (t.component, t.slot) <= key)
-        {
-            self.renew();
-            self.next += 1;
-        }
-        let was = self.was;
-        let own = self.found.partition_point(|t| t.component < key.0);
-        let base = self.found[own..]
-            .iter()
-            .take_while(|t| t.component == key.0)
-            .find(|t| dim(t.base, was) == colour)
-            .map(|t| t.base);
-        if base.is_some() {
-            self.renew();
-        }
-        base
-    }
-
-    /// Lists the colours anew, starting with those found so far.
-    fn renew(&mut self) {
-        if self.keep {
-            self.keep = false;
-            self.listed.extend_from_slice(&self.found[..self.next]);
-        }
-    }
-}
-
-/// What a [`Brush`] goes over: a component's colours, or several
-/// components'. Each `paint` is inlined into [`fade`]'s loop: called, once
-/// for each of the components every node might have, they would cost a
-/// fading screen more than the painting does (`fading/*` in the benches).
-trait Canvas {
-    fn paint(&mut self, brush: &mut Brush);
-}
-
-/// A component is written past change detection, and marked as changed
-/// only if a colour is, so that a fade that has finished writes nothing.
-impl<T: Colours> Canvas for Mut<'_, T> {
-    #[inline(always)]
-    fn paint(&mut self, brush: &mut Brush) {
-        let mut changed = false;
-        self.bypass_change_detection()
-            .each(|colour| changed |= brush.stroke(colour));
-        if changed {
-            self.set_changed();
-        }
-    }
-}
-
-/// An image is tinted without laying the screen out again.
-impl Canvas for ImageRedrawItem<'_, '_> {
-    #[inline(always)]
-    fn paint(&mut self, brush: &mut Brush) {
-        let mut colour = self.color;
-        brush.stroke(&mut colour);
-        self.tint(colour);
-    }
-}
-
-impl<C: Canvas> Canvas for Option<C> {
-    #[inline(always)]
-    fn paint(&mut self, brush: &mut Brush) {
-        if let Some(canvas) = self {
-            canvas.paint(brush);
-        }
-    }
-}
-
-/// Two groups of components, one after the other: more than a query takes
-/// in one.
-impl<A: Canvas, B: Canvas> Canvas for (A, B) {
-    #[inline(always)]
-    fn paint(&mut self, brush: &mut Brush) {
-        self.0.paint(brush);
-        self.1.paint(brush);
-    }
-}
-
-/// Components one after another, each one a component to the brush,
-/// whether the node has it or not, so that each keeps its number.
-macro_rules! canvas_tuple {
-    ($($c:ident),*) => {
-        impl<$($c: Canvas),*> Canvas for ($($c,)*) {
-            #[allow(non_snake_case)]
-            #[inline(always)]
-    fn paint(&mut self, brush: &mut Brush) {
-                let ($($c,)*) = self;
-                $(
-                    brush.next_component();
-                    $c.paint(brush);
-                )*
-            }
-        }
-    };
-}
-
-canvas_tuple!(A, B, C, D, E, F, G);
-canvas_tuple!(A, B, C, D, E, F, G, H);
 
 /// The fade systems that adopt and dim, in [`Last`]: after everything
 /// `Update` and `PostUpdate` spawn, move or colour, so that the colours a
@@ -458,31 +205,6 @@ fn adopt_newcomers(
     }
 }
 
-/// Every component whose colours Bevy's UI draws, in the order a [`Brush`]
-/// goes over them. A component listed here, with its [`Colours`], is
-/// faded, and put back, like every other.
-type Painted = (
-    (
-        Option<&'static mut BackgroundColor>,
-        Option<&'static mut OuterColor>,
-        Option<&'static mut BorderColor>,
-        Option<&'static mut Outline>,
-        Option<&'static mut BackgroundGradient>,
-        Option<&'static mut BorderGradient>,
-        Option<&'static mut BoxShadow>,
-        Option<ImageRedraw>,
-    ),
-    (
-        Option<&'static mut TextColor>,
-        Option<&'static mut TextShadow>,
-        Option<&'static mut TextBackgroundColor>,
-        Option<&'static mut StrikethroughColor>,
-        Option<&'static mut UnderlineColor>,
-        Option<&'static mut TextCursorStyle>,
-        Option<&'static mut InlineImage>,
-    ),
-);
-
 /// Moves the fades' clocks on, and despawns the nodes whose fade is over
 /// and asked for it. In `Update`, before the UI is laid out, so what lies
 /// beside such a node closes up in the frame its fade ends, which is the
@@ -511,32 +233,19 @@ fn fade(
     parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
-    for (entity, mut faded, mut canvas) in &mut nodes {
+    for (entity, mut faded, mut painted) in &mut nodes {
         // Every fade around the node, its own included, takes its share.
         let left = std::iter::once(entity)
             .chain(parents.iter_ancestors(entity))
             .filter_map(|e| roots.get(e).ok())
             .map(|(fade, fading)| fade.left(fading.elapsed))
             .reduce(|a, b| a * b);
-        let faded = &mut *faded;
-        let mut listed = std::mem::take(&mut faded.spare);
-        listed.clear();
-        let mut brush = Brush::new(left, faded, &mut listed);
-        canvas.paint(&mut brush);
-        let kept = brush.kept();
         if let Some(left) = left {
-            faded.left = left;
-            match kept {
-                Some(kept) => {
-                    faded.colours.truncate(kept);
-                    faded.spare = listed;
-                }
-                None => faded.spare = std::mem::replace(&mut faded.colours, listed),
-            }
+            faded.colours.fade(left, &mut painted);
             continue;
         }
-        // The fade has been taken away: the colours are put back, and so
-        // is how the node took the pointer.
+        // The fade has been taken away: what it held back is put back.
+        faded.colours.put_back(&mut painted);
         let mut node = commands.entity(entity);
         node.remove::<Faded>();
         match faded.pickable {
@@ -546,115 +255,15 @@ fn fade(
     }
 }
 
-impl Colours for BackgroundColor {
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.0);
-    }
-}
-
-impl Colours for OuterColor {
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.0);
-    }
-}
-
-impl Colours for BorderColor {
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.top);
-        paint(&mut self.right);
-        paint(&mut self.bottom);
-        paint(&mut self.left);
-    }
-}
-
-impl Colours for Outline {
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.color);
-    }
-}
-
-/// Each stop of each gradient, gradient after gradient.
-fn each_stop(gradients: &mut [Gradient], mut paint: impl FnMut(&mut Color)) {
-    for gradient in gradients {
-        match gradient {
-            Gradient::Linear(g) => g.stops.iter_mut().for_each(|s| paint(&mut s.color)),
-            Gradient::Radial(g) => g.stops.iter_mut().for_each(|s| paint(&mut s.color)),
-            Gradient::Conic(g) => g.stops.iter_mut().for_each(|s| paint(&mut s.color)),
-        }
-    }
-}
-
-impl Colours for BackgroundGradient {
-    fn each(&mut self, paint: impl FnMut(&mut Color)) {
-        each_stop(&mut self.0, paint);
-    }
-}
-
-impl Colours for BorderGradient {
-    fn each(&mut self, paint: impl FnMut(&mut Color)) {
-        each_stop(&mut self.0, paint);
-    }
-}
-
-impl Colours for BoxShadow {
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        for shadow in &mut self.0 {
-            paint(&mut shadow.color);
-        }
-    }
-}
-
-impl Colours for TextColor {
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.0);
-    }
-}
-
-impl Colours for TextShadow {
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.color);
-    }
-}
-
-impl Colours for TextBackgroundColor {
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.0);
-    }
-}
-
-impl Colours for StrikethroughColor {
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.0);
-    }
-}
-
-impl Colours for UnderlineColor {
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.0);
-    }
-}
-
-impl Colours for TextCursorStyle {
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.color);
-        paint(&mut self.selection_color);
-        paint(&mut self.unfocused_selection_color);
-        if let Some(colour) = &mut self.selected_text_color {
-            paint(colour);
-        }
-    }
-}
-
-impl Colours for InlineImage {
-    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
-        paint(&mut self.color);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::{time::TimeUpdateStrategy, ui::widget::ImageNodeSize};
+    use bevy::{
+        ecs::component::Mutable,
+        text::{StrikethroughColor, TextCursorStyle, UnderlineColor},
+        time::TimeUpdateStrategy,
+        ui::widget::ImageNodeSize,
+    };
     use std::time::Duration;
 
     fn app() -> App {
