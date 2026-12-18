@@ -6,10 +6,10 @@ use bevy::prelude::*;
 use headless_ui::{
     interaction::VisualState,
     paint::{ContentInk, ContentPainter, Ink},
-    redraw::ImageRedraw,
+    redraw::{ImageRedraw, ImageRedrawItem},
 };
 
-use super::{EDGE_WIDTH, Shade, Skin, SkinIcon};
+use super::{EDGE_WIDTH, Look, Shade, Skin, SkinIcon};
 use crate::{
     pattern::{PatternFill, PatternLayer, pattern_layer},
     theme::{Palette, Tint, themed},
@@ -108,13 +108,29 @@ type DressQuery<'w> = (
     &'w VisualState,
     &'w SkinState,
     &'w mut Node,
-    Has<SkinPattern>,
+    Option<&'w SkinPattern>,
 );
 
+/// The pattern layers skins print on.
+type Layers<'w, 's> = Query<'w, 's, (ImageRedraw, &'static mut PatternLayer), Without<SkinIcon>>;
+
+/// Prints `layer` with the pattern of `look`, the one a widget shows or
+/// eases to, at its scale. A look without one keeps the pattern printed,
+/// for the ink to fade it out.
+fn reprint(look: &Look, image: &mut ImageRedrawItem, layer: &mut Mut<PatternLayer>) {
+    if let Some(PatternFill { pattern, scale, .. }) = look.pattern {
+        image.retexture(pattern.handle());
+        if layer.scale != scale {
+            layer.scale = scale;
+        }
+    }
+}
+
 /// Cuts every widget whose [`Skin`] was put on or changed with the skin's
-/// corners, and gives one whose skin prints a pattern the layer to print
-/// it on, first among its children so it lies under them, in the ink of
-/// the look it shows. Run after the looks are eased, before the fades, so
+/// corners, and prints it with the pattern of the look it shows
+/// ([`reprint`]); one whose skin prints a pattern and has no layer for it
+/// yet gets one, first among its children so it lies under them, in the
+/// ink of the look it shows. Run after the looks are eased, before the fades, so
 /// a layer is printed in the ink just eased to and fades with a fading
 /// node from its first frame; and again before the UI is laid out, so a
 /// widget is drawn as its skin says in the frame the skin is put on or
@@ -122,6 +138,7 @@ type DressQuery<'w> = (
 /// no insert, and no observer of one sees it.
 pub(super) fn dress_skins(
     mut widgets: Query<DressQuery, Changed<Skin>>,
+    mut layers: Layers,
     palette: Res<Palette>,
     mut commands: Commands,
 ) {
@@ -130,13 +147,15 @@ pub(super) fn dress_skins(
         if node.border_radius != corners {
             node.border_radius = corners;
         }
-        if printed {
+        let look = skin.look(*state);
+        if let Some(SkinPattern(layer)) = printed {
+            if let Ok((mut image, mut layer)) = layers.get_mut(*layer) {
+                reprint(&look, &mut image, &mut layer);
+            }
             continue;
         }
-        // Printed with the pattern of the look it shows, or with the
-        // skin's for a look with none, which prints it in no ink until a
-        // look with one fades it in.
-        let look = skin.look(*state);
+        // A look with none prints the skin's, in no ink until a look with
+        // one fades it in.
         let Some(fill) = look.pattern.or(skin.pattern()) else {
             continue;
         };
@@ -174,7 +193,7 @@ pub(super) fn animate_skins(
     time: Res<Time>,
     mut widgets: Query<SkinQuery>,
     // Disjoint from the icons the painter tints.
-    mut layers: Query<(ImageRedraw, &mut PatternLayer), Without<SkinIcon>>,
+    mut layers: Layers,
     mut painter: ContentPainter,
     (palette, easing): (Res<Palette>, Res<SkinEasing>),
 ) {
@@ -213,13 +232,7 @@ pub(super) fn animate_skins(
             && let Ok((mut image, mut layer)) = layers.get_mut(*layer)
         {
             image.tint(shade.pattern);
-            // A look printed with another pattern prints with it.
-            if let Some(PatternFill { pattern, scale, .. }) = look.pattern {
-                image.retexture(pattern.handle());
-                if layer.scale != scale {
-                    layer.scale = scale;
-                }
-            }
+            reprint(&look, &mut image, &mut layer);
         }
         let content = Ink {
             text: shade.text,

@@ -512,6 +512,40 @@ fn a_widget_changed_to_a_patterned_skin_prints_it() {
     );
 }
 
+/// A widget whose skin is changed in place to one printed with another
+/// pattern prints the new one, at its scale, in the frame of the change,
+/// though its colours are the same.
+///
+/// Wrong answer: a layer given a new pattern only as the widget's colours
+/// change, which keeps the stripes of the skin it had.
+#[test]
+fn a_widget_changed_to_another_pattern_prints_it() {
+    let mut app = app();
+    let widget = skinned(&mut app, skin::BUTTON_FORWARD, ());
+    frames(&mut app, 2);
+    let stripes = skin::BUTTON_FORWARD.idle.pattern.unwrap();
+    let dots = PatternFill {
+        pattern: Pattern::Dots,
+        scale: 14.0,
+        ..stripes
+    };
+    let dotted = Skin {
+        idle: skin::Look {
+            pattern: Some(dots),
+            ..skin::BUTTON_FORWARD.idle
+        },
+        ..skin::BUTTON_FORWARD
+    };
+    let layer = app.world().get::<Children>(widget).unwrap()[0];
+    let ink = app.world().get::<ImageNode>(layer).unwrap().color;
+    *app.world_mut().get_mut::<Skin>(widget).unwrap() = dotted;
+    app.update();
+    let image = app.world().get::<ImageNode>(layer).unwrap();
+    assert_eq!(image.image, Pattern::Dots.handle());
+    assert_eq!(image.color, ink, "the control: the same ink");
+    assert_eq!(app.world().get::<PatternLayer>(layer).unwrap().scale, 14.0);
+}
+
 /// A layer printed under a fading node fades with it from the frame it is
 /// printed: on a widget put there, and on one there whose skin is changed
 /// to one that prints.
