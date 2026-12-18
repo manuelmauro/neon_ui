@@ -185,40 +185,39 @@ impl EdgeGlow {
     }
 }
 
-/// Lights and fades every area's edge glows: a glow for each lit edge,
-/// found among the area's children, and none for an edge that is not lit
-/// or an area that is gone.
+/// Lights and fades every area's edge glows: among the area's children,
+/// one glow for each lit edge, and none for an edge that is not lit; and no
+/// glow out of an area.
 fn glow_edges(
     time: Res<Time>,
     color: Res<OverscrollGlow>,
-    mut areas: Query<(Entity, &mut Overscroll)>,
-    mut glows: Query<(Entity, &EdgeGlow, Option<&ChildOf>, &mut BackgroundGradient)>,
-    mut drawn: Local<Vec<(Entity, Edge)>>,
+    mut areas: Query<(Entity, &mut Overscroll, Option<&Children>)>,
+    mut glows: Query<(&EdgeGlow, &mut BackgroundGradient)>,
+    placed: Query<(Entity, Option<&ChildOf>), With<EdgeGlow>>,
     mut commands: Commands,
 ) {
     let seconds = time.delta_secs();
-    for (_, mut overscroll) in &mut areas {
+    for (area, mut overscroll, children) in &mut areas {
         if overscroll.held || overscroll.glow != [0.0; 4] {
             overscroll.advance(seconds);
         }
-    }
-    drawn.clear();
-    for (entity, &EdgeGlow(edge), parent, mut fill) in &mut glows {
-        let area = parent.map(ChildOf::parent);
-        let lit = area.and_then(|area| Some((area, areas.get(area).ok()?.1.glow(edge))));
-        match lit {
-            Some((area, glow)) if glow > 0.0 => {
-                drawn.push((area, edge));
+        let mut drawn = [false; 4];
+        for &child in children.into_iter().flatten() {
+            let Ok((&EdgeGlow(edge), mut fill)) = glows.get_mut(child) else {
+                continue;
+            };
+            let glow = overscroll.glow(edge);
+            if glow > 0.0 && !drawn[edge.index()] {
+                drawn[edge.index()] = true;
                 fill.set_if_neq(glow_gradient(edge, color.0, glow));
+            } else {
+                // Gone already if its area went in the same frame.
+                commands.entity(child).try_despawn();
             }
-            // Gone already if its area went in the same frame.
-            _ => commands.entity(entity).try_despawn(),
         }
-    }
-    for (area, overscroll) in &areas {
         for edge in Edge::ALL {
             let glow = overscroll.glow(edge);
-            if glow > 0.0 && !drawn.contains(&(area, edge)) {
+            if glow > 0.0 && !drawn[edge.index()] {
                 let lit = (
                     EdgeGlow(edge),
                     glow_node(edge),
@@ -231,6 +230,13 @@ fn glow_edges(
                         area.with_child(lit);
                     });
             }
+        }
+    }
+    // A glow let go of by its area, or left in one that no longer has an
+    // `Overscroll`.
+    for (glow, parent) in &placed {
+        if parent.is_none_or(|parent| !areas.contains(parent.parent())) {
+            commands.entity(glow).try_despawn();
         }
     }
 }

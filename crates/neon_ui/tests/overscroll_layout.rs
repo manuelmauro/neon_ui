@@ -596,3 +596,54 @@ fn a_glow_lets_the_pointer_through() {
     assert!(!hovered.contains_key(&glow), "not the glow");
     assert!(hovered.contains_key(&row), "the row");
 }
+
+/// An area lit along its top that is given another area's children, top
+/// glow and all, as a list's rows are moved to another, still glows there
+/// once: the glow it is given goes, as it has its own. The area it was
+/// taken from gets a new one.
+///
+/// Wrong answer: keeping every glow found on a lit edge, so that two are
+/// drawn over each other, twice as bright.
+#[test]
+fn an_edge_glows_once_whatever_an_area_is_given() {
+    let (mut app, first) = pulled(Edge::Top);
+    let second = spawn_area(&mut app, Edge::Top, area_node(200.0, 120.0));
+    app.update();
+    let rows = app.world().get::<Children>(first).unwrap().to_vec();
+    app.world_mut().entity_mut(second).add_children(&rows);
+    assert_eq!(glows_in(&mut app, second), 2, "given a second top glow");
+
+    app.update();
+    assert_eq!(glows_in(&mut app, second), 1);
+    assert_eq!(glows_in(&mut app, first), 1);
+}
+
+/// How many glows `area` has.
+fn glows_in(app: &mut App, area: Entity) -> usize {
+    let world = app.world_mut();
+    world
+        .query_filtered::<&ChildOf, With<EdgeGlow>>()
+        .iter(world)
+        .filter(|glow| glow.parent() == area)
+        .count()
+}
+
+/// A glow out of any area goes: one its area lets go of with the rest of
+/// its children, as a list does to rebuild its rows, and one in an area
+/// whose [`Overscroll`] is taken away.
+///
+/// Wrong answer: walking only the areas' children, which leaves the glow
+/// let go of lit for good, at the corner of the screen as a root of its
+/// own, and the other in the area that is no longer one.
+#[test]
+fn a_glow_out_of_an_area_goes() {
+    let (mut app, area) = pulled(Edge::Top);
+    app.world_mut().entity_mut(area).detach_all_children();
+    app.update();
+    assert_eq!(glows(&mut app).len(), 1, "a new glow in the area");
+    assert_eq!(glows_in(&mut app, area), 1);
+
+    app.world_mut().entity_mut(area).remove::<Overscroll>();
+    app.update();
+    assert_eq!(glows(&mut app), []);
+}
