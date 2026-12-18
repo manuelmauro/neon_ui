@@ -1,5 +1,5 @@
 ---
-source: crates/neon_ui/tests/dropdown_tree.rs
+source: tests/dropdown_tree.rs
 expression: "support::table(&COLUMNS, &rows, 1)"
 ---
 frame | input    | layer  | popup                     | scroll | focus
