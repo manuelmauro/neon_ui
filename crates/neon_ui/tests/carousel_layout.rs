@@ -1043,3 +1043,57 @@ fn a_page_with_a_tab_index_of_its_own_is_out_of_the_tab_order_while_it_slides() 
     ui_testkit::frames(&mut app, 60);
     assert_eq!(app.world().get::<TabIndex>(k.pages[1]), Some(&TabIndex(-1)));
 }
+
+/// A node of a carousel made one of its pages, other than the page with
+/// the keys, is off them at once, as a page spawned there is.
+///
+/// Wrong answer: placing a page only as it is spawned or moved there.
+/// Ruled out by: a child of the carousel, there already, marked a page.
+#[test]
+fn a_node_made_a_page_is_off_the_keys_at_once() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    let world = app.world_mut();
+    let node = world.spawn((Node::default(), ChildOf(k.carousel))).id();
+    let on_it = key(world, node);
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(world.get::<TabIndex>(on_it), Some(&TabIndex(0)));
+    world.entity_mut(node).insert(CarouselPage(2));
+    world.flush();
+    assert_eq!(world.get::<TabIndex>(on_it), None);
+}
+
+/// The focus goes to a target on the page taking the keys, and to no
+/// other: a carousel without one on its next page leaves alone a target
+/// on another carousel's page with the keys.
+///
+/// Wrong answer: taking any target on pages with the keys. Ruled out
+/// by: a second carousel's target, on its committed page, never focused.
+#[test]
+fn the_focus_goes_only_to_a_target_on_the_page_taking_the_keys() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    let world = app.world_mut();
+    let other = world
+        .spawn((
+            Carousel::default(),
+            Pager { page: 0, pages: 1 },
+            Node {
+                width: px(100),
+                ..default()
+            },
+            ChildOf(k.after_group),
+        ))
+        .id();
+    let page = world.spawn((CarouselPage(0), ChildOf(other))).id();
+    let elsewhere = key(world, page);
+    app.update();
+    app.world_mut().entity_mut(elsewhere).insert(CarouselFocus);
+    app.update();
+    focus(&mut app, k.keys[0]);
+    app.update();
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 1;
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(focused(&app), None);
+}
