@@ -60,7 +60,8 @@ impl Edge {
 }
 
 /// How far a drag pulls an area past its edges, and how lit each edge
-/// is. Scrolls and page swipes keep one; the kit draws it.
+/// is. Scrolls and page swipes keep one, and each lit edge is drawn as an
+/// [`EdgeGlow`] in the area, in the [`OverscrollGlow`] colour.
 #[derive(Component, Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct Overscroll {
@@ -157,13 +158,32 @@ impl Plugin for OverscrollPlugin {
         app.init_resource::<OverscrollGlow>()
             .register_type::<OverscrollGlow>()
             .register_type::<Overscroll>()
+            .register_type::<EdgeGlow>()
             .add_systems(PostUpdate, glow_edges.before(UiSystems::Prepare));
     }
 }
 
-/// A glow drawn over an edge of its parent, an [`Overscroll`] area.
-#[derive(Component, Clone, Copy, Debug)]
-struct EdgeGlow(Edge);
+/// A glow drawn over an edge of its parent, an [`Overscroll`] area: over
+/// the area's content, kept still as it scrolls, and letting the pointer
+/// through to what is under it. It is made and taken away with its edge's
+/// light; something walking an area's children for its own leaves these
+/// out (`Without<EdgeGlow>`).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Component, Clone, PartialEq)]
+#[require(
+    Node,
+    ZIndex(i32::MAX),
+    IgnoreScroll(BVec2::TRUE),
+    Pickable = Pickable::IGNORE
+)]
+pub struct EdgeGlow(Edge);
+
+impl EdgeGlow {
+    /// The edge it lights.
+    pub fn edge(self) -> Edge {
+        self.0
+    }
+}
 
 /// Lights and fades every area's edge glows: a glow for each lit edge,
 /// found among the area's children, and none for an edge that is not lit
@@ -203,45 +223,60 @@ fn glow_edges(
                     EdgeGlow(edge),
                     glow_node(edge),
                     glow_gradient(edge, color.0, glow),
-                    ZIndex(i32::MAX),
-                    IgnoreScroll(BVec2::TRUE),
-                    Pickable::IGNORE,
                 );
                 // The area may be gone by the time the glow would be made.
-                commands.queue(move |world: &mut World| {
-                    if let Ok(mut area) = world.get_entity_mut(area) {
+                commands
+                    .entity(area)
+                    .queue_silenced(move |mut area: EntityWorldMut| {
                         area.with_child(lit);
-                    }
-                });
+                    });
             }
         }
     }
 }
 
-/// The glow's box along `edge`, within the area's border.
+/// The glow's box along `edge`, within the area's border: as long as the
+/// edge, and [`GLOW_DEPTH`] deep but never past the area's middle.
 fn glow_node(edge: Edge) -> Node {
     let (depth, half, zero) = (px(GLOW_DEPTH), percent(50), px(0));
-    let mut node = Node {
+    let at = Node {
         position_type: PositionType::Absolute,
         ..default()
     };
     match edge {
-        Edge::Left | Edge::Right => {
-            (node.width, node.max_width) = (depth, half);
-            (node.top, node.bottom) = (zero, zero);
-        }
-        Edge::Top | Edge::Bottom => {
-            (node.height, node.max_height) = (depth, half);
-            (node.left, node.right) = (zero, zero);
-        }
+        Edge::Left => Node {
+            left: zero,
+            top: zero,
+            bottom: zero,
+            width: depth,
+            max_width: half,
+            ..at
+        },
+        Edge::Right => Node {
+            right: zero,
+            top: zero,
+            bottom: zero,
+            width: depth,
+            max_width: half,
+            ..at
+        },
+        Edge::Top => Node {
+            top: zero,
+            left: zero,
+            right: zero,
+            height: depth,
+            max_height: half,
+            ..at
+        },
+        Edge::Bottom => Node {
+            bottom: zero,
+            left: zero,
+            right: zero,
+            height: depth,
+            max_height: half,
+            ..at
+        },
     }
-    match edge {
-        Edge::Left => node.left = zero,
-        Edge::Right => node.right = zero,
-        Edge::Top => node.top = zero,
-        Edge::Bottom => node.bottom = zero,
-    }
-    node
 }
 
 /// Light at the middle of the edge, fading into the area and toward the

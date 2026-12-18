@@ -14,7 +14,7 @@ use neon_ui::{
     NeonUiPlugin,
     containers::MODAL_Z,
     headless::DROPDOWN_Z,
-    overscroll::{Edge, Overscroll},
+    overscroll::{Edge, EdgeGlow, Overscroll},
 };
 
 /// An app at scale 2 with an area 200 × 120 dp at (30, 50), held 80 dp past
@@ -53,12 +53,11 @@ fn frames(app: &mut App) {
     app.update();
 }
 
-/// Where each glow is on the screen, in physical pixels: the only
-/// gradients, as the area has none.
+/// Where each glow is on the screen, in physical pixels.
 fn glows(app: &mut App) -> Vec<Rect> {
     let world = app.world_mut();
     world
-        .query_filtered::<(&ComputedNode, &UiGlobalTransform), With<BackgroundGradient>>()
+        .query_filtered::<(&ComputedNode, &UiGlobalTransform), With<EdgeGlow>>()
         .iter(world)
         .map(|(node, at)| Rect::from_center_size(at.translation, node.size()))
         .collect()
@@ -137,7 +136,7 @@ fn other_camera(app: &mut App) -> Entity {
 fn drawn_by(app: &mut App) -> Vec<Entity> {
     let world = app.world_mut();
     world
-        .query_filtered::<&ComputedUiTargetCamera, With<BackgroundGradient>>()
+        .query_filtered::<&ComputedUiTargetCamera, With<EdgeGlow>>()
         .iter(world)
         .filter_map(ComputedUiTargetCamera::get)
         .collect()
@@ -246,7 +245,7 @@ fn an_area_takes_its_glow_with_it() {
 
 /// The one glow.
 fn glow(app: &mut App) -> Entity {
-    support::one::<BackgroundGradient>(app)
+    support::one::<EdgeGlow>(app)
 }
 
 /// Where `entity` is in the order the UI is drawn in, back to front.
