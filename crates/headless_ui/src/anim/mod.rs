@@ -14,9 +14,10 @@ use bevy::{
     ui_widgets::MenuFocusSystem,
 };
 
+use crate::hold::{Holder, hold_back, hold_off, pass_our_tick};
 use crate::popup::{PopupOf, UiTree};
 use colours::{ColourTracks, Painted};
-use held::{Hidden, Holder, hide_again, hide_new_node, hold_back, hold_off, pass_our_tick};
+use held::{Hidden, hide_again, hide_new_node};
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -239,8 +240,8 @@ impl Plugin for AnimPlugin {
             .add_observer(adopt_newcomer::<ChildOf>)
             .add_observer(adopt_newcomer::<PopupOf>)
             .add_observer(adopt_orphaned_popup)
-            .add_observer(hold_off::<TabIndex>)
-            .add_observer(hold_off::<AutoDirectionalNavigation>)
+            .add_observer(hold_off::<Faded, TabIndex>)
+            .add_observer(hold_off::<Faded, AutoDirectionalNavigation>)
             .add_observer(hide_new_node)
             .add_systems(
                 PreUpdate,
@@ -259,7 +260,9 @@ impl Plugin for AnimPlugin {
             )
             .add_systems(
                 Last,
-                (hold_back::<Pickable>, fade).chain().in_set(FadeSystems),
+                (hold_back::<Faded, Pickable>, fade)
+                    .chain()
+                    .in_set(FadeSystems),
             );
     }
 
