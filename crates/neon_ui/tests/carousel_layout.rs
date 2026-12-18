@@ -941,3 +941,35 @@ fn a_popup_moved_onto_and_off_a_page_off_the_keys_follows_it() {
     app.world_mut().entity_mut(popup).insert(PopupOf(k.keys[0]));
     assert!(!on_keys(&mut app), "its owner's again, off them");
 }
+
+/// A page moved out of its carousel, or made a root, is back on the keys
+/// at once, for a system later in the frame, not only once the carousel
+/// next places its pages; and one moved into a carousel, not its page
+/// with the keys, is off them at once.
+///
+/// Wrong answer: placing a page moved only when the pages are placed,
+/// in `PostUpdate`. Ruled out by: the key's tab index, read straight
+/// after each move.
+#[test]
+fn a_page_moved_out_of_its_carousel_is_on_the_keys_at_once() {
+    for rootless in [false, true] {
+        let mut app = keys_app();
+        let k = keyed(&mut app);
+        let world = app.world_mut();
+        let mut page = world.entity_mut(k.pages[2]);
+        if rootless {
+            page.remove::<ChildOf>();
+        } else {
+            page.insert(ChildOf(k.after_group));
+        }
+        world.flush();
+        assert_eq!(
+            world.get::<TabIndex>(k.keys[2]),
+            Some(&TabIndex(0)),
+            "rootless: {rootless}"
+        );
+        world.entity_mut(k.pages[2]).insert(ChildOf(k.carousel));
+        world.flush();
+        assert_eq!(world.get::<TabIndex>(k.keys[2]), None, "moved back in");
+    }
+}

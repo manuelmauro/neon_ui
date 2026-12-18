@@ -377,6 +377,8 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(lay_out_carousel)
         .add_observer(rest_on_page)
         .add_observer(place_new_page)
+        .add_observer(place_moved_page)
+        .add_observer(place_orphaned_page)
         .add_observer(unmark_page)
         .add_observer(park)
         .add_observer(unpark)
@@ -432,7 +434,34 @@ fn rest_on_page(add: On<Add<Carousel>>, mut carousels: Query<(&mut Carousel, &Pa
 /// A page in its place as it comes, so it never shows a frame out of it
 /// (pages spawned late in a frame, after the carousel placed its pages).
 fn place_new_page(add: On<Add<CarouselPage>>, mut commands: Commands) {
-    let page = add.entity;
+    place_now(add.entity, &mut commands);
+}
+
+/// A page moved into a carousel, or out of one, placed and parked or let
+/// go of at once, as one spawned there is.
+fn place_moved_page(
+    insert: On<Insert<ChildOf>>,
+    pages: Query<(), With<CarouselPage>>,
+    mut commands: Commands,
+) {
+    if pages.contains(insert.entity) {
+        place_now(insert.entity, &mut commands);
+    }
+}
+
+/// A page taken out of its carousel, to be a root, let go of at once.
+fn place_orphaned_page(
+    remove: On<Remove<ChildOf>>,
+    pages: Query<(), With<CarouselPage>>,
+    mut commands: Commands,
+) {
+    if pages.contains(remove.entity) {
+        place_now(remove.entity, &mut commands);
+    }
+}
+
+/// Places the pages once the command queue reaches this, `page` with them.
+fn place_now(page: Entity, commands: &mut Commands) {
     commands.queue(move |world: &mut World| {
         // Gone already, or not yet in a carousel: placed with the others.
         if world.get_entity(page).is_ok() {
