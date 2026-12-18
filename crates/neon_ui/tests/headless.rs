@@ -1095,3 +1095,95 @@ fn a_dropdown_no_longer_one_lets_go_of_its_lock() {
     assert!(!is_locked(&app, dropdown), "no longer a dropdown");
     assert!(!lock_and_unlock(&mut app, dropdown));
 }
+
+/// The parts follow what is around them, not only themselves: a row of
+/// keys or steps moved out from under its stepper or pager lets go, as do
+/// the keys, steps and options of a stepper, pager or choice that stops
+/// being one; made one again, it locks them again.
+///
+/// Wrong answer: parts checked as they themselves are moved or change
+/// role, and as their owner changes, but not as an ancestor between them
+/// is moved or the owner's role is taken away. Ruled out by each part let
+/// go of with nothing on it touched.
+#[test]
+fn parts_follow_what_is_around_them() {
+    use neon_ui::headless::{Choice, ChoiceOption};
+
+    let mut app = app();
+    let at_end = Stepper {
+        value: 0,
+        min: 0,
+        max: 0,
+    };
+    let stepper = spawn(&mut app, at_end, &[StepperKey::Down, StepperKey::Up]);
+    let pager = spawn(
+        &mut app,
+        Pager { page: 0, pages: 1 },
+        &[PagerStep::Previous, PagerStep::Next],
+    );
+    let choice = app
+        .world_mut()
+        .spawn(Choice {
+            disabled: true,
+            ..default()
+        })
+        .id();
+    let option = app
+        .world_mut()
+        .spawn((Button, ChoiceOption(0), ChildOf(choice)))
+        .id();
+    app.update();
+    let down = part(&mut app, StepperKey::Down);
+    let next = part(&mut app, PagerStep::Next);
+    assert!(is_locked(&app, down) && is_locked(&app, next) && is_locked(&app, option));
+
+    let row = app.world().get::<ChildOf>(down).unwrap().parent();
+    app.world_mut().entity_mut(row).remove::<ChildOf>();
+    app.update();
+    assert!(!is_locked(&app, down), "its row moved out");
+    app.world_mut().entity_mut(row).insert(ChildOf(stepper));
+    app.update();
+    assert!(is_locked(&app, down), "its row moved back");
+
+    app.world_mut().entity_mut(stepper).remove::<Stepper>();
+    app.world_mut().entity_mut(pager).remove::<Pager>();
+    app.world_mut().entity_mut(choice).remove::<Choice>();
+    app.update();
+    assert!(!is_locked(&app, down), "no longer a stepper's");
+    assert!(!is_locked(&app, next), "no longer a pager's");
+    assert!(!is_locked(&app, option), "no longer a choice's");
+    assert!(!lock_and_unlock(&mut app, down));
+
+    app.world_mut().entity_mut(stepper).insert(at_end);
+    app.update();
+    assert!(is_locked(&app, down), "a stepper's again");
+}
+
+/// A key given the other way round follows its new way: a stepper at its
+/// low end locks the key that steps down, whichever entity that is.
+///
+/// Wrong answer: a key checked as it comes, and as its stepper changes,
+/// but not as its way is given anew. Ruled out by the stepper left as it
+/// is.
+#[test]
+fn a_key_given_the_other_way_follows_it() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        Stepper {
+            value: 0,
+            min: 0,
+            max: 5,
+        },
+        &[StepperKey::Down, StepperKey::Up],
+    );
+    app.update();
+    let down = part(&mut app, StepperKey::Down);
+    let up = part(&mut app, StepperKey::Up);
+    assert!(is_locked(&app, down) && !is_locked(&app, up));
+    app.world_mut().entity_mut(down).insert(StepperKey::Up);
+    app.world_mut().entity_mut(up).insert(StepperKey::Down);
+    app.update();
+    assert!(!is_locked(&app, down), "now steps up");
+    assert!(is_locked(&app, up), "now steps down, at the low end");
+}

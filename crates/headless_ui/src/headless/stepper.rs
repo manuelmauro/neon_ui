@@ -6,7 +6,7 @@ use bevy::{
     ui_widgets::{Activate, ValueChange},
 };
 
-use super::ancestor_with;
+use super::{PartsMoved, ancestor_with};
 use crate::hold::{self, Holder};
 
 /// A whole number kept within `min..=max`, such as a level, stepped by the
@@ -58,9 +58,11 @@ impl Stepper {
     }
 }
 
-/// Which way a [`Stepper`]'s key steps.
+/// Which way a [`Stepper`]'s key steps. Given anew by an insert, not
+/// changed in place, so its lock follows it as it is given.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
+#[component(immutable)]
 pub enum StepperKey {
     #[default]
     Down,
@@ -110,16 +112,23 @@ impl Holder for AtItsEnd {
 /// Locks each stepper's key at its end of the range, and lets go of
 /// every other: a key is held exactly while it is a key of the stepper
 /// it steps (the nearest around it, as [`step_stepper`] finds it), and
-/// that stepper is at the key's end. Every frame, so a key moved under a
-/// stepper, or out from under it, or one that stops being a key, is
-/// locked or let go of as it is; it costs a walk up from each key.
+/// that stepper is at the key's end. In a frame a stepper changed, or a
+/// part or what is around one came, went or moved ([`PartsMoved`]), so a
+/// key moved under a stepper, or out from under it, or one that stops
+/// being a key, is locked or let go of as it is; that costs a walk up
+/// from each key. A frame with none of these costs nothing here.
 pub(super) fn disable_stepper_keys(
+    moved: Res<PartsMoved>,
+    stepped: Query<(), Changed<Stepper>>,
     keys: Query<(Entity, &StepperKey, Has<AtItsEnd>)>,
     strays: Query<Entity, (With<AtItsEnd>, Without<StepperKey>)>,
     parents: Query<&ChildOf>,
     steppers: Query<&Stepper>,
     mut commands: Commands,
 ) {
+    if !moved.is_changed() && stepped.is_empty() {
+        return;
+    }
     for (entity, &key, held) in &keys {
         let at_end = ancestor_with(entity, &parents, &steppers)
             .is_some_and(|(_, stepper)| stepper.at_end(key));

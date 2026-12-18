@@ -101,10 +101,9 @@ impl Holder for LockedDropdown {
 }
 
 /// Locks each new or changed dropdown that is `disabled`, and lets go of
-/// each that no longer is, or is no longer a dropdown.
+/// each that no longer is.
 fn lock_dropdowns(
     dropdowns: Query<(Entity, &Dropdown, Has<LockedDropdown>), Changed<Dropdown>>,
-    strays: Query<Entity, (With<LockedDropdown>, Without<Dropdown>)>,
     mut commands: Commands,
 ) {
     for (entity, dropdown, held) in &dropdowns {
@@ -114,11 +113,14 @@ fn lock_dropdowns(
                 .queue_silenced(hold::holding::<LockedDropdown>(dropdown.disabled));
         }
     }
-    for entity in &strays {
-        commands
-            .entity(entity)
-            .queue_silenced(hold::holding::<LockedDropdown>(false));
-    }
+}
+
+/// Lets go of the lock of a node that is no longer a dropdown, as it
+/// stops being one.
+fn unlock_undropped(remove: On<Remove<Dropdown>>, mut commands: Commands) {
+    commands
+        .entity(remove.entity)
+        .queue_silenced(hold::holding::<LockedDropdown>(false));
 }
 
 /// Where a [`Dropdown`]'s popup goes, in dp: under the dropdown, `gap`
@@ -1080,6 +1082,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(open_with_arrows)
         .add_observer(pick_option)
         .add_observer(remove_popups)
+        .add_observer(unlock_undropped)
         // Assistive technology is told of the popups as they now are, with
         // the rows just spawned.
         .add_systems(

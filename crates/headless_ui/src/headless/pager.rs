@@ -8,6 +8,7 @@ use bevy::{
     ui_widgets::Activate,
 };
 
+use super::PartsMoved;
 use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
     hold::{self, Holder},
@@ -52,9 +53,11 @@ impl Pager {
 /// turn (back on the first page, on on the last) is locked
 /// (`InteractionDisabled`), and let go of once it has, held so by the rule
 /// of [`crate::hold`]: a lock the game puts on a step, or takes off, is
-/// the step's once nothing in the kit holds it locked.
+/// the step's once nothing in the kit holds it locked. Given anew by an
+/// insert, not changed in place, so its lock follows it as it is given.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
+#[component(immutable)]
 pub enum PagerStep {
     #[default]
     Previous,
@@ -91,16 +94,23 @@ impl Holder for NowhereToTurn {
 
 /// Locks each pager's step that has nowhere to turn, and lets go of
 /// every other: a step is held exactly while the pager it turns (the
-/// nearest around it) has nowhere to turn it to. Every frame, so a step
-/// moved under a pager, or out from under it, or one that stops being a
-/// step, is locked or let go of as it is, as a stepper's keys are.
+/// nearest around it) has nowhere to turn it to. In a frame a pager
+/// turned, or a part or what is around one came, went or moved
+/// ([`PartsMoved`]), so a step moved under a pager, or out from under it,
+/// or one that stops being a step, is locked or let go of as it is, as a
+/// stepper's keys are. A frame with none of these costs nothing here.
 pub(super) fn disable_pager_steps(
+    moved: Res<PartsMoved>,
+    turned: Query<(), Changed<Pager>>,
     steps: Query<(Entity, &PagerStep, Has<NowhereToTurn>)>,
     strays: Query<Entity, (With<NowhereToTurn>, Without<PagerStep>)>,
     parents: Query<&ChildOf>,
     pagers: Query<&Pager>,
     mut commands: Commands,
 ) {
+    if !moved.is_changed() && turned.is_empty() {
+        return;
+    }
     for (entity, &step, held) in &steps {
         let nowhere = parents
             .iter_ancestors(entity)

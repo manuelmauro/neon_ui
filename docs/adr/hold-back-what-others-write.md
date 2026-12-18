@@ -122,11 +122,18 @@ as a public holder taken off by hand left the node locked for good.
   does; a neon dropdown keeps its own in step with it both ways, as it
   does `selected` and `open`. `HeldByScroll` is public to read, has no
   state and can't be made outside the kit; taken off, it lets go.
-- A part is held exactly while its reason holds, worked out every frame
-  from the part up: a key while the stepper nearest around it is at the
-  key's end, a step while the pager nearest around it has nowhere to
-  turn it, an option while it is a child of a `disabled` choice. A
-  holder left on what is no longer a part, or a dropdown, is let go of.
+- A part is held exactly while its reason holds, worked out from the
+  part up in each frame something it goes by may have changed: a key
+  while the stepper nearest around it is at the key's end, a step while
+  the pager nearest around it has nowhere to turn it, an option while it
+  is a child of a `disabled` choice. Each part's check runs in a frame
+  its owners changed (by their change ticks), or a part, an owner or any
+  node's parent was put on or taken off since it last ran (`Insert` and
+  `Remove` observers mark one resource changed, `PartsMoved`, which the
+  checks read by its tick). A key's and a step's way are immutable
+  components, so they are given anew only by an insert, which is seen. A
+  holder left on what is no longer a part is let go of by the same
+  check, and a dropdown's as `Dropdown` is taken off.
   A scroll's hold on a control that no scroll or swipe around it holds
   any more (moved out mid-drag, whose drag end, heard through the
   control's ancestors, can't come) is let go of after the drags end in
@@ -218,9 +225,14 @@ What this does not cover, each held by a rule of its own:
   unlocked to `Remove` and `Add` observers.
 - A part the game moves, reuses or strips is held or let go of by the
   next frame's check, and a control moved out of its scroll mid-drag by
-  the end of that frame's `PreUpdate`. Every frame costs a walk up from
-  each stepper key and pager step, and a look at each choice option's
-  parent and each held control's ancestors.
+  the end of that frame's `PreUpdate`. A frame in which a part, an owner
+  or any node's parent came or went, or an owner changed, costs a walk
+  up from each stepper key and pager step and a look at each choice
+  option's parent; during a drag, a look at the held control's
+  ancestors. A settled screen costs none of it: the checks read a tick
+  and the owners' change ticks, and the cursor is held by observers.
+  Every `ChildOf` insert or removal, and each of a part's or owner's,
+  runs one more observer, which only marks `PartsMoved`.
 - A control a scroll holds off looks disabled, and shows "not allowed",
   exactly while it would be locked without the hold. A control already
   locked when a drag starts on it is held too.

@@ -7,6 +7,7 @@ use bevy::{
     ui_widgets::{RadioGroup, ValueChange},
 };
 
+use super::PartsMoved;
 use crate::hold::{self, Holder};
 
 /// Which of its options a choice has chosen. Put it with a `RadioGroup`
@@ -110,15 +111,22 @@ type OptionQuery<'w> = (Entity, Option<&'w ChildOf>, Has<OfALockedChoice>);
 
 /// Locks each option of a locked choice, and lets go of every other: an
 /// option is held exactly while it is a child of a choice that is
-/// `disabled`. Every frame, so an option put in a locked choice, or taken
-/// out of one, or one that stops being an option, is locked or let go of
-/// as it is.
+/// `disabled`. In a frame a choice changed, or a part or what is around
+/// one came, went or moved ([`PartsMoved`]), so an option put in a locked
+/// choice, or taken out of one, or one that stops being an option, is
+/// locked or let go of as it is. A frame with none of these costs nothing
+/// here.
 pub(super) fn lock_choice_options(
+    moved: Res<PartsMoved>,
+    chosen: Query<(), Changed<Choice>>,
     options: Query<OptionQuery, With<ChoiceOption>>,
     strays: Query<Entity, (With<OfALockedChoice>, Without<ChoiceOption>)>,
     choices: Query<&Choice>,
     mut commands: Commands,
 ) {
+    if !moved.is_changed() && chosen.is_empty() {
+        return;
+    }
     for (entity, parent, held) in &options {
         let locked = parent
             .and_then(|parent| choices.get(parent.parent()).ok())
