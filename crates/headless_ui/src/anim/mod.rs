@@ -28,8 +28,8 @@ pub enum AfterFade {
 ///   tint of an [`ImageNode`] (written without laying the screen out);
 /// - [`TextColor`] (of text and its spans), [`TextShadow`],
 ///   [`TextBackgroundColor`], [`StrikethroughColor`], [`UnderlineColor`],
-///   the colours of a [`TextCursorStyle`], and the tint of an
-///   [`InlineImage`].
+///   the colours of a [`TextCursorStyle`](bevy::text::TextCursorStyle),
+///   and the tint of an [`InlineImage`].
 ///
 /// Not faded is what Bevy draws in colours no component holds: a
 /// [`ViewportNode`]'s camera image, which it draws untinted, and a
@@ -38,9 +38,22 @@ pub enum AfterFade {
 /// - It fades the colours they would have without it, so a skin easing to
 ///   another look meanwhile fades too instead of showing through. Each
 ///   colour is its own: a write to one shadow, stop or side leaves the
-///   others as the fade has them, and a colour the fade wrote is known as
-///   its own even moved to another place in its component, as when a
-///   shadow before it is taken away.
+///   others as the fade has them, and what was written is put back when
+///   the fade is taken away.
+/// - A write to a component that is a colour and nothing else
+///   ([`BackgroundColor`], [`OuterColor`], [`TextColor`],
+///   [`TextBackgroundColor`], [`StrikethroughColor`], [`UnderlineColor`])
+///   is known by its change tick, whatever colour it writes. In any other
+///   component a colour is known as written by being other than the fade
+///   left it, so one written just as the fade shows it, as a black ring
+///   cleared to [`Color::NONE`] once the fade is over, is taken for the
+///   fade's, and put back as it was before.
+/// - Shadows and gradient stops move when one before them is taken away
+///   or put in, and are known by what the fade left them as. That tells
+///   them apart while the fade is under way, but not once it is over and
+///   has left them all clear: shadows alike but for their alpha, one of
+///   them taken away then, come back by place. A shadow or stop written
+///   as the fade shows another of its component is taken for that one.
 /// - What is spawned or moved under the node while it fades, or after it
 ///   has faded and stayed, fades with it; what is moved out from under it
 ///   is put back, as if the fade were taken away.
@@ -1328,18 +1341,20 @@ mod tests {
     /// writer's: it is faded from, and put back as written.
     ///
     /// Wrong answer: a written colour looked for among all of a node's,
-    /// which takes a fill copied from the ring as shown for the ring's own
-    /// colour, and puts it back in the ring's. Ruled out by: the fill
-    /// checked faded from the copy, and put back as the copy.
+    /// which takes a shadow copied from the ring as shown for the ring's
+    /// own colour, and puts it back in the ring's. Ruled out by: the
+    /// shadow, whose colours are looked for when they move, checked faded
+    /// from the copy, and put back as the copy.
     #[test]
     fn a_colour_copied_from_another_as_shown_is_the_writers() {
         let mut app = app();
+        let shadow = |color| ShadowStyle { color, ..default() };
         let root = app
             .world_mut()
             .spawn((
                 Node::default(),
-                BackgroundColor(Color::WHITE),
                 Outline::new(Val::Px(2.0), Val::ZERO, RED),
+                BoxShadow(vec![shadow(GREEN)]),
             ))
             .id();
         app.world_mut()
@@ -1350,16 +1365,155 @@ mod tests {
         }
         let shown = app.world().get::<Outline>(root).unwrap().color;
         assert!(shown != RED, "the ring fading: {shown:?}");
-        app.world_mut().get_mut::<BackgroundColor>(root).unwrap().0 = shown;
+        app.world_mut().get_mut::<BoxShadow>(root).unwrap().0[0].color = shown;
         app.update();
-        let fill = app.world().get::<BackgroundColor>(root).unwrap().0;
+        let copy = |app: &App| app.world().get::<BoxShadow>(root).unwrap().0[0].color;
         let ring = app.world().get::<Outline>(root).unwrap().color;
         let left = ring.alpha() / RED.alpha();
-        assert_eq!(fill.alpha(), shown.alpha() * left, "faded from the copy");
+        assert_eq!(copy(&app), faded(shown, left), "faded from the copy");
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
-        let fill = app.world().get::<BackgroundColor>(root).unwrap().0;
-        assert_eq!(fill, shown, "put back as copied");
+        assert_eq!(copy(&app), shown, "put back as copied");
+    }
+
+    /// A side of a border written as the fade shows another side is the
+    /// writer's: it is faded from, and put back as written.
+    ///
+    /// Wrong answer: a written colour looked for among its component's
+    /// others, which takes a side copied from another as shown for that
+    /// side's own colour moved, though a border's sides never move. Ruled
+    /// out by: the copy checked faded from, and put back.
+    #[test]
+    fn a_side_copied_from_another_as_shown_is_the_writers() {
+        let border = BorderColor {
+            top: RED,
+            right: GREEN,
+            bottom: BLUE,
+            left: GOLD,
+        };
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE), border))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        for _ in 0..4 {
+            app.update();
+        }
+        let shown = app.world().get::<BorderColor>(root).unwrap().top;
+        assert!(shown != RED, "the border fading: {shown:?}");
+        app.world_mut().get_mut::<BorderColor>(root).unwrap().right = shown;
+        app.update();
+        let right = |app: &App| app.world().get::<BorderColor>(root).unwrap().right;
+        assert_eq!(
+            right(&app),
+            faded(shown, alpha(&app, root)),
+            "faded from the copy"
+        );
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(right(&app), shown, "put back as copied");
+    }
+
+    /// A side of a border cleared once a fade that stays is over, beside a
+    /// side of black, stays clear once the fade is taken away: the fade
+    /// shows black as `Color::NONE`.
+    ///
+    /// Wrong answer: the cleared side taken for the black side's colour,
+    /// which the fade shows just so, moved, and put back black. Ruled out
+    /// by: the sides checked each, put back.
+    #[test]
+    fn a_side_cleared_beside_one_the_fade_shows_so_stays_clear() {
+        let border = BorderColor {
+            top: Color::BLACK,
+            right: GOLD,
+            bottom: GREEN,
+            left: BLUE,
+        };
+        let mut app = app();
+        let root = app.world_mut().spawn((Node::default(), border)).id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.2, AfterFade::Stay));
+        for _ in 0..5 {
+            app.update();
+        }
+        let sides = |app: &App| {
+            let b = app.world().get::<BorderColor>(root).unwrap();
+            [b.top, b.right, b.bottom, b.left]
+        };
+        assert_eq!(sides(&app)[0], Color::NONE, "black, faded all the way");
+        app.world_mut().get_mut::<BorderColor>(root).unwrap().right = Color::NONE;
+        app.update();
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(sides(&app), [Color::BLACK, Color::NONE, GREEN, BLUE]);
+    }
+
+    /// Spawns `paint` beside a white background under a fade of 1 s that
+    /// stays, applies `take` to it 0.2 s in, and checks `colours` 0.4 s in
+    /// against `expected`, faded by the background's share, then put back.
+    fn taken_away_in_part<T: Component<Mutability = Mutable>>(
+        paint: T,
+        take: fn(&mut T),
+        colours: fn(&T) -> Vec<Color>,
+        expected: Vec<Color>,
+    ) {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE), paint))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        for _ in 0..3 {
+            app.update();
+        }
+        take(&mut app.world_mut().get_mut::<T>(root).unwrap());
+        for _ in 0..2 {
+            app.update();
+        }
+        let left = alpha(&app, root);
+        assert!(left > 0.0 && left < 1.0, "fading: {left}");
+        let now = colours(app.world().get::<T>(root).unwrap());
+        let faint: Vec<Color> = expected.iter().map(|&c| faded(c, left)).collect();
+        assert_eq!(now, faint, "each dimmed once");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(colours(app.world().get::<T>(root).unwrap()), expected);
+    }
+
+    /// The first stop of a gradient taken away under a fade, of a fill or
+    /// of a border: the stops left, moved a place, stay dimmed once, and
+    /// come back exactly.
+    ///
+    /// Wrong answer: stops known by their place alone, as a border's sides
+    /// are, so that each moved stop is taken for one written anew and
+    /// dimmed again. Ruled out by: both kinds of gradient, their stops
+    /// checked exactly, faded and put back.
+    #[test]
+    fn a_stop_taken_away_under_a_fade_leaves_the_rest_dimmed_once() {
+        let stops = || LinearGradient::to_bottom(vec![RED.into(), GREEN.into(), GOLD.into()]);
+        fn take(gradients: &mut [Gradient]) {
+            if let Gradient::Linear(g) = &mut gradients[0] {
+                g.stops.remove(0);
+            }
+        }
+        taken_away_in_part(
+            BackgroundGradient::from(stops()),
+            |g| take(&mut g.0),
+            |g| gradient_colours(&g.0),
+            vec![GREEN, GOLD],
+        );
+        taken_away_in_part(
+            BorderGradient::from(stops()),
+            |g| take(&mut g.0),
+            |g| gradient_colours(&g.0),
+            vec![GREEN, GOLD],
+        );
     }
 
     /// One side of a border written every frame under a fade that is over,

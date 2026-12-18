@@ -106,9 +106,15 @@ enum Shape {
     /// just as the fade showed it.
     Colour,
     /// The component holds more than one colour, or more than a colour
-    /// (a ring's width, an image's crop): a write may be to any of it, so
-    /// only a colour found other than the fade left it was written.
-    Parts,
+    /// (a ring's width, an image's crop), each colour always in its place:
+    /// a write may be to any of it, so only a colour found other than the
+    /// fade left it was written.
+    Fixed,
+    /// The component holds a list of colours (shadows, stops), which move
+    /// when one before them is taken away or put in: a colour found other
+    /// than the fade left it may be one of the others, moved, and is
+    /// looked for among them by what the fade left it as.
+    Moving,
 }
 
 /// What a [`Brush`] does to each colour.
@@ -145,6 +151,8 @@ struct Brush<'a> {
     /// Whether someone else wrote the component's colour since the fade
     /// last painted it: known only of a component that is a colour.
     written: bool,
+    /// Whether the component's colours can move ([`Shape::Moving`]).
+    moves: bool,
     /// Where the colour to come, or the next after it, is in `found`.
     next: usize,
 }
@@ -164,6 +172,7 @@ impl<'a> Brush<'a> {
             component: 0,
             slot: 0,
             written: false,
+            moves: false,
             next: 0,
         }
     }
@@ -182,6 +191,7 @@ impl<'a> Brush<'a> {
         self.component += 1;
         self.slot = 0;
         self.written = false;
+        self.moves = false;
         canvas.is_some_and(|canvas| canvas.paint(self))
     }
 
@@ -232,13 +242,14 @@ impl<'a> Brush<'a> {
 
     /// What `colour`, the colour of the component and place `key`, would
     /// be without the fade, if it was not found in its place as the fade
-    /// left it: none if it was written, or else the one of the component's
-    /// colours the fade left as `colour`, moved, as a shadow is when one
-    /// before it is taken away. The colours found that it passes over,
-    /// gone or written since, and one it finds moved, set the brush to
-    /// list the colours anew. In a component of [`Shape::Parts`], a colour
-    /// someone else writes just as the fade left one is taken for the
-    /// fade's: nothing tells them apart.
+    /// left it: none if it was written, or if its component's colours
+    /// never move; or else the one of the component's colours the fade
+    /// left as `colour`, moved, as a shadow is when one before it is taken
+    /// away. The colours found that it passes over, gone or written since,
+    /// and one it finds moved, set the brush to list the colours anew. In
+    /// a component of [`Shape::Moving`], a colour someone else writes just
+    /// as the fade left another is taken for that one: nothing tells them
+    /// apart.
     #[cold]
     #[inline(never)]
     fn moved(&mut self, key: (u8, u32), colour: Color) -> Option<Color> {
@@ -253,7 +264,9 @@ impl<'a> Brush<'a> {
             self.renew();
             self.next += 1;
         }
-        if self.written {
+        // A written colour is in a component of `Shape::Colour`, which
+        // doesn't move.
+        if !self.moves {
             return None;
         }
         let was = self.was;
@@ -298,6 +311,7 @@ impl<T: Colours> Canvas for Mut<'_, T> {
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) -> bool {
         brush.written = T::SHAPE == Shape::Colour && self.is_changed();
+        brush.moves = T::SHAPE == Shape::Moving;
         let mut changed = false;
         self.bypass_change_detection()
             .each(|colour| changed |= brush.stroke(colour));
@@ -309,7 +323,7 @@ impl<T: Colours> Canvas for Mut<'_, T> {
 }
 
 /// An image is tinted without laying the screen out again. It is of
-/// [`Shape::Parts`]: a change to its crop or texture marks it as one to
+/// [`Shape::Fixed`]: a change to its crop or texture marks it as one to
 /// its tint does, and Bevy marks its size when it measures it again.
 impl Canvas for ImageRedrawItem<'_, '_> {
     #[inline(always)]
@@ -383,7 +397,7 @@ impl Colours for OuterColor {
 }
 
 impl Colours for BorderColor {
-    const SHAPE: Shape = Shape::Parts;
+    const SHAPE: Shape = Shape::Fixed;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.top);
@@ -394,7 +408,7 @@ impl Colours for BorderColor {
 }
 
 impl Colours for Outline {
-    const SHAPE: Shape = Shape::Parts;
+    const SHAPE: Shape = Shape::Fixed;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
@@ -413,7 +427,7 @@ fn each_stop(gradients: &mut [Gradient], mut paint: impl FnMut(&mut Color)) {
 }
 
 impl Colours for BackgroundGradient {
-    const SHAPE: Shape = Shape::Parts;
+    const SHAPE: Shape = Shape::Moving;
 
     fn each(&mut self, paint: impl FnMut(&mut Color)) {
         each_stop(&mut self.0, paint);
@@ -421,7 +435,7 @@ impl Colours for BackgroundGradient {
 }
 
 impl Colours for BorderGradient {
-    const SHAPE: Shape = Shape::Parts;
+    const SHAPE: Shape = Shape::Moving;
 
     fn each(&mut self, paint: impl FnMut(&mut Color)) {
         each_stop(&mut self.0, paint);
@@ -429,7 +443,7 @@ impl Colours for BorderGradient {
 }
 
 impl Colours for BoxShadow {
-    const SHAPE: Shape = Shape::Parts;
+    const SHAPE: Shape = Shape::Moving;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         for shadow in &mut self.0 {
@@ -447,7 +461,7 @@ impl Colours for TextColor {
 }
 
 impl Colours for TextShadow {
-    const SHAPE: Shape = Shape::Parts;
+    const SHAPE: Shape = Shape::Fixed;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
@@ -479,7 +493,7 @@ impl Colours for UnderlineColor {
 }
 
 impl Colours for TextCursorStyle {
-    const SHAPE: Shape = Shape::Parts;
+    const SHAPE: Shape = Shape::Fixed;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
@@ -492,7 +506,7 @@ impl Colours for TextCursorStyle {
 }
 
 impl Colours for InlineImage {
-    const SHAPE: Shape = Shape::Parts;
+    const SHAPE: Shape = Shape::Fixed;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
