@@ -106,6 +106,26 @@ impl Default for DropdownPlacement {
     }
 }
 
+/// The layer of an open [`Dropdown`]'s popup: the UI root it spawns over
+/// the whole window, tied to it with [`PopupOf`]. Of the dropdown's
+/// [`Popups`], these are its own; it leaves any other alone.
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct DropdownLayer;
+
+/// The dropdown's own popup layers among `popups`: those with a
+/// [`DropdownLayer`].
+fn own_layers<'a>(
+    popups: Option<&'a Popups>,
+    layers: &'a Query<(), With<DropdownLayer>>,
+) -> impl Iterator<Item = Entity> + 'a {
+    popups
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|&popup| layers.contains(popup))
+}
+
 /// Triggered on a [`Dropdown`] when it spawns its popup, opening or built
 /// again: the look fills `area` with a [`DropdownPopup`]. Later changes
 /// are shown in place: the selected option by [`SelectedOption`].
@@ -257,7 +277,7 @@ fn open_with_arrows(
 fn dropdown_of(
     entity: Entity,
     parents: &Query<&ChildOf>,
-    popups: &Query<&PopupOf>,
+    popups: &Query<&PopupOf, With<DropdownLayer>>,
 ) -> Option<Entity> {
     std::iter::once(entity)
         .chain(parents.iter_ancestors(entity))
@@ -272,7 +292,7 @@ fn pick_option(
     activate: On<Activate>,
     options: Query<&DropdownOption>,
     parents: Query<&ChildOf>,
-    popups: Query<&PopupOf>,
+    popups: Query<&PopupOf, With<DropdownLayer>>,
     mut dropdowns: Query<&mut Dropdown, Without<InteractionDisabled>>,
     mut focus: ResMut<InputFocus>,
     mut commands: Commands,
@@ -393,9 +413,14 @@ fn row_for(
 }
 
 /// An entity that loses its [`Dropdown`] loses its popup too.
-fn remove_popups(remove: On<Remove<Dropdown>>, popups: Query<&Popups>, mut commands: Commands) {
-    for &popup in popups.get(remove.entity).into_iter().flatten() {
-        commands.entity(popup).try_despawn();
+fn remove_popups(
+    remove: On<Remove<Dropdown>>,
+    popups: Query<&Popups>,
+    layers: Query<(), With<DropdownLayer>>,
+    mut commands: Commands,
+) {
+    for layer in own_layers(popups.get(remove.entity).ok(), &layers) {
+        commands.entity(layer).try_despawn();
     }
 }
 
@@ -510,7 +535,7 @@ fn is_shown(entity: Entity, nodes: &Shown, parents: &Query<&ChildOf>) -> bool {
 /// What [`sync_popups`] reads of the open popups: their camera, their
 /// options and whether focus is on something still there.
 type PopupParts<'w, 's> = (
-    Query<'w, 's, Option<&'static UiTargetCamera>, With<PopupOf>>,
+    Query<'w, 's, Option<&'static UiTargetCamera>, With<DropdownLayer>>,
     Query<'w, 's, &'static Children>,
     Query<'w, 's, (&'static DropdownOption, Has<SelectedOption>)>,
     Query<'w, 's, ()>,
@@ -522,7 +547,7 @@ type PopupParts<'w, 's> = (
 /// its selected option, and focus, if it was on an option that went.
 fn sync_popups(
     mut dropdowns: DropdownsWithPopups,
-    (nodes, parents): (Shown, Query<&ChildOf>),
+    (nodes, parents, layers): (Shown, Query<&ChildOf>, Query<(), With<DropdownLayer>>),
     (cameras, children, options, alive): PopupParts,
     mut focus: ResMut<InputFocus>,
     mut commands: Commands,
@@ -531,17 +556,17 @@ fn sync_popups(
         if dropdown.open && (locked || !is_shown(entity, &nodes, &parents)) {
             dropdown.open = false;
         }
-        let shown: &[Entity] = popups.map_or(&[], |popups| popups);
+        let shown = || own_layers(popups, &layers);
         if !dropdown.open {
-            if shown.is_empty() {
+            if shown().next().is_none() {
                 continue;
             }
             let refocus = focus.get().is_some_and(|focused| {
-                shown.iter().any(|&popup| {
+                shown().any(|popup| {
                     focused == popup || children.iter_descendants(popup).any(|e| e == focused)
                 })
             });
-            for &popup in shown {
+            for popup in shown() {
                 commands.entity(popup).despawn();
             }
             if refocus {
@@ -550,12 +575,12 @@ fn sync_popups(
             continue;
         }
         let camera = camera.and_then(ComputedUiTargetCamera::get);
-        if shown.is_empty() {
+        if shown().next().is_none() {
             let selected = dropdown.selected;
             commands.queue(move |world: &mut World| open_popup(world, entity, selected, camera));
             continue;
         }
-        for &layer in shown {
+        for layer in shown() {
             // Worked out after it opened, or moved since.
             if let Ok(drawn_by) = cameras.get(layer)
                 && drawn_by.map(|c| c.0) != camera
@@ -604,7 +629,12 @@ fn open_popup(world: &mut World, dropdown: Entity, selected: usize, camera: Opti
         ..default()
     };
     // The whole window: a press here is outside the options.
-    let mut layer = world.spawn((whole.clone(), GlobalZIndex(DROPDOWN_Z), PopupOf(dropdown)));
+    let mut layer = world.spawn((
+        DropdownLayer,
+        whole.clone(),
+        GlobalZIndex(DROPDOWN_Z),
+        PopupOf(dropdown),
+    ));
     if let Some(camera) = camera {
         layer.insert(UiTargetCamera(camera));
     }
@@ -747,7 +777,7 @@ type Placing<'w, 's> = (
         'w,
         's,
         (&'static PopupOf, &'static Children, &'static mut Visibility),
-        Without<DropdownPopup>,
+        (With<DropdownLayer>, Without<DropdownPopup>),
     >,
     Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform)>,
 );
@@ -794,16 +824,15 @@ type DescribedOptions<'w, 's> = Query<
 /// button's; anything else is given one.
 fn describe_dropdowns(
     mut dropdowns: Described,
+    layers: Query<(), With<DropdownLayer>>,
     children: Query<&Children>,
     lists: Query<(), With<DropdownList>>,
     mut options: DescribedOptions,
     mut commands: Commands,
 ) {
     for (entity, dropdown, popups, accessible) in &mut dropdowns {
-        let layers: &[Entity] = popups.map_or(&[], |popups| popups);
-        let list = layers
-            .iter()
-            .flat_map(|&layer| children.iter_descendants(layer))
+        let list = own_layers(popups, &layers)
+            .flat_map(|layer| children.iter_descendants(layer))
             .find(|&e| lists.contains(e));
         let controls: Vec<NodeId> = list
             .map(|list| NodeId(list.to_bits()))
@@ -834,10 +863,7 @@ fn describe_dropdowns(
                 commands.entity(entity).insert(AccessibilityNode(node));
             }
         }
-        for row in layers
-            .iter()
-            .flat_map(|&layer| children.iter_descendants(layer))
-        {
+        for row in own_layers(popups, &layers).flat_map(|layer| children.iter_descendants(layer)) {
             let Ok((accessible, selected)) = options.get_mut(row) else {
                 continue;
             };
@@ -1008,6 +1034,7 @@ fn scroll_into_view(
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins(crate::popup::PopupPlugin)
         .register_type::<Dropdown>()
+        .register_type::<DropdownLayer>()
         .register_type::<DropdownPlacement>()
         .register_type::<DropdownPopup>()
         .register_type::<DropdownList>()

@@ -477,6 +477,42 @@ fn an_open_popup_goes_with_its_dropdown() {
     );
 }
 
+/// A popup of the dropdown that is not its list, a game's tooltip, say,
+/// is left alone: kept while the dropdown is closed, beside the list once
+/// it opens and as it closes, and when the dropdown loses its `Dropdown`.
+///
+/// Wrong answer: every popup of the dropdown taken for its list, so the
+/// tooltip goes while the dropdown is closed, or the list never opens
+/// beside it. Ruled out against the list, which opens and goes.
+#[test]
+fn a_dropdown_leaves_other_popups_alone() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    let tip = app
+        .world_mut()
+        .spawn((Node::default(), PopupOf(dropdown)))
+        .id();
+    app.update();
+    app.update();
+    assert!(app.world().get_entity(tip).is_ok(), "kept while closed");
+    activate(&mut app, dropdown);
+    app.update();
+    assert_eq!(popups(&mut app), 1, "the list opens beside it");
+    assert_eq!(shown(&mut app).len(), 3);
+    activate(&mut app, dropdown);
+    assert_eq!(popups(&mut app), 0);
+    assert!(app.world().get_entity(tip).is_ok(), "kept as the list goes");
+    activate(&mut app, dropdown);
+    assert_eq!(popups(&mut app), 1);
+    app.world_mut().entity_mut(dropdown).remove::<Dropdown>();
+    app.update();
+    assert_eq!(popups(&mut app), 0);
+    assert!(
+        app.world().get_entity(tip).is_ok(),
+        "kept as the dropdown goes"
+    );
+}
+
 /// The dropdown's text is in the game's fonts, so the fallbacks a game
 /// registers for them apply to it.
 #[test]
