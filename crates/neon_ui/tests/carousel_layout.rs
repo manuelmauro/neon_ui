@@ -539,7 +539,8 @@ fn a_page_committed_keeps_the_tab_group_the_game_gave_it() {
 ///
 /// Wrong answer: taking the page out of the tab order alone, which
 /// leaves its key on the arrows. Ruled out by: west of the second
-/// page's key, with the first page sliding out to its left.
+/// page's key, with the first page sliding out to its left; east of it,
+/// `before` is found, so the second page's key is on the arrows.
 #[test]
 fn a_page_sliding_out_is_off_the_arrows() {
     let mut app = keys_app();
@@ -547,14 +548,14 @@ fn a_page_sliding_out_is_off_the_arrows() {
     toward_page_1(&mut app, k.carousel);
     assert!(shows(&app, k.keys[0]), "sliding out");
     assert!(rect(&app, k.keys[0]).max.x < rect(&app, k.keys[1]).min.x);
-    focus(&mut app, k.keys[1]);
-    app.update();
-    app.world_mut()
-        .run_system_once(|mut arrows: AutoDirectionalNavigator| {
-            let _ = arrows.navigate(CompassOctant::West);
-        })
-        .unwrap();
-    assert_eq!(focused(&app), Some(k.keys[1]));
+    assert_eq!(
+        arrow(&mut app, k.keys[1], CompassOctant::West),
+        Some(k.keys[1])
+    );
+    assert_eq!(
+        arrow(&mut app, k.keys[1], CompassOctant::East),
+        Some(k.before)
+    );
 }
 
 /// A tab index the game writes on a key of a page out of the tab order
@@ -648,9 +649,24 @@ fn what_comes_on_a_page_out_of_the_tab_order_is_out_and_what_leaves_is_back() {
         tab_cycle(&mut app, k.before),
         [k.keys[1], k.after, k.keys[0], k.before].map(Some)
     );
+    assert!(
+        app.world()
+            .entity(k.keys[0])
+            .contains::<AutoDirectionalNavigation>()
+    );
+    assert!(
+        !app.world()
+            .entity(newcomer)
+            .contains::<AutoDirectionalNavigation>()
+    );
     app.world_mut().entity_mut(newcomer).remove::<ChildOf>();
     app.update();
     assert_eq!(app.world().get::<TabIndex>(newcomer), Some(&TabIndex(0)));
+    assert!(
+        app.world()
+            .entity(newcomer)
+            .contains::<AutoDirectionalNavigation>()
+    );
 }
 
 /// A page taken from its carousel, moved out of it or no longer marked
@@ -972,4 +988,58 @@ fn a_page_moved_out_of_its_carousel_is_on_the_keys_at_once() {
         world.flush();
         assert_eq!(world.get::<TabIndex>(k.keys[2]), None, "moved back in");
     }
+}
+
+/// A key of a page committed again is back on the arrows: east of it is
+/// `before`, to the carousel's right.
+///
+/// Wrong answer: a carousel that puts the tab index back and leaves the
+/// key off the arrows, from which navigation finds nothing. Ruled out
+/// by: the first page's key, slid out and back, reaching `before`.
+#[test]
+fn a_page_committed_again_is_back_on_the_arrows() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    toward_page_1(&mut app, k.carousel);
+    assert!(
+        !app.world()
+            .entity(k.keys[0])
+            .contains::<AutoDirectionalNavigation>(),
+        "off the arrows while it slides out"
+    );
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 0;
+    ui_testkit::frames(&mut app, 60);
+    assert!(
+        app.world()
+            .entity(k.keys[0])
+            .contains::<AutoDirectionalNavigation>()
+    );
+    assert_eq!(
+        arrow(&mut app, k.keys[0], CompassOctant::East),
+        Some(k.before)
+    );
+}
+
+/// A page with a tab index of its own is out of the tab order while it
+/// slides out, the page itself as what is on it, and has it back once
+/// committed.
+///
+/// Wrong answer: holding only what is under the page. Ruled out by: the
+/// page, in the tab order before its key, passed by.
+#[test]
+fn a_page_with_a_tab_index_of_its_own_is_out_of_the_tab_order_while_it_slides() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    app.world_mut().entity_mut(k.pages[1]).insert(TabIndex(-1));
+    app.world_mut().entity_mut(k.pages[0]).insert(TabIndex(0));
+    app.update();
+    assert_eq!(app.world().get::<TabIndex>(k.pages[1]), None, "parked");
+    toward_page_1(&mut app, k.carousel);
+    assert_eq!(app.world().get::<TabIndex>(k.pages[0]), None);
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[1], k.after, k.before].map(Some)
+    );
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(app.world().get::<TabIndex>(k.pages[1]), Some(&TabIndex(-1)));
 }
