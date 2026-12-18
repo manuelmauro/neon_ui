@@ -181,8 +181,8 @@ fn a_patterned_skin_prints_under_the_content() {
 /// A pattern is drawn over the whole of its node from the frame it
 /// spawns, and from the frame it resizes: stretched over the node, the
 /// part of the tiled texture it shows fitted to the node's size in that
-/// same frame, inside its node's corners, in its ink. On a skinned widget
-/// and on a printed card alike.
+/// same frame from the tile's corner, inside its node's corners, in its
+/// ink. On a skinned widget and on a printed card alike.
 ///
 /// Wrong answer: an image sized to its texture rect ([`NodeImageMode::Auto`]),
 /// which Bevy draws in the proportions it measured a frame earlier: a
@@ -210,8 +210,7 @@ fn a_pattern_covers_its_node_from_the_frame_it_spawns_or_resizes() {
         assert_eq!(layers.len(), 2, "{when}");
         for layer in layers {
             let parent = app.world().get::<ChildOf>(layer).unwrap().parent();
-            let corners = |e| app.world().get::<Node>(e).unwrap().border_radius;
-            assert_eq!(corners(layer), corners(parent), "{when}");
+            assert_eq!(corners(app, layer), inner_corners(app, parent), "{when}");
             let ink = match app.world().get::<Skin>(parent) {
                 Some(_) => skin_ink,
                 None => card_ink,
@@ -226,6 +225,7 @@ fn a_pattern_covers_its_node_from_the_frame_it_spawns_or_resizes() {
             let scale = app.world().get::<PatternLayer>(layer).unwrap().scale;
             let tiles = size(app, layer) / scale;
             let rect = image.rect.unwrap();
+            assert_eq!(rect.min, Vec2::ZERO, "{when}");
             assert!(
                 (rect.size() - tiles * TILE_PX as f32).abs().max_element() < 0.5,
                 "{when}: {rect:?} for {tiles} tiles"
@@ -241,6 +241,52 @@ fn a_pattern_covers_its_node_from_the_frame_it_spawns_or_resizes() {
     }
     app.update();
     covered(&mut app, "resized");
+}
+
+/// The radii of `node`'s corners as drawn, in physical px.
+fn corners(app: &App, node: Entity) -> [Vec2; 4] {
+    let r = app
+        .world()
+        .get::<ComputedNode>(node)
+        .unwrap()
+        .border_radius();
+    [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
+}
+
+/// The radii of the inner edge of `node`'s frame, which Bevy draws each
+/// its corner's radius less the frame's width there.
+fn inner_corners(app: &App, node: Entity) -> [Vec2; 4] {
+    let border = app.world().get::<ComputedNode>(node).unwrap().border;
+    let (min, max) = (border.min_inset, border.max_inset);
+    let insets = [min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y)];
+    let outer = corners(app, node);
+    std::array::from_fn(|i| (outer[i] - insets[i]).max(Vec2::ZERO))
+}
+
+/// A skin's layer is printed in the ink of the skin's resting look as soon
+/// as the skin is put on, before the widget first eases: none at all for a
+/// skin that prints only under a finger.
+///
+/// Wrong answers: one ink for every layer; and a skin's first pattern's
+/// ink, which would print a resting button with its hover dots.
+#[test]
+fn a_skin_prints_in_its_resting_ink_from_the_start() {
+    let mut app = app();
+    let palette = *app.world().resource::<Palette>();
+    for skin in [skin::BUTTON_FORWARD, skin::BUTTON] {
+        let widget = app.world_mut().spawn((Node::default(), skin)).id();
+        app.world_mut().flush();
+        let layer = app.world().get::<Children>(widget).unwrap()[0];
+        assert_eq!(
+            app.world().get::<ImageNode>(layer).unwrap().color,
+            skin.idle.resolve(&palette).pattern
+        );
+    }
+    assert_eq!(
+        skin::BUTTON.idle.resolve(&palette).pattern,
+        Color::NONE,
+        "the control: a skin that prints nothing at rest"
+    );
 }
 
 /// A pattern layer is a scene like any other: what a scene puts on it
