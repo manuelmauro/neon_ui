@@ -125,8 +125,12 @@ impl<T: Clone + PartialEq> Track<T> {
     }
 }
 
-/// The fade systems. Systems that colour nodes, such as the kit's skins,
-/// run before them, so that the fade has the last word every frame.
+/// The fade systems, in [`Last`]: after everything `Update` and
+/// `PostUpdate` spawn, move or colour, so that the fade has the last word
+/// on what a frame draws, however late in it a node came under a fade or
+/// was given a colour. Nothing before the UI is drawn reads a node's
+/// colours, so fading them last costs no frame. A system of your own that
+/// colours nodes in `Last` runs before them.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FadeSystems;
 
@@ -145,7 +149,7 @@ impl Plugin for AnimPlugin {
         app.register_type::<FadeOut>()
             .add_observer(start_fade)
             .add_observer(stop_fade)
-            .add_systems(Update, (adopt_newcomers, fade).chain().in_set(FadeSystems));
+            .add_systems(Last, (adopt_newcomers, fade).chain().in_set(FadeSystems));
     }
 
     fn is_unique(&self) -> bool {
@@ -705,6 +709,127 @@ mod tests {
         app.update();
         assert_eq!(alpha(&app, moved), 1.0);
         assert_eq!(app.world().get::<Pickable>(moved), None);
+    }
+
+    /// A white node fading over a second, half way through it: a third of
+    /// a second here, a sixth there, and the rest in the frame `app` is
+    /// about to run.
+    fn half_faded(app: &mut App) -> Entity {
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        for _ in 0..4 {
+            app.update();
+        }
+        root
+    }
+
+    /// What is spawned under a fading node late in a frame, after the
+    /// kits' looks and as late as a system before the UI is laid out, is
+    /// as faint as the node in that very frame.
+    ///
+    /// Wrong answer: adopting newcomers at a point in the frame before the
+    /// last system that spawns them, which draws them unfaded for a frame.
+    /// Ruled out by: the newcomer's alpha checked in the frame it arrives,
+    /// against the fading node's, not merely below one.
+    #[test]
+    fn what_comes_under_a_fade_late_in_a_frame_fades_in_that_frame() {
+        let mut app = app();
+        let root = half_faded(&mut app);
+        app.add_systems(
+            PostUpdate,
+            move |mut commands: Commands, mut once: Local<bool>| {
+                if !std::mem::replace(&mut *once, true) {
+                    commands.spawn((
+                        Node::default(),
+                        BackgroundColor(Color::WHITE),
+                        ChildOf(root),
+                        Late,
+                    ));
+                }
+            },
+        );
+        app.update();
+        let late = single::<Late>(&mut app);
+        let faint = alpha(&app, root);
+        assert!(faint > 0.0 && faint < 1.0, "half way: {faint}");
+        assert_eq!(alpha(&app, late), faint, "as faint as its fade");
+        assert_eq!(app.world().get::<Pickable>(late), Some(&Pickable::IGNORE));
+    }
+
+    /// A node moved under a fading node late in a frame is as faint as the
+    /// node in that frame.
+    ///
+    /// Wrong answer: looking for nodes moved under a fade before the last
+    /// system that moves them. Ruled out by: the move made after `Update`.
+    #[test]
+    fn a_node_moved_under_a_fade_late_in_a_frame_fades_in_that_frame() {
+        let mut app = app();
+        let root = half_faded(&mut app);
+        let moved = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.add_systems(
+            PostUpdate,
+            move |mut commands: Commands, mut once: Local<bool>| {
+                if !std::mem::replace(&mut *once, true) {
+                    commands.entity(moved).insert(ChildOf(root));
+                }
+            },
+        );
+        app.update();
+        let faint = alpha(&app, root);
+        assert!(faint < 1.0, "half way: {faint}");
+        assert_eq!(alpha(&app, moved), faint);
+    }
+
+    /// A colour written under a fade late in a frame, as a kit's look or a
+    /// glow may write one after `Update`, is drawn as faint as the fade
+    /// makes it, in that frame.
+    ///
+    /// Wrong answer: fading before the last system that colours a node,
+    /// which leaves that colour drawn at full strength. Ruled out by: the
+    /// colour written in `PostUpdate`, every frame, and checked each time.
+    #[test]
+    fn a_colour_written_under_a_fade_late_in_a_frame_is_faded() {
+        let mut app = app();
+        let root = half_faded(&mut app);
+        let child = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ChildOf(root),
+            ))
+            .id();
+        app.update();
+        app.add_systems(
+            PostUpdate,
+            move |mut colours: Query<&mut BackgroundColor>| {
+                colours.get_mut(child).unwrap().0 = Color::WHITE;
+            },
+        );
+        for _ in 0..2 {
+            app.update();
+            let faint = alpha(&app, root);
+            assert!(faint < 1.0, "still fading: {faint}");
+            assert_eq!(alpha(&app, child), faint);
+        }
+    }
+
+    #[derive(Component)]
+    struct Late;
+
+    fn single<C: Component>(app: &mut App) -> Entity {
+        app.world_mut()
+            .query_filtered::<Entity, With<C>>()
+            .single(app.world())
+            .unwrap()
     }
 
     /// A fade of no number of seconds is over at once, like one of none,
