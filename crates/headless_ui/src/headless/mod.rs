@@ -38,6 +38,7 @@
 //! [`Button`](bevy::ui_widgets::Button)s, or anything else that triggers
 //! [`Activate`](bevy::ui_widgets::Activate).
 
+use crate::schedule::UiPhase;
 use bevy::prelude::*;
 
 mod carousel;
@@ -47,14 +48,12 @@ mod pager;
 mod stepper;
 
 pub use carousel::{
-    Carousel, CarouselFocus, CarouselPage, CarouselShield, CarouselSystems, EDGE_GIVE, PAN_RATE,
-    ReducedMotion,
+    Carousel, CarouselFocus, CarouselPage, CarouselShield, EDGE_GIVE, PAN_RATE, ReducedMotion,
 };
 pub use choice::{Choice, ChoiceChanged, ChoiceOption};
 pub use dropdown::{
     DROPDOWN_Z, Dropdown, DropdownLayer, DropdownList, DropdownOption, DropdownPlacement,
-    DropdownPopup, DropdownPopupSpawned, DropdownSystems, OpenDropdowns, SelectedOption,
-    dropdown_self_update,
+    DropdownPopup, DropdownPopupSpawned, OpenDropdowns, SelectedOption, dropdown_self_update,
 };
 pub use pager::{
     FLICK_VELOCITY, PageChanged, PageSwipe, Pager, PagerStep, SWIPE_DISTANCE, SwipeThreshold,
@@ -86,19 +85,15 @@ impl Plugin for HeadlessPlugin {
             .add_message::<bevy::input::touch::TouchInput>()
             .add_systems(
                 PreUpdate,
-                pager::forget_lost_swipes
-                    .after(bevy::input::InputSystems)
-                    .before(bevy::picking::PickingSystems::Last),
+                (
+                    pager::forget_lost_swipes.in_set(UiPhase::Ready),
+                    // A swipe let go this frame turns by the speed it was
+                    // let go at, before a still finger's is forgotten.
+                    (pager::end_swipes, pager::hold_swipes_still)
+                        .chain()
+                        .in_set(UiPhase::Input),
+                ),
             )
-            .add_systems(
-                PreUpdate,
-                (pager::end_swipes, pager::hold_swipes_still)
-                    .chain()
-                    .after(bevy::picking::PickingSystems::Last),
-            )
-            // They check and lock the parts' options and keys, which their
-            // looks follow: so before the states are worked out, or a part
-            // is drawn for a frame as it was and eases to how it is.
             .add_systems(
                 Update,
                 (
@@ -106,7 +101,7 @@ impl Plugin for HeadlessPlugin {
                     pager::disable_pager_steps,
                     choice::check_choices,
                 )
-                    .before(crate::interaction::InteractionSystems::States),
+                    .in_set(UiPhase::Parts),
             );
         dropdown::plugin(app);
         carousel::plugin(app);

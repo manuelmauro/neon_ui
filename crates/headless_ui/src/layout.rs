@@ -77,7 +77,10 @@ impl Plugin for ResponsivePlugin {
         crate::schedule::add_phases(app);
         app.init_resource::<WindowClass>()
             .register_type::<WindowClass>()
-            .add_systems(PreUpdate, follow_window);
+            .add_systems(
+                PreUpdate,
+                follow_window.in_set(crate::schedule::UiPhase::Input),
+            );
     }
 }
 

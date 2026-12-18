@@ -2,12 +2,11 @@
 //! keyboard navigation and hidden again by the pointer. The kit sets how it
 //! looks ([`FocusRing`]); neon draws it in the pointer's colour.
 
+use crate::schedule::UiPhase;
 use bevy::{
     input_focus::{InputFocus, InputFocusVisible},
     platform::collections::HashSet,
     prelude::*,
-    ui::UiSystems,
-    ui_widgets::MenuFocusSystem,
 };
 
 use crate::popup::UiTree;
@@ -68,9 +67,10 @@ impl Plugin for FocusPlugin {
             .register_type::<FocusWithinIndicator>()
             .add_systems(
                 PostUpdate,
+                // No ring is drawn around focus the fade over it lets go.
                 update_focus_rings
-                    .after(MenuFocusSystem)
-                    .in_set(UiSystems::Content),
+                    .in_set(UiPhase::Focus)
+                    .after(crate::anim::inert::let_go_of_faded_focus),
             );
     }
 }

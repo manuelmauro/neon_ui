@@ -5,7 +5,7 @@
 //! A kit puts [`ContentInk`] on its looked widgets (a required component
 //! of its skin), and paints through [`ContentPainter`] as its look eases.
 //! Text spawned into a widget later is painted as the widget is now, in
-//! [`InteractionSystems::Newcomers`](crate::interaction::InteractionSystems::Newcomers).
+//! [`UiPhase::Looks`](crate::schedule::UiPhase::Looks).
 //!
 //! An icon takes its colour through [`ImageRedraw`], which draws it again
 //! without laying the screen out.

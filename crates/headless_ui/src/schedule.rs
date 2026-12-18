@@ -65,8 +65,16 @@ pub enum UiPhase {
     /// Pattern layers are cut and fitted to their nodes, and a faded node
     /// is hidden again from screen readers.
     Placement,
-    /// In `Last`: the fades, which dim what a frame draws under them,
-    /// however late in it a node came or was coloured.
+    /// In `Last`: the fades, which hold back a node's `Pickable`, dim its
+    /// colours and put back what no fade covers any more, after everything
+    /// `Update` and `PostUpdate` spawn, move or colour: what a fade dims is
+    /// dimmed in the frame that draws it, however late in it a node came
+    /// under the fade or was given a colour. Bevy's UI and text read those
+    /// colours only to draw them, so dimming them last costs no frame. A
+    /// system that reads one under a fade after `Update`, as bevy_feathers'
+    /// themed icons read their `TextColor` in `PostUpdate`, gets it as it
+    /// stands then: as the fade dimmed it the frame before, or undimmed if
+    /// it was written since.
     FinalPaint,
 }
 
@@ -108,20 +116,7 @@ impl Plugin for PhasesPlugin {
             )
                 .chain(),
         )
-        .configure_sets(Last, FinalPaint)
-        // The sets the phases replace, until their systems are filed.
-        .configure_sets(
-            Update,
-            (
-                crate::interaction::InteractionSystems::States.in_set(State),
-                crate::interaction::InteractionSystems::Looks.in_set(Looks),
-                crate::interaction::InteractionSystems::Newcomers.in_set(Looks),
-                crate::a11y::NamingSystems.in_set(Looks),
-                crate::headless::DropdownSystems.in_set(Behaviour),
-                crate::headless::CarouselSystems.in_set(Behaviour),
-            ),
-        )
-        .configure_sets(Last, crate::anim::FadeSystems.in_set(FinalPaint));
+        .configure_sets(Last, FinalPaint);
     }
 }
 

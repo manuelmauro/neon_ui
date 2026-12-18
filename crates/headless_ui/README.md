@@ -7,6 +7,6 @@ palette, skin or face; see `src/lib.rs` for the modules, and
 
 A kit adds `HeadlessUiPlugin` (more than one kit may: it sets up once),
 requires `VisualState` and `ContentInk` on its looked widgets, eases its
-look towards the `VisualState` in `InteractionSystems::Looks` and paints
+look towards the `VisualState` in `UiPhase::Looks` and paints
 content through `ContentPainter`, and keeps `FocusRing` and
 `OverscrollGlow` in its palette.

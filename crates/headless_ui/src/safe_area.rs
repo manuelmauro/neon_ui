@@ -62,9 +62,10 @@ impl Plugin for SafeAreaPlugin {
             .init_resource::<AppliedInsets>()
             .add_systems(
                 PostUpdate,
+                // The roots are fitted to the insets just measured.
                 (platform::measure, fit_roots)
                     .chain()
-                    .before(bevy::ui::UiSystems::Layout),
+                    .in_set(crate::schedule::UiPhase::Structure),
             );
     }
 }

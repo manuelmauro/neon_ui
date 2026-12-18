@@ -11,11 +11,9 @@
 //! the popups of what is under it, and makes them inert, as it does what
 //! is under it in the tree. And a popup goes with its owner.
 
-use bevy::{
-    ecs::system::SystemParam,
-    prelude::*,
-    ui::{ComputedUiTargetCamera, UiSystems},
-};
+use bevy::{ecs::system::SystemParam, prelude::*, ui::ComputedUiTargetCamera};
+
+use crate::schedule::UiPhase;
 
 /// A popup of the node it names: a UI root of its own, drawn for that
 /// node, its owner, by its owner's UI camera, and under it for what lies
@@ -50,8 +48,9 @@ impl Plugin for PopupPlugin {
         if app.is_plugin_added::<PopupPlugin>() {
             return;
         }
+        crate::schedule::add_phases(app);
         app.add_observer(refuse_loop)
-            .add_systems(PostUpdate, follow_owners_cameras.before(UiSystems::Prepare));
+            .add_systems(PostUpdate, follow_owners_cameras.in_set(UiPhase::Structure));
     }
 
     fn is_unique(&self) -> bool {
