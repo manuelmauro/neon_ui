@@ -1,10 +1,12 @@
 //! Animations a widget plays once: a fade out.
 
 mod colours;
+mod held;
 
 use bevy::{picking::Pickable, prelude::*};
 
 use colours::{ColourTracks, Painted};
+use held::{Holder, hold_back, pass_our_tick};
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -60,25 +62,27 @@ pub enum AfterFade {
 /// - A fade inside a fade multiplies: the inner node is as faint as both
 ///   make it.
 /// - The node and everything under it take no pointer from the moment the
-///   fade begins ([`Pickable::IGNORE`]), so nothing hovers or presses a
-///   node on its way out, nor one left faded with [`AfterFade::Stay`].
-///   Bevy's UI picking reads only each node's own `Pickable` (and whether
-///   it is visible), so the fade writes it, and while it covers a node
-///   that `Pickable` is the fade's alone: the kit's widgets switch their
-///   own pointer blocking some other way (a carousel shows or hides its
-///   shields), and a game should leave it too, and set the one it wants
-///   once the fade is gone.
+///   fade begins: the fade holds each at [`Pickable::IGNORE`], so nothing
+///   hovers or presses a node on its way out, nor one left faded with
+///   [`AfterFade::Stay`]. A `Pickable` anyone else puts on such a node,
+///   writes or takes away meanwhile, even `IGNORE` itself, is recorded,
+///   and the node is held off the pointer again in that frame's
+///   [`FadeSystems`] (written after the frame's picking, as in `Update`,
+///   it is never picked): what was written comes back when the fade is
+///   taken away.
 /// - Inserting it again on a node already fading keeps the time it has
 ///   faded for, not how far it got: the new `seconds` and `then` apply to
 ///   that time, so the fade never starts over, but a longer `seconds`
 ///   lightens the node (a second's fade half way, lengthened to two, is a
 ///   quarter of the way), a shorter one darkens it, and one lengthened
 ///   past its end, even after it ended, picks up from there.
-/// - Removing it puts the node back: its colours unfaded, and on the
-///   pointer as it was.
+/// - Removing it puts the node back, in that frame's [`FadeSystems`]: its
+///   colours unfaded, and on the pointer as it was, or as last written
+///   while it faded. A write made before then, as one made along with
+///   the removal, stands.
 ///
 /// Once a fade that stays is over, it writes nothing more unless something
-/// else repaints the node.
+/// else repaints the node or writes its `Pickable`.
 #[derive(Component, Clone, Copy, Debug, Reflect)]
 #[reflect(Component, Clone)]
 pub struct FadeOut {
@@ -119,22 +123,30 @@ struct Fading {
     elapsed: f32,
 }
 
-/// A node under a fade: what the fade holds back of it, to put back when
-/// the fade is taken away.
+/// A node under a fade: what the fade holds back of it, each on its own,
+/// to put back when the fade is taken away.
 #[derive(Component, Debug)]
 struct Faded {
-    /// Whether the node took the pointer before the fade.
-    pickable: Option<Pickable>,
-    /// Each colour it draws, as it would be without the fade.
+    /// How it takes the pointer.
+    pickable: Holder<Pickable>,
+    /// Each colour it draws.
     colours: ColourTracks,
 }
 
 impl Faded {
-    fn new(pickable: Option<Pickable>) -> Self {
+    /// Takes `node` over as a fade comes to cover it. Called from a
+    /// command, which then calls [`pass_our_tick`].
+    fn seize(node: &mut EntityWorldMut) -> Self {
         Faded {
-            pickable,
+            pickable: Holder::seize(node),
             colours: ColourTracks::default(),
         }
+    }
+
+    /// Puts back on `node`, no longer under a fade, what the fade held
+    /// back of it but its colours.
+    fn put_back_held(self, node: &mut EntityWorldMut) {
+        self.pickable.put_back(node);
     }
 }
 
@@ -167,7 +179,12 @@ impl Plugin for AnimPlugin {
             .add_observer(start_fade)
             .add_observer(stop_fade)
             .add_systems(Update, tick_fades)
-            .add_systems(Last, (adopt_newcomers, fade).chain().in_set(FadeSystems));
+            .add_systems(
+                Last,
+                (adopt_newcomers, hold_back::<Pickable>, fade)
+                    .chain()
+                    .in_set(FadeSystems),
+            );
     }
 
     fn is_unique(&self) -> bool {
@@ -175,19 +192,29 @@ impl Plugin for AnimPlugin {
     }
 }
 
-/// Marks `entity` and everything under it as fading, and takes them off
-/// the pointer. A node already under another fade keeps what it had.
+/// Marks `entity` and everything under it as fading, and holds back what
+/// a fade holds: they are off the pointer from then on. A node already
+/// under another fade keeps what it had.
 fn mark_faded(
     entity: Entity,
     children: &Query<&Children>,
-    pickables: &Query<Option<&Pickable>, Without<Faded>>,
+    unfaded: &Query<(), Without<Faded>>,
     commands: &mut Commands,
 ) {
     for entity in std::iter::once(entity).chain(children.iter_descendants(entity)) {
-        if let Ok(pickable) = pickables.get(entity) {
-            commands
-                .entity(entity)
-                .try_insert((Faded::new(pickable.copied()), Pickable::IGNORE));
+        if unfaded.contains(entity) {
+            commands.queue(move |world: &mut World| {
+                let Ok(mut node) = world.get_entity_mut(entity) else {
+                    return;
+                };
+                // Taken over already by a fade begun with this one.
+                if node.contains::<Faded>() {
+                    return;
+                }
+                let faded = Faded::seize(&mut node);
+                node.insert(faded);
+                pass_our_tick(world);
+            });
         }
     }
 }
@@ -195,11 +222,11 @@ fn mark_faded(
 fn start_fade(
     add: On<Add<FadeOut>>,
     children: Query<&Children>,
-    pickables: Query<Option<&Pickable>, Without<Faded>>,
+    unfaded: Query<(), Without<Faded>>,
     mut commands: Commands,
 ) {
     commands.entity(add.entity).try_insert(Fading::default());
-    mark_faded(add.entity, &children, &pickables, &mut commands);
+    mark_faded(add.entity, &children, &unfaded, &mut commands);
 }
 
 fn stop_fade(remove: On<Remove<FadeOut>>, mut commands: Commands) {
@@ -214,12 +241,12 @@ fn adopt_newcomers(
     parents: Query<&ChildOf>,
     fades: Query<(), With<FadeOut>>,
     children: Query<&Children>,
-    pickables: Query<Option<&Pickable>, Without<Faded>>,
+    unfaded: Query<(), Without<Faded>>,
     mut commands: Commands,
 ) {
     for entity in &newcomers {
         if parents.iter_ancestors(entity).any(|e| fades.contains(e)) {
-            mark_faded(entity, &children, &pickables, &mut commands);
+            mark_faded(entity, &children, &unfaded, &mut commands);
         }
     }
 }
@@ -265,12 +292,13 @@ fn fade(
         }
         // The fade has been taken away: what it held back is put back.
         faded.colours.put_back(&mut painted);
-        let mut node = commands.entity(entity);
-        node.remove::<Faded>();
-        match faded.pickable {
-            Some(pickable) => node.insert(pickable),
-            None => node.remove::<Pickable>(),
-        };
+        commands.queue(move |world: &mut World| {
+            if let Ok(mut node) = world.get_entity_mut(entity)
+                && let Some(faded) = node.take::<Faded>()
+            {
+                faded.put_back_held(&mut node);
+            }
+        });
     }
 }
 
@@ -534,6 +562,160 @@ mod tests {
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
         assert_eq!(app.world().get::<Pickable>(root), Some(&see_through));
+    }
+
+    /// Lets through what is under it, but hovers.
+    const SEE_THROUGH: Pickable = Pickable {
+        should_block_lower: false,
+        is_hoverable: true,
+    };
+
+    /// A white node, `pickable` or not, 0.1 s into a fade of 1 s.
+    fn fading(app: &mut App, pickable: Option<Pickable>) -> Entity {
+        let mut node = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)));
+        if let Some(pickable) = pickable {
+            node.insert(pickable);
+        }
+        let node = node.id();
+        app.update();
+        app.world_mut()
+            .entity_mut(node)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        app.update();
+        app.update();
+        node
+    }
+
+    fn pickable(app: &App, node: Entity) -> Option<Pickable> {
+        app.world().get::<Pickable>(node).copied()
+    }
+
+    /// Takes the fade away from `node` and runs the frame.
+    fn unfade(app: &mut App, node: Entity) {
+        app.world_mut().entity_mut(node).remove::<FadeOut>();
+        app.update();
+    }
+
+    /// Someone else's `Pickable` put on a node under a fade is held back:
+    /// the node is off the pointer again by the end of that frame, and the
+    /// write is what comes back once the fade is taken away.
+    ///
+    /// Wrong answers: a fade that takes the node off the pointer only as
+    /// it begins, ruled out by the first check; one that puts back what
+    /// the node had before the fade (nothing), by the second.
+    #[test]
+    fn a_pickable_written_under_a_fade_is_held_back_then_put_back() {
+        let mut app = app();
+        let node = fading(&mut app, None);
+        app.world_mut().entity_mut(node).insert(SEE_THROUGH);
+        app.update();
+        assert_eq!(pickable(&app, node), Some(Pickable::IGNORE), "held back");
+        unfade(&mut app, node);
+        assert_eq!(
+            pickable(&app, node),
+            Some(SEE_THROUGH),
+            "the write put back"
+        );
+    }
+
+    /// A `Pickable` someone else takes away under a fade: the node stays
+    /// off the pointer, and has none once the fade is taken away.
+    ///
+    /// Wrong answers: a fade that doesn't look again once it has begun,
+    /// leaving the node on the pointer (Bevy's default) while it fades;
+    /// one that puts back the `Pickable` from before the fade.
+    #[test]
+    fn a_pickable_taken_away_under_a_fade_stays_away() {
+        let mut app = app();
+        let node = fading(&mut app, Some(SEE_THROUGH));
+        app.world_mut().entity_mut(node).remove::<Pickable>();
+        app.update();
+        assert_eq!(pickable(&app, node), Some(Pickable::IGNORE), "held back");
+        unfade(&mut app, node);
+        assert_eq!(pickable(&app, node), None);
+    }
+
+    /// A [`Pickable::IGNORE`] someone else writes under a fade is theirs,
+    /// though it is just what the fade holds the node at: it is what
+    /// comes back.
+    ///
+    /// Wrong answer: a write known by its value alone, so one equal to
+    /// the fade's is taken for the fade's and the node comes back on the
+    /// pointer.
+    #[test]
+    fn an_ignore_written_under_a_fade_is_the_writers() {
+        let mut app = app();
+        let node = fading(&mut app, None);
+        app.world_mut().entity_mut(node).insert(Pickable::IGNORE);
+        app.update();
+        unfade(&mut app, node);
+        assert_eq!(pickable(&app, node), Some(Pickable::IGNORE));
+    }
+
+    /// A `Pickable` written as the fade is taken away, in the same frame,
+    /// is what the node keeps.
+    ///
+    /// Wrong answer: the fade putting back what it last saw, over the
+    /// write, since it puts the node back only in `Last`.
+    #[test]
+    fn a_pickable_written_as_the_fade_goes_is_kept() {
+        let mut app = app();
+        let node = fading(&mut app, Some(SEE_THROUGH));
+        app.world_mut()
+            .entity_mut(node)
+            .remove::<FadeOut>()
+            .insert(Pickable::IGNORE);
+        app.update();
+        assert_eq!(pickable(&app, node), Some(Pickable::IGNORE));
+    }
+
+    /// A `Pickable` written just after the fade takes the node off the
+    /// pointer, with nothing run between, is the writer's.
+    ///
+    /// Wrong answer: the fade's own write known by its change tick alone,
+    /// which a write straight after it shares.
+    #[test]
+    fn a_pickable_written_just_after_the_fade_begins_is_the_writers() {
+        let mut app = app();
+        let node = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.update();
+        app.world_mut()
+            .entity_mut(node)
+            .insert(FadeOut::new(1.0, AfterFade::Stay))
+            .insert(Pickable::IGNORE);
+        app.update();
+        unfade(&mut app, node);
+        assert_eq!(pickable(&app, node), Some(Pickable::IGNORE));
+    }
+
+    /// A node and one under it, both brought under a fade in one frame,
+    /// moved out again: each is put back as it was before the fade.
+    ///
+    /// Wrong answer: the node under the other taken over twice, once with
+    /// each, the second time finding it off the pointer as the first left
+    /// it and keeping that.
+    #[test]
+    fn a_tree_brought_under_a_fade_and_out_comes_back_as_it_was() {
+        let mut app = app();
+        let root = fading(&mut app, None);
+        let elsewhere = app.world_mut().spawn(Node::default()).id();
+        let inner = app.world_mut().spawn(Node::default()).id();
+        let outer = app
+            .world_mut()
+            .spawn((Node::default(), SEE_THROUGH, ChildOf(root)))
+            .add_child(inner)
+            .id();
+        app.update();
+        assert_eq!(pickable(&app, inner), Some(Pickable::IGNORE));
+        app.world_mut().entity_mut(outer).insert(ChildOf(elsewhere));
+        app.update();
+        assert_eq!(pickable(&app, inner), None);
+        assert_eq!(pickable(&app, outer), Some(SEE_THROUGH));
     }
 
     /// A finished fade inserted again with longer to go picks up from
