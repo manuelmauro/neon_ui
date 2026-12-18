@@ -3,17 +3,13 @@
 mod colours;
 mod inert;
 
-use bevy::{
-    ecs::{relationship::Relationship, system::SystemChangeTick},
-    picking::Pickable,
-    prelude::*,
-};
+use bevy::{ecs::relationship::Relationship, picking::Pickable, prelude::*};
 
 use crate::a11y::HiddenFlag;
 use crate::hold::{self, Held, HeldAs, Holdable, Holder, Keys, hold_back};
 use crate::popup::{PopupOf, UiTree};
 use crate::schedule::UiPhase;
-use colours::{ColourTracks, Painted};
+use colours::{ColourTracks, Painted, PaintedItem};
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -224,12 +220,10 @@ impl Plugin for AnimPlugin {
             )
             // A `Pickable` written by someone else is held back before
             // `fade` takes a node no fade covers any more off the fade's
-            // books, so a write made along with the removal stands; and a
-            // ring's `Outline` before it is dimmed, so the fade doesn't
-            // take a game's write for its own.
+            // books, so a write made along with the removal stands.
             .add_systems(
                 Last,
-                (hold_back::<Pickable>, hold_back::<Outline>, fade)
+                (hold_back::<Pickable>, fade)
                     .chain()
                     .in_set(UiPhase::FinalPaint),
             );
@@ -339,15 +333,15 @@ fn tick_fades(
 /// puts back the nodes no fade covers any more.
 ///
 /// A ring's outline held at the ring (see [`crate::focus`]) is dimmed as
-/// it shows, and the dimming is marked as the kit's own write, so its hold
-/// doesn't take it for the game's outline. Its hold runs before, in the
-/// same chain, so that a write of the game's made before the chain is
-/// held back before it is dimmed, not taken for the fade's.
+/// it shows. The fade holds it back itself before it paints it, so that
+/// a game's write made since the fade last ran, wherever it ran, is
+/// recorded and not dimmed, and marks the dimming as the kit's own write,
+/// so that no hold takes it for the game's outline
+/// ([`Held::write_over`]).
 fn fade(
     roots: Query<(&FadeOut, &Fading)>,
     mut nodes: Query<(Entity, &mut Faded, Painted, Option<&mut Held<Outline>>)>,
     tree: UiTree,
-    ticks: SystemChangeTick,
     mut commands: Commands,
 ) {
     for (entity, mut faded, mut painted, ring) in &mut nodes {
@@ -357,23 +351,26 @@ fn fade(
             .filter_map(|e| roots.get(e).ok())
             .map(|(fade, fading)| fade.left(fading.elapsed))
             .reduce(|a, b| a * b);
-        match left {
-            Some(left) => faded.colours.fade(left, &mut painted),
+        let mut paint = |painted: &mut PaintedItem| match left {
+            Some(left) => faded.colours.fade(left, painted),
             None => {
                 // The fade has been taken away: what it held back is put
                 // back.
-                faded.colours.put_back(&mut painted);
+                faded.colours.put_back(painted);
                 commands.queue(move |world: &mut World| {
                     if let Ok(mut node) = world.get_entity_mut(entity) {
                         hold::let_go::<Faded>(&mut node);
                     }
                 });
             }
-        }
-        if let Some(mut ring) = ring
-            && painted.outline_changed() == Some(ticks.this_run())
-        {
-            ring.own(ticks.this_run());
+        };
+        match ring {
+            // No one reads a record's change: only the outline's is marked.
+            Some(mut ring) => {
+                ring.bypass_change_detection()
+                    .write_over(&mut painted, PaintedItem::outline, paint)
+            }
+            None => paint(&mut painted),
         }
     }
 }
@@ -2017,5 +2014,32 @@ mod tests {
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
         assert_eq!(tint(&app), RED, "put back");
+    }
+
+    /// An outline a game system writes in `Last` after the ring's hold
+    /// there, and before the fade, is the game's: held back while the ring
+    /// shows, dimmed or not, and the part's once the ring and the fade go.
+    ///
+    /// Wrong answer: a fade that relies on the ring's hold running just
+    /// before it, which takes such a write for the colour it fades from,
+    /// and its dimming of it for the kit's own write, so the part shows
+    /// the game's width while held, and the gold outline once the ring
+    /// goes. Ruled out by: the ring's width, held, and the blue outline
+    /// after.
+    #[test]
+    fn an_outline_written_just_before_the_fade_is_held_back_and_kept() {
+        use crate::focus::tests::*;
+        let (mut app, _, part) = fading_part();
+        assert_dimmed_ring(&app, part, "before");
+        let blue = Outline::new(px(5), px(2), BLUE);
+        app.init_resource::<Write>()
+            .add_systems(Last, write_once.after(hold_back::<Outline>).before(fade));
+        app.world_mut().resource_mut::<Write>().0 = Some((part, blue));
+        app.update();
+        assert_dimmed_ring(&app, part, "as written");
+        app.update();
+        assert_dimmed_ring(&app, part, "after");
+        ring_and_fade_go(&mut app, part);
+        assert_eq!(outline(&app, part), Some(blue));
     }
 }

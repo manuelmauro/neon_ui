@@ -101,8 +101,9 @@ pub enum UiPhase {
     /// under a fade, or on a carousel page off the keys) that someone
     /// showed is hidden again.
     AfterLayout,
-    /// In `Last`: the fades, which hold back a node's `Pickable` and its
-    /// focus ring's `Outline`, dim its colours and put back what no fade
+    /// In `Last`: the focus rings held back from the game's writes made
+    /// after layout, and the fades, which hold back a node's `Pickable`
+    /// and its focus ring's `Outline`, dim its colours and put back what no fade
     /// covers any more, after everything `Update` and `PostUpdate`
     /// spawn, move or colour: what a fade dims is dimmed in the frame
     /// that draws it, however late in it a node came under the fade or was

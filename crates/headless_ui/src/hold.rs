@@ -378,7 +378,8 @@ pub(crate) struct Held<T: Holdable> {
     /// a command, as it takes the node over or holds it anew, or by a
     /// system that holds it back ([`Held::hold_back`],
     /// [`Held::hold_at`]) or writes over it as the kit's own
-    /// ([`Held::own`]). A write found at that tick is the kit's own.
+    /// ([`Held::write_over`]). A write found at that tick is the kit's
+    /// own.
     ours: Option<Tick>,
     /// The holders that hold it.
     holders: Holders,
@@ -438,11 +439,28 @@ impl<T: Holdable> Held<T> {
         }
     }
 
-    /// Marks the component, last changed at `at`, as the kit's own write,
-    /// not one by anyone else: for a system of the kit that writes over
-    /// the held value as it reads it, as a fade dims a ring's colour.
-    pub(crate) fn own(&mut self, at: Tick) {
-        self.ours = Some(at);
+    /// Has `write` write over what `node` is held at, as the kit's own
+    /// write: for a system of the kit that writes the held component as
+    /// it reads it, as a fade dims a ring's colour. `part` is the node's
+    /// `T` in `node`. The node is held back first ([`Held::hold_back`]),
+    /// so that a write by anyone else since the system last ran is
+    /// recorded, not written over; and the system's own write after is
+    /// marked as the kit's, so that no hold takes it for anyone else's.
+    pub(crate) fn write_over<N>(
+        &mut self,
+        node: &mut N,
+        part: impl Fn(&mut N) -> Option<Mut<'_, T>>,
+        write: impl FnOnce(&mut N),
+    ) where
+        T: PartialEq,
+    {
+        if let Some(mut found) = part(node) {
+            self.hold_back(&mut found);
+        }
+        write(node);
+        if let Some(found) = part(node) {
+            self.ours = Some(found.last_changed());
+        }
     }
 }
 

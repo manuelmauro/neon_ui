@@ -13,7 +13,7 @@ use bevy::{
     prelude::*,
 };
 
-use crate::hold::{self, Held, HeldAs, Holdable, Holder};
+use crate::hold::{self, Held, HeldAs, Holdable, Holder, hold_back};
 use crate::popup::UiTree;
 use crate::schedule::UiPhase;
 
@@ -121,7 +121,11 @@ impl Plugin for FocusPlugin {
                     // of the game's ordered before layout.
                     hold_rings_back.in_set(UiPhase::BeforeLayout),
                 ),
-            );
+            )
+            // And before it is drawn: a game's write after layout, in
+            // `Last` before the final paint, is held back in its frame. A
+            // fade holds back what it paints itself.
+            .add_systems(Last, hold_back::<Outline>.in_set(UiPhase::FinalPaint));
     }
 }
 
@@ -198,7 +202,7 @@ fn update_focus_rings(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use bevy::input_focus::FocusCause;
 
     use super::*;
@@ -206,7 +210,7 @@ mod tests {
 
     const GOLD: Color = Color::srgba(0.9, 0.8, 0.1, 0.7);
     const GREEN: Color = Color::srgba(0.1, 0.8, 0.3, 0.9);
-    const BLUE: Color = Color::srgba(0.1, 0.3, 0.9, 0.6);
+    pub(crate) const BLUE: Color = Color::srgba(0.1, 0.3, 0.9, 0.6);
 
     /// The game's own outline on a widget: 1 px of gold, right on it.
     fn own() -> Outline {
@@ -252,7 +256,7 @@ mod tests {
         app.update();
     }
 
-    fn outline(app: &App, entity: Entity) -> Option<Outline> {
+    pub(crate) fn outline(app: &App, entity: Entity) -> Option<Outline> {
         app.world().get::<Outline>(entity).copied()
     }
 
@@ -326,9 +330,9 @@ mod tests {
     /// What a game system of `PostUpdate` writes to an outline, once,
     /// from a [`Write`].
     #[derive(Resource, Default)]
-    struct Write(Option<(Entity, Outline)>);
+    pub(crate) struct Write(pub(crate) Option<(Entity, Outline)>);
 
-    fn write_once(mut write: ResMut<Write>, mut outlines: Query<&mut Outline>) {
+    pub(crate) fn write_once(mut write: ResMut<Write>, mut outlines: Query<&mut Outline>) {
         if let Some((entity, outline)) = write.0.take() {
             *outlines.get_mut(entity).unwrap() = outline;
         }
@@ -452,5 +456,50 @@ mod tests {
             let expected = if write { blue } else { own() };
             assert_eq!(outline(&app, w.ringed), Some(expected), "{write}");
         }
+    }
+
+    /// A widget focused for good, whose ring is on a part of it with an
+    /// outline of the game's own, the gold one, and under a fade of its
+    /// own that is long, and that doesn't take the focus from the widget:
+    /// the ring is held under the fade for as long as it runs.
+    pub(crate) fn fading_part() -> (App, Entity, Entity) {
+        let (mut app, _) = app();
+        let world = app.world_mut();
+        let widget = world.spawn(Node::default()).id();
+        let part = world
+            .spawn((Node::default(), FocusIndicator, own(), ChildOf(widget)))
+            .id();
+        focus(&mut app, Some(widget));
+        app.world_mut()
+            .entity_mut(part)
+            .insert(FadeOut::new(100.0, AfterFade::Stay));
+        ui_testkit::frames(&mut app, 2);
+        (app, widget, part)
+    }
+
+    /// Lets the ring go, and the fade, and runs a frame after each.
+    pub(crate) fn ring_and_fade_go(app: &mut App, part: Entity) {
+        focus(app, None);
+        app.world_mut().entity_mut(part).remove::<FadeOut>();
+        app.update();
+    }
+
+    /// The ring under a fade, as it should be: its width and offset, and
+    /// its colour dimmed.
+    pub(crate) fn assert_dimmed_ring(app: &App, part: Entity, what: &str) {
+        let found = outline(app, part).unwrap();
+        let ring = ring(app);
+        assert_eq!(
+            (found.width, found.offset),
+            (ring.width, ring.offset),
+            "{what}"
+        );
+        let alpha = found.color.alpha();
+        assert!(alpha < ring.color.alpha() && alpha > 0.0, "{what}: {alpha}");
+        assert_eq!(
+            found.color.with_alpha(1.0),
+            ring.color.with_alpha(1.0),
+            "{what}"
+        );
     }
 }

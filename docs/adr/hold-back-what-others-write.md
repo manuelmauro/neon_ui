@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: Hold back what others write
-description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled; a focus ring''s Outline, at the value the FocusRing resource gives; the ActivateOnPress, held off, and TapToActivate, held on, of a control inside a scroll), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, the HiddenFromScreenReaders mark and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value read from the world, which the owner of what it is read from moves held nodes to as that changes) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, the kit''s own writes over a held value (another hold_back''s, a fade''s dimming) are marked as its own, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
+description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled; a focus ring''s Outline, at the value the FocusRing resource gives; the ActivateOnPress, held off, and TapToActivate, held on, of a control inside a scroll), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, the HiddenFromScreenReaders mark and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value read from the world, which the owner of what it is read from moves held nodes to as that changes) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, the kit''s own writes over a held value (another hold_back''s, a fade''s dimming, which holds the node back first) are marked as its own, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
 tags: [architecture, input, focus]
 generated:
   by: arkouda/0.8.0
@@ -141,11 +141,13 @@ as a public holder taken off by hand left the node locked for good.
   anew after a removal), those `hold_back` makes (so that it can run
   before each of several readers, one instance not taking another's
   write for a game's), and those of a kit system that writes over the
-  held value as it reads it (`Held::own`): the fade dims a held ring's
-  colour, and marks the dimming its own. `hold_back::<Outline>` runs in
-  the fade's own chain just before it, so that a game's write made in
-  `Last` before `UiPhase::FinalPaint` is held back before the fade
-  finds it, not dimmed and taken for the fade's.
+  held value as it reads it (`Held::write_over`): the fade dims a held
+  ring's colour. `write_over` holds the node back first, as `hold_back`
+  does, then has the system write, then marks the write as the kit's,
+  so a game's write made since the fade last ran, wherever it ran
+  against `UiPhase::FinalPaint`, is recorded before the fade finds it,
+  not dimmed and taken for the fade's. Nothing orders the fade against
+  the ring's other holds.
 - Since the held value is the component's, every holder of it on a
   node holds it alike, and they share one record of it there
   (`Held<T>`): what the node would have without any of them (the latest

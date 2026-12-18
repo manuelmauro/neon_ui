@@ -3,7 +3,7 @@
 //! and puts it back as it was.
 
 use bevy::{
-    ecs::{change_detection::Tick, component::Mutable, query::QueryData},
+    ecs::{component::Mutable, query::QueryData},
     prelude::*,
     text::{StrikethroughColor, TextCursorStyle, UnderlineColor},
 };
@@ -359,9 +359,9 @@ pub(super) struct Painted {
 }
 
 impl PaintedItem<'_, '_> {
-    /// The tick the node's outline was last changed at, if it has one.
-    pub(super) fn outline_changed(&self) -> Option<Tick> {
-        self.outline.as_ref().map(|outline| outline.last_changed())
+    /// The node's outline, if it has one.
+    pub(super) fn outline(&mut self) -> Option<Mut<'_, Outline>> {
+        self.outline.as_mut().map(Mut::reborrow)
     }
 
     /// Goes over each component, always in this order, which numbers them.
