@@ -17,14 +17,15 @@ use bevy::{
 };
 
 /// A node that only decorates, a printed pattern or an ornament, which
-/// assistive technology skips, with everything in it.
+/// assistive technology skips.
 ///
-/// It is hidden, rather than left out of the tree: Bevy gives every node
-/// whose image changes a place in the tree, as an image, but changes only
-/// its role, so the node stays hidden.
+/// The mark brings no accessibility node: a decoration has the one Bevy
+/// gives it, or none, and while it is marked that node is hidden,
+/// whenever it is put in. A node that is hidden stays so as Bevy makes it
+/// an image again whenever its image changes, setting its role and label.
+/// The mark owns the node's hidden flag: taking it off shows the node.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default, PartialEq)]
-#[require(AccessibilityNode)]
 #[component(on_insert = hide, on_remove = show)]
 pub struct Decoration;
 
@@ -40,8 +41,8 @@ fn show(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
     }
 }
 
-/// Hides an accessibility node put on a decoration after its mark: one a
-/// game gives it, or one Bevy queued before the mark went on.
+/// Hides an accessibility node put on a decoration: the one Bevy gives an
+/// image, or a new one a game gives it.
 pub(crate) fn hide_new_nodes(
     insert: On<Insert<AccessibilityNode>>,
     mut decorations: Query<&mut AccessibilityNode, With<Decoration>>,
@@ -112,29 +113,68 @@ mod tests {
             .is_hidden()
     }
 
-    /// A node marked as decoration is hidden, whether it is made so or
-    /// marked after it was read, and read again once the mark is taken
-    /// off, keeping what it was.
+    /// An image marked as decoration is hidden, whether it is made so or
+    /// marked after Bevy made it an image, and stays hidden as its image
+    /// changes and Bevy makes it an image again.
     ///
     /// Wrong answer: hiding only a node the mark brings into the tree,
     /// which leaves one Bevy already made an image read (ruled out by the
-    /// node marked after).
+    /// image marked after).
     #[test]
     fn decoration_is_hidden_while_marked() {
-        let mut world = World::new();
-        let made = world.spawn(Decoration).id();
-        assert!(world.get::<AccessibilityNode>(made).unwrap().is_hidden());
-        let image = world
-            .spawn(AccessibilityNode::from(accesskit::Node::new(Role::Image)))
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        let made = app
+            .world_mut()
+            .spawn((Node::default(), ImageNode::default(), Decoration))
             .id();
-        let is_hidden = |world: &World| world.get::<AccessibilityNode>(image).unwrap().is_hidden();
-        assert!(!is_hidden(&world), "read before it is marked");
-        world.entity_mut(image).insert(Decoration);
-        assert!(is_hidden(&world), "marked after");
-        world.entity_mut(image).remove::<Decoration>();
-        assert!(!is_hidden(&world), "unmarked");
-        let node = world.get::<AccessibilityNode>(image).unwrap();
-        assert_eq!(node.role(), Role::Image, "still what it was");
+        let later = app
+            .world_mut()
+            .spawn((Node::default(), ImageNode::default()))
+            .id();
+        app.update();
+        assert!(hidden(&app, made), "made decoration");
+        assert!(!hidden(&app, later), "read before it is marked");
+        app.world_mut().entity_mut(later).insert(Decoration);
+        assert!(hidden(&app, later), "marked after");
+        for entity in [made, later] {
+            let mut image = app.world_mut().get_mut::<ImageNode>(entity).unwrap();
+            image.set_changed();
+        }
+        app.update();
+        for entity in [made, later] {
+            let node = app.world().get::<AccessibilityNode>(entity).unwrap();
+            assert_eq!(node.role(), Role::Image, "made an image again");
+            assert!(node.is_hidden(), "{entity} hidden as its image changes");
+        }
+    }
+
+    /// Taking the mark off leaves a node as Bevy has it without the mark:
+    /// an image is read, as an image, and a node Bevy gives no place in
+    /// the tree has none.
+    ///
+    /// Wrong answer: a mark that brings a node of its own, left behind as
+    /// an empty node of no role, read, once the mark is off (ruled out by
+    /// the plain node).
+    #[test]
+    fn unmarked_a_node_is_as_bevy_has_it() {
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        let plain = app.world_mut().spawn((Node::default(), Decoration)).id();
+        let image = app
+            .world_mut()
+            .spawn((Node::default(), ImageNode::default(), Decoration))
+            .id();
+        app.update();
+        for entity in [plain, image] {
+            app.world_mut().entity_mut(entity).remove::<Decoration>();
+        }
+        app.update();
+        assert!(
+            app.world().get::<AccessibilityNode>(plain).is_none(),
+            "the plain node"
+        );
+        let node = app.world().get::<AccessibilityNode>(image).unwrap();
+        assert_eq!(node.role(), Role::Image, "the image");
+        assert!(!node.is_hidden(), "the image");
     }
 
     /// A decoration given a new accessibility node, by the game or by a
