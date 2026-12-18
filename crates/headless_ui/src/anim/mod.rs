@@ -5,7 +5,7 @@ mod held;
 mod inert;
 
 use bevy::{
-    a11y::AccessibilityNode,
+    a11y::AccessibilitySystems,
     input_focus::tab_navigation::TabIndex,
     picking::Pickable,
     prelude::*,
@@ -13,7 +13,7 @@ use bevy::{
 };
 
 use colours::{ColourTracks, Painted};
-use held::{Holder, hold_back, hold_off, pass_our_tick};
+use held::{Hidden, Holder, hide_again, hide_new_node, hold_back, hold_off, pass_our_tick};
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -90,8 +90,14 @@ pub enum AfterFade {
 ///     the focus rings are drawn and before the next key is sent, so no
 ///     key reaches them; nothing is focused after, as in HTML when what
 ///     has focus can no longer take it;
-///   - screen readers don't see them (their `AccessibilityNode` is
-///     hidden).
+///   - screen readers don't see them: the fade holds each one's
+///     `AccessibilityNode` hidden, whenever it is put there, and a node
+///     shown by anyone else meanwhile is hidden again before Bevy builds
+///     the accessibility tree, and shown when the fade is taken away. A
+///     node hidden in place by anyone else meanwhile looks as the fade
+///     holds it, so comes back as it was before. A
+///     [`Decoration`](crate::a11y::Decoration) holds the node hidden
+///     too, and it is shown only once neither does.
 /// - Inserting it again on a node already fading keeps the time it has
 ///   faded for, not how far it got: the new `seconds` and `then` apply to
 ///   that time, so the fade never starts over, but a longer `seconds`
@@ -149,16 +155,15 @@ struct Fading {
 /// A node under a fade: what the fade holds back of it, each on its own,
 /// to put back when the fade is taken away.
 #[derive(Component, Debug)]
-struct Faded {
+pub(crate) struct Faded {
     /// How it takes the pointer.
     pickable: Holder<Pickable>,
     /// Where it is in the tab order.
     tab_index: Holder<TabIndex>,
     /// Whether it is on the arrows.
     directional: Holder<AutoDirectionalNavigation>,
-    /// Whether it was hidden from screen readers, if it is shown to them
-    /// at all.
-    hidden: Option<bool>,
+    /// Whether screen readers see it.
+    hidden: Hidden,
     /// Each colour it draws.
     colours: ColourTracks,
 }
@@ -167,18 +172,11 @@ impl Faded {
     /// Takes `node` over as a fade comes to cover it. Called from a
     /// command, which then calls [`pass_our_tick`].
     fn seize(node: &mut EntityWorldMut) -> Self {
-        let hidden = node.get_mut::<AccessibilityNode>().map(|mut a11y| {
-            let hidden = a11y.is_hidden();
-            if !hidden {
-                a11y.set_hidden();
-            }
-            hidden
-        });
         Faded {
             pickable: Holder::seize_at(node),
             tab_index: Holder::seize_off(node),
             directional: Holder::seize_off(node),
-            hidden,
+            hidden: Hidden::seize(node),
             colours: ColourTracks::default(),
         }
     }
@@ -189,11 +187,7 @@ impl Faded {
         self.pickable.put_back(node);
         self.tab_index.put_back(node);
         self.directional.put_back(node);
-        if self.hidden == Some(false)
-            && let Some(mut a11y) = node.get_mut::<AccessibilityNode>()
-        {
-            a11y.clear_hidden();
-        }
+        self.hidden.put_back(node);
     }
 }
 
@@ -227,10 +221,14 @@ impl Plugin for AnimPlugin {
             .add_observer(stop_fade)
             .add_observer(hold_off::<TabIndex>)
             .add_observer(hold_off::<AutoDirectionalNavigation>)
+            .add_observer(hide_new_node)
             .add_systems(Update, tick_fades)
             .add_systems(
                 PostUpdate,
-                inert::let_go_of_faded_focus.before(UiSystems::Content),
+                (
+                    inert::let_go_of_faded_focus.before(UiSystems::Content),
+                    hide_again.before(AccessibilitySystems::Update),
+                ),
             )
             .add_systems(
                 Last,

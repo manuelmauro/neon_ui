@@ -27,6 +27,7 @@ pub(super) fn let_go_of_faded_focus(
 #[cfg(test)]
 mod tests {
     use super::super::*;
+    use crate::a11y::Decoration;
     use crate::focus::{FocusIndicator, FocusPlugin};
     use bevy::{
         a11y::AccessibilityNode,
@@ -402,5 +403,157 @@ mod tests {
             app.world().get::<AutoDirectionalNavigation>(card).is_some(),
             "put back"
         );
+    }
+
+    fn hidden(app: &App, entity: Entity) -> bool {
+        app.world()
+            .get::<AccessibilityNode>(entity)
+            .unwrap()
+            .is_hidden()
+    }
+
+    /// The nodes shown to screen readers as Bevy last built the
+    /// accessibility tree, in `PostUpdate`.
+    #[derive(Resource, Default)]
+    struct ReadOut(Vec<Entity>);
+
+    fn watch_read_out(app: &mut App) {
+        app.init_resource::<ReadOut>().add_systems(
+            PostUpdate,
+            (|nodes: Query<(Entity, &AccessibilityNode)>, mut read: ResMut<ReadOut>| {
+                read.0 = nodes
+                    .iter()
+                    .filter(|(_, node)| !node.is_hidden())
+                    .map(|(entity, _)| entity)
+                    .collect();
+            })
+            .after(bevy::a11y::AccessibilitySystems::Update),
+        );
+    }
+
+    fn read_out(app: &App, entity: Entity) -> bool {
+        app.world().resource::<ReadOut>().0.contains(&entity)
+    }
+
+    /// An accessibility node put on a faded node, by the game or by Bevy,
+    /// is hidden from screen readers before they are shown it, and once
+    /// the fade is taken away is as it was put.
+    ///
+    /// Wrong answers: hiding the node there is as the fade begins, which
+    /// leaves one put there later read; and showing them every node once
+    /// the fade is gone. Ruled out by: `b` given a new node, read, and
+    /// the card a hidden one, under the fade; an image under a fade given
+    /// its node by Bevy later in the frame; and the card still hidden
+    /// after.
+    #[test]
+    fn an_accessibility_node_put_under_a_fade_is_hidden() {
+        let (mut app, Row { card, b, .. }) = app();
+        watch_read_out(&mut app);
+        let image = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                ImageNode::default(),
+                FadeOut::new(0.0, AfterFade::Stay),
+            ))
+            .id();
+        fade(&mut app, card, 0.0);
+        app.update();
+        let node = || AccessibilityNode::from(accesskit::Node::new(accesskit::Role::Button));
+        app.world_mut().entity_mut(b).insert(node());
+        let mut hidden_node = node();
+        hidden_node.set_hidden();
+        app.world_mut().entity_mut(card).insert(hidden_node);
+        app.update();
+        assert!(!read_out(&app, b), "b");
+        assert!(hidden(&app, b) && hidden(&app, card));
+        assert!(!read_out(&app, image) && hidden(&app, image), "the image");
+        app.world_mut().entity_mut(card).remove::<FadeOut>();
+        app.world_mut().entity_mut(image).remove::<FadeOut>();
+        app.update();
+        assert!(!hidden(&app, b), "b as put");
+        assert!(hidden(&app, card), "the card as put");
+        assert!(!hidden(&app, image), "the image as Bevy put it");
+    }
+
+    /// A faded node shown to screen readers meanwhile is hidden again
+    /// before they are shown it, and shown once the fade is taken away.
+    ///
+    /// Wrong answers: hiding it only as the fade begins; and putting back
+    /// what it was before (hidden). Ruled out by: `c`, hidden before it
+    /// was moved under the fade, shown by the game under it.
+    #[test]
+    fn a_faded_node_shown_to_screen_readers_is_hidden_again() {
+        let (mut app, Row { card, c, .. }) = app();
+        watch_read_out(&mut app);
+        app.world_mut()
+            .get_mut::<AccessibilityNode>(c)
+            .unwrap()
+            .set_hidden();
+        app.world_mut().entity_mut(c).insert(ChildOf(card));
+        fade(&mut app, card, 0.0);
+        app.update();
+        app.world_mut()
+            .get_mut::<AccessibilityNode>(c)
+            .unwrap()
+            .clear_hidden();
+        app.update();
+        assert!(!read_out(&app, c) && hidden(&app, c), "held hidden");
+        app.world_mut().entity_mut(card).remove::<FadeOut>();
+        app.update();
+        assert!(!hidden(&app, c), "as written");
+    }
+
+    /// A fade and a decoration both keep a node from screen readers, and
+    /// it is shown only once neither does.
+    ///
+    /// Wrong answers: the fade showing a node marked decoration while it
+    /// faded as it goes; and the mark taken off a faded node showing it
+    /// while it still fades. Ruled out by: `b` marked under the fade and
+    /// hidden after it, and `c`, marked before, unmarked under the fade,
+    /// hidden until the fade goes.
+    #[test]
+    fn a_fade_and_a_decoration_each_keep_a_node_from_screen_readers() {
+        let (mut app, Row { card, b, c, .. }) = app();
+        app.world_mut()
+            .entity_mut(c)
+            .insert((Decoration, ChildOf(card)));
+        fade(&mut app, card, 0.0);
+        app.update();
+        app.world_mut().entity_mut(b).insert(Decoration);
+        app.world_mut().entity_mut(c).remove::<Decoration>();
+        app.update();
+        assert!(hidden(&app, c), "unmarked, but faded");
+        app.world_mut().entity_mut(card).remove::<FadeOut>();
+        app.update();
+        assert!(hidden(&app, b), "marked, no longer faded");
+        assert!(!hidden(&app, c), "neither");
+    }
+
+    /// A tree spawned under a fade, a node and one under it, is put back
+    /// whole when the fade is taken away.
+    ///
+    /// Wrong answer: taking each newcomer over once for every newcomer
+    /// above it, the second time finding it hidden and keeping it so.
+    /// Ruled out by: the inner button shown again after.
+    #[test]
+    fn a_tree_spawned_under_a_fade_is_put_back_whole() {
+        let (mut app, Row { card, .. }) = app();
+        fade(&mut app, card, 0.0);
+        app.update();
+        let outer = app
+            .world_mut()
+            .spawn((Node::default(), Button, ChildOf(card)))
+            .id();
+        let inner = app
+            .world_mut()
+            .spawn((Node::default(), Button, ChildOf(outer)))
+            .id();
+        app.update();
+        assert!(hidden(&app, outer) && hidden(&app, inner));
+        app.world_mut().entity_mut(card).remove::<FadeOut>();
+        app.update();
+        assert!(!hidden(&app, outer), "outer");
+        assert!(!hidden(&app, inner), "inner");
     }
 }
