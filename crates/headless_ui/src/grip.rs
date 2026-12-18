@@ -138,11 +138,6 @@ impl Grip {
         }
     }
 
-    /// Whether the drag follows `finger`.
-    pub fn follows(&self, finger: Finger) -> bool {
-        self.followed() == Some(finger)
-    }
-
     /// Follows `finger`, unless the drag follows another: whether it
     /// follows `finger`.
     pub fn follow(&mut self, finger: Finger) -> bool {
@@ -165,11 +160,6 @@ impl Grip {
             Grip::Free => &[],
             Grip::Following { claims, .. } => claims,
         }
-    }
-
-    /// Whether `finger` is on the drag: followed, or holding a control.
-    pub fn has(&self, finger: Finger) -> bool {
-        self.follows(finger) || self.claims_slice().iter().any(|&(on, _)| on == finger)
     }
 
     /// Whether a finger on the drag holds `control` off.
@@ -334,16 +324,14 @@ impl Fingers<'_, '_> {
         releases.chain(ends).collect()
     }
 
-    /// The fingers off `grip`'s drag this frame: those of `lifts` on it,
-    /// lifted; and the others on it picking no longer has down, cancelled.
+    /// The fingers off this frame, for `grip`'s drag: every one of
+    /// `lifts`, lifted (one not on the drag leaves it as it was); and
+    /// those on it picking no longer has down, cancelled.
     pub fn off(&self, grip: &Grip, lifts: &[Finger]) -> Vec<Lift> {
-        let lifted = lifts
-            .iter()
-            .filter(|&&finger| grip.has(finger))
-            .map(|&finger| Lift {
-                finger,
-                end: End::Lifted,
-            });
+        let lifted = lifts.iter().map(|&finger| Lift {
+            finger,
+            end: End::Lifted,
+        });
         let gone = grip
             .fingers()
             .into_iter()

@@ -430,10 +430,8 @@ fn lift_off(
         Off::HandedOver => {
             state.track.clear();
             // Before the drag picks its way, the new finger's own drag
-            // picks it.
-            if !state.scrolling && !state.sideways {
-                state.travelled = Vec2::ZERO;
-            }
+            // picks it (once it has, how far it went is no longer read).
+            state.travelled = Vec2::ZERO;
         }
         Off::Ended => {
             // Pulled past an edge, the scroll lets the pull go rather than
