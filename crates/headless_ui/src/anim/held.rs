@@ -12,10 +12,6 @@ use crate::hold::{HeldAs, Holdable};
 /// How a node takes the pointer: off it, held by a fade.
 impl Holdable for Pickable {
     const HELD: HeldAs<Self> = HeldAs::At(Pickable::IGNORE);
-
-    fn same(&self, other: &Self) -> bool {
-        self == other
-    }
 }
 
 /// Whether screen readers see a node under a fade: the fade holds its

@@ -69,10 +69,6 @@ pub(crate) trait Holdable: Component<Mutability = Mutable> + Clone {
     /// How a node held has it.
     const HELD: HeldAs<Self>;
 
-    /// Whether `self` is `other`: what a node has already is not written
-    /// again.
-    fn same(&self, other: &Self) -> bool;
-
     /// Called once the last holder has put one back on `node`.
     fn put_back(_node: &mut EntityWorldMut) {}
 }
@@ -82,10 +78,6 @@ pub(crate) trait Holdable: Component<Mutability = Mutable> + Clone {
 /// Bevy's `AcquireFocus` still focuses a node with any tab index.
 impl Holdable for TabIndex {
     const HELD: HeldAs<Self> = HeldAs::Off;
-
-    fn same(&self, other: &Self) -> bool {
-        self == other
-    }
 
     /// A tab of Bevy's [`TabList`](bevy::ui_widgets::TabList) given its
     /// index back has its list work out its roving index and selection
@@ -109,19 +101,11 @@ impl Holdable for TabIndex {
 /// that takes a node off them.
 impl Holdable for AutoDirectionalNavigation {
     const HELD: HeldAs<Self> = HeldAs::Off;
-
-    fn same(&self, other: &Self) -> bool {
-        self == other
-    }
 }
 
 /// Whether a control takes input: it doesn't, held locked.
 impl Holdable for InteractionDisabled {
     const HELD: HeldAs<Self> = HeldAs::On(InteractionDisabled);
-
-    fn same(&self, _: &Self) -> bool {
-        true
-    }
 }
 
 /// A node's keys: its [`TabIndex`], so that Tab passes it by and nothing
@@ -187,7 +171,7 @@ impl<T: Holdable> Holds for T {
                 node.remove::<T>();
                 None
             }
-            HeldAs::On(held) | HeldAs::At(held) => write(node, held),
+            HeldAs::On(held) | HeldAs::At(held) => Some(write(node, held)),
         };
         node.insert(Held {
             without,
@@ -208,10 +192,8 @@ impl<T: Holdable> Holds for T {
         if let Some(held) = node.take::<Held<T>>() {
             match held.without {
                 Some(without) => {
-                    if !node.get::<T>().is_some_and(|found| found.same(&without)) {
-                        node.insert(without);
-                        T::put_back(node);
-                    }
+                    node.insert(without);
+                    T::put_back(node);
                 }
                 None => {
                     node.remove::<T>();
@@ -331,20 +313,19 @@ impl<T: Holdable> Held<T> {
     }
 }
 
-/// Writes `held` on `node`, unless it has it: the tick of the write, which
-/// moves the world's change tick on past it, so that a write straight
-/// after it, before any system runs, isn't taken for the kit's.
-fn write<T: Holdable>(node: &mut EntityWorldMut, held: T) -> Option<Tick> {
+/// Writes `held` on `node`: the tick of the write, which moves the world's
+/// change tick on past it, so that a write straight after it, before any
+/// system runs, isn't taken for the kit's.
+fn write<T: Holdable>(node: &mut EntityWorldMut, held: T) -> Tick {
     let tick = node.world().read_change_tick();
     match node.get_mut::<T>() {
-        Some(found) if found.same(&held) => return None,
         Some(mut found) => *found = held,
         None => {
             node.insert(held);
         }
     }
     node.world_scope(World::increment_change_tick);
-    Some(tick)
+    tick
 }
 
 /// Records a `T` put on a held node: one held off is taken off again at
@@ -417,9 +398,7 @@ pub(crate) fn hold_back<T: Holdable>(mut written: Query<(&mut Held<T>, &mut T), 
         }
         record.without = Some(found.clone());
         // Written here, it is older than this system's next run.
-        if !found.same(&held) {
-            *found = held.clone();
-        }
+        *found = held.clone();
     }
 }
 
@@ -455,10 +434,6 @@ mod tests {
 
     impl Holdable for Shade {
         const HELD: HeldAs<Self> = HeldAs::At(Shade(0));
-
-        fn same(&self, other: &Self) -> bool {
-            self == other
-        }
     }
 
     fn app() -> App {

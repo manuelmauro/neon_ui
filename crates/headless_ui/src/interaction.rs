@@ -236,10 +236,6 @@ impl Holder for LooksDisabled {
 /// The cursor on a widget: "not allowed" while it looks disabled.
 impl Holdable for EntityCursor {
     const HELD: HeldAs<Self> = HeldAs::At(EntityCursor::System(SystemCursorIcon::NotAllowed));
-
-    fn same(&self, other: &Self) -> bool {
-        self == other
-    }
 }
 
 /// Widgets whose lock, or the holders of it, changed since the frame
