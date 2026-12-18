@@ -3641,5 +3641,89 @@ mod tests {
                 }
             }
         }
+
+        /// A finger already down on a control in an area as the area takes
+        /// the gesture is part of it: the control is held off, and its
+        /// lift doesn't tap it. For a list and for a swipe.
+        ///
+        /// Wrong-answer: only fingers landing after the area takes the
+        /// gesture are held.
+        /// Ruled-out-by: B, pressed by the second finger before the first
+        /// one's drag passed the slop, held as it does, and not tapped as
+        /// the second finger lifts.
+        #[test]
+        fn a_finger_down_as_an_area_takes_the_gesture_taps_nothing() {
+            let mut app = app();
+            let (scroll, a, b) = two_buttons(&mut app);
+            let (f1, f2) = (finger(1), finger(2));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f1, Down(a)), (f2, Down(b))]);
+            assert!(app.world().entity(b).contains::<Pressed>());
+            fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            assert!(held(&app, b), "held as the list takes it");
+            fingers.frame(&mut app, &[(f2, Up)]);
+            assert_eq!(activated(&app), 0, "not tapped");
+            assert!(!held(&app, b) && held(&app, a));
+            assert_eq!(scrolled(&app, scroll), 20.0);
+
+            let mut app = self::app();
+            app.world_mut().commands().spawn_scene(bsn! {
+                PageSwipe
+                Pager { pages: 3 }
+                Node
+                Children [ @plain_button("A") -- @plain_button("B") ]
+            });
+            app.update();
+            let world = app.world_mut();
+            let area = world
+                .query_filtered::<Entity, With<PageSwipe>>()
+                .single(world)
+                .unwrap();
+            let (a, b) = {
+                let children = world.get::<Children>(area).unwrap();
+                (children[0], children[1])
+            };
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f1, Down(a)), (f2, Down(b))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            assert!(held(&app, b), "held as the swipe takes it");
+            fingers.frame(&mut app, &[(f2, Up)]);
+            assert_eq!(activated(&app), 0, "not tapped");
+        }
+
+        /// A finger down outside an area is no part of its gesture: its
+        /// control isn't held off as the area takes the gesture, and the
+        /// drag isn't handed to it.
+        ///
+        /// Wrong-answer: every finger picking has down counts, wherever it
+        /// is.
+        /// Ruled-out-by: the button outside the list not held as the list
+        /// scrolls, and the list flinging as its finger lifts, not handed
+        /// to the finger outside.
+        #[test]
+        fn a_finger_outside_an_area_is_no_part_of_its_gesture() {
+            let mut app = app();
+            let (scroll, a, _) = two_buttons(&mut app);
+            app.world_mut()
+                .commands()
+                .spawn_scene(bsn! { @plain_button("OUTSIDE") });
+            app.update();
+            let outside = app
+                .world_mut()
+                .query_filtered::<Entity, (With<Button>, Without<ChildOf>)>()
+                .single(app.world())
+                .unwrap();
+            paced(&mut app);
+            let (f1, f2) = (finger(1), finger(2));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f2, Down(outside))]);
+            fingers.frame(&mut app, &[(f1, Down(a))]);
+            for _ in 0..3 {
+                fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            }
+            assert!(!held(&app, outside), "not held");
+            fingers.frame(&mut app, &[(f1, Up)]);
+            assert!(fling_speed(&app, scroll) > 0.0, "flings");
+        }
     }
 }
