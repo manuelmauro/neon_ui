@@ -5,7 +5,8 @@
 use bevy::{picking::Pickable, prelude::*, ui::widget::ImageNodeSize};
 use headless_ui::{
     interaction::VisualState,
-    paint::{ContentInk, ContentPainter, Ink, tint_image},
+    paint::{ContentInk, ContentPainter, Ink},
+    redraw::tint_image,
 };
 
 use super::{EDGE_WIDTH, Shade, Skin, SkinIcon};

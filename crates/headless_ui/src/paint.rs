@@ -7,9 +7,12 @@
 //! Text spawned into a widget later is painted as the widget is now, in
 //! [`InteractionSystems::Newcomers`](crate::interaction::InteractionSystems::Newcomers).
 //!
-//! [`tint_image`] is for any image whose colour eases, in a widget or not.
+//! An icon takes its colour through [`tint_image`](crate::redraw::tint_image),
+//! which draws it again without laying the screen out.
 
 use bevy::{ecs::system::SystemParam, prelude::*, ui::widget::ImageNodeSize};
+
+use crate::redraw::tint_image;
 
 /// The colours a widget paints what is inside it with.
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
@@ -45,27 +48,6 @@ pub struct InkIcon;
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct InkMark;
-
-/// Gives an image another colour, to be drawn again but not laid out.
-///
-/// Bevy takes any change to an [`ImageNode`] for one of its size, and lays
-/// the screen out again: for an image whose colour eases, every frame of
-/// the ease. So the colour is written without marking the [`ImageNode`] as
-/// changed, and its [`ImageNodeSize`] is marked instead. Bevy's renderer
-/// draws an image again for a mark on either, and its layout doesn't look
-/// for one on the size. `Changed<ImageNode>` doesn't see the new colour.
-///
-/// No test here draws, so look at these again when Bevy is upgraded:
-/// `extract_uinode_changes`, `extract_ui_texture_slices` (for sliced and
-/// tiled images) and `update_image_content_size_system`.
-///
-/// An image that has the colour already is left alone.
-pub fn tint_image(image: &mut Mut<ImageNode>, size: &mut Mut<ImageNodeSize>, color: Color) {
-    if image.color != color {
-        image.bypass_change_detection().color = color;
-        size.set_changed();
-    }
-}
 
 type PaintStop = Or<(With<ContentInk>, With<OwnTextColor>)>;
 

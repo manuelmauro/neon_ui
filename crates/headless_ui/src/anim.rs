@@ -2,7 +2,7 @@
 
 use bevy::{picking::Pickable, prelude::*, ui::widget::ImageNodeSize};
 
-use crate::paint::tint_image;
+use crate::redraw::tint_image;
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
