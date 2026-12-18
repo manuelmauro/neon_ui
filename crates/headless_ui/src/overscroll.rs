@@ -13,6 +13,14 @@
 //! and kept still as it scrolls. So it is drawn by the area's camera, in
 //! the area's layer (a modal's, a dropdown's), clipped as the area is, and
 //! goes with the area.
+//!
+//! An area with nothing in it, no UI node of its own under it, is not lit:
+//! the glow shows that its content has gone as far as it goes, and there
+//! is none. Nor could it be drawn there: Bevy lays out a node with
+//! children by them, and one without by its own measure, such as a
+//! text's or an image's, so a glow, the area's one child, would take that
+//! size away. The kit's areas are not lit that way: a scroll moves what
+//! is in it, and a page swipe turns the pager in it.
 
 use bevy::{
     picking::Pickable,
@@ -186,13 +194,14 @@ impl EdgeGlow {
 }
 
 /// Lights and fades every area's edge glows: among the area's children,
-/// one glow for each lit edge, and none for an edge that is not lit; and no
-/// glow out of an area.
+/// one glow for each lit edge, and none for an edge that is not lit or an
+/// area with nothing in it; and no glow out of an area.
 fn glow_edges(
     time: Res<Time>,
     color: Res<OverscrollGlow>,
     mut areas: Query<(Entity, &mut Overscroll, Option<&Children>)>,
     mut glows: Query<(&EdgeGlow, &mut BackgroundGradient)>,
+    content: Query<(), (With<Node>, Without<EdgeGlow>)>,
     placed: Query<(Entity, Option<&ChildOf>), With<EdgeGlow>>,
     mut commands: Commands,
 ) {
@@ -201,12 +210,17 @@ fn glow_edges(
         if overscroll.held || overscroll.glow != [0.0; 4] {
             overscroll.advance(seconds);
         }
+        let children = children.map_or(&[][..], |children| &children[..]);
+        // Bevy lays out a node with children by them, and one without by
+        // its own measure (a text's, an image's): a glow, the one child of
+        // an area with nothing in it, would take its size away.
+        let holds = children.iter().any(|&child| content.contains(child));
         let mut drawn = [false; 4];
-        for &child in children.into_iter().flatten() {
+        for &child in children {
             let Ok((&EdgeGlow(edge), mut fill)) = glows.get_mut(child) else {
                 continue;
             };
-            let glow = overscroll.glow(edge);
+            let glow = if holds { overscroll.glow(edge) } else { 0.0 };
             if glow > 0.0 && !drawn[edge.index()] {
                 drawn[edge.index()] = true;
                 fill.set_if_neq(glow_gradient(edge, color.0, glow));
@@ -217,7 +231,7 @@ fn glow_edges(
         }
         for edge in Edge::ALL {
             let glow = overscroll.glow(edge);
-            if glow > 0.0 && !drawn[edge.index()] {
+            if holds && glow > 0.0 && !drawn[edge.index()] {
                 let lit = (
                     EdgeGlow(edge),
                     glow_node(edge),

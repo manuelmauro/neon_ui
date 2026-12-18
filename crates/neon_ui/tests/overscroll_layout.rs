@@ -12,7 +12,9 @@ use bevy::{
         pointer::{Location, PointerId, PointerLocation},
     },
     prelude::*,
-    ui::{CalculatedClip, ComputedUiTargetCamera, UiGlobalTransform, UiStack, UiSystems},
+    ui::{
+        CalculatedClip, ComputedUiTargetCamera, ContentSize, UiGlobalTransform, UiStack, UiSystems,
+    },
     window::PrimaryWindow,
 };
 use neon_ui::{
@@ -44,8 +46,16 @@ fn area_node(width: f32, height: f32) -> Node {
     }
 }
 
-/// Spawns an area in `node`, held 80 dp past `edge`, not yet laid out.
+/// Spawns an area in `node`, held 80 dp past `edge`, not yet laid out,
+/// with content that takes no room: an area with nothing in it is not lit.
 fn spawn_area(app: &mut App, edge: Edge, node: Node) -> Entity {
+    let area = spawn_empty_area(app, edge, node);
+    app.world_mut().spawn((Node::default(), ChildOf(area)));
+    area
+}
+
+/// Spawns an area in `node`, held 80 dp past `edge`, with nothing in it.
+fn spawn_empty_area(app: &mut App, edge: Edge, node: Node) -> Entity {
     let mut overscroll = Overscroll::default();
     overscroll.set(edge, 80.0);
     app.world_mut().spawn((node, overscroll)).id()
@@ -478,15 +488,20 @@ fn a_replaced_overscroll_takes_its_glow_with_it() {
     assert_eq!(glows(&mut app), [Rect::new(60.0, 276.0, 460.0, 340.0)]);
 }
 
-/// A lit area cloned 130 dp lower glows on its own, and keeps glowing when
-/// the first goes.
+/// A lit area cloned 130 dp lower, with what is in it, glows on its own,
+/// and keeps glowing when the first goes.
 ///
 /// Wrong answer: a clone sharing the first area's glow, which is drawn on
 /// one of them only, and goes with the first.
 #[test]
 fn a_cloned_area_glows_on_its_own() {
     let (mut app, area) = pulled(Edge::Top);
-    let clone = app.world_mut().entity_mut(area).clone_and_spawn();
+    let clone = app
+        .world_mut()
+        .entity_mut(area)
+        .clone_and_spawn_with_opt_out(|builder| {
+            builder.linked_cloning(true);
+        });
     let lower = Node {
         top: px(180),
         ..area_node(200.0, 120.0)
@@ -599,8 +614,8 @@ fn a_glow_lets_the_pointer_through() {
 
 /// An area lit along its top that is given another area's children, top
 /// glow and all, as a list's rows are moved to another, still glows there
-/// once: the glow it is given goes, as it has its own. The area it was
-/// taken from gets a new one.
+/// once: the glow it is given goes, as it has its own. The area they were
+/// taken from, now with nothing in it, has none.
 ///
 /// Wrong answer: keeping every glow found on a lit edge, so that two are
 /// drawn over each other, twice as bright.
@@ -615,7 +630,7 @@ fn an_edge_glows_once_whatever_an_area_is_given() {
 
     app.update();
     assert_eq!(glows_in(&mut app, second), 1);
-    assert_eq!(glows_in(&mut app, first), 1);
+    assert_eq!(glows_in(&mut app, first), 0);
 }
 
 /// How many glows `area` has.
@@ -629,8 +644,9 @@ fn glows_in(app: &mut App, area: Entity) -> usize {
 }
 
 /// A glow out of any area goes: one its area lets go of with the rest of
-/// its children, as a list does to rebuild its rows, and one in an area
-/// whose [`Overscroll`] is taken away.
+/// its children, as a list does to rebuild its rows (the area, given new
+/// ones, glows anew), and one in an area whose [`Overscroll`] is taken
+/// away.
 ///
 /// Wrong answer: walking only the areas' children, which leaves the glow
 /// let go of lit for good, at the corner of the screen as a root of its
@@ -638,12 +654,61 @@ fn glows_in(app: &mut App, area: Entity) -> usize {
 #[test]
 fn a_glow_out_of_an_area_goes() {
     let (mut app, area) = pulled(Edge::Top);
+    let rebuilt = (Node::default(), ChildOf(area));
     app.world_mut().entity_mut(area).detach_all_children();
+    app.world_mut().spawn(rebuilt);
     app.update();
     assert_eq!(glows(&mut app).len(), 1, "a new glow in the area");
     assert_eq!(glows_in(&mut app, area), 1);
 
     app.world_mut().entity_mut(area).remove::<Overscroll>();
     app.update();
+    assert_eq!(glows(&mut app), []);
+}
+
+/// An area with nothing in it, such as a text or an image alone, sized by
+/// what it holds (here 400 × 240 physical pixels), is not lit: a glow
+/// would be its one child, and Bevy lays out a node that has children by
+/// them, not by its own measure, so it would lose its size as it glows. A
+/// child that is not a UI node is not laid out, and changes nothing. Given
+/// a row, 200 × 120 dp, it is lit, and keeps its size.
+///
+/// Wrong answers: lighting every area, so that a text or an image alone
+/// shrinks to nothing; and lighting none that measures itself, though a
+/// node with children is laid out by them, glow or not.
+#[test]
+fn an_area_with_nothing_in_it_is_not_lit() {
+    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let node = Node {
+        position_type: PositionType::Absolute,
+        left: px(30),
+        top: px(50),
+        ..default()
+    };
+    let area = spawn_empty_area(&mut app, Edge::Top, node);
+    let measured = ContentSize::fixed_size(Vec2::new(400.0, 240.0));
+    app.world_mut().entity_mut(area).insert(measured);
+    app.world_mut().spawn(ChildOf(area));
+    let size = |app: &App| app.world().get::<ComputedNode>(area).unwrap().size();
+    for _ in 0..2 {
+        app.update();
+        assert_eq!(size(&app), Vec2::new(400.0, 240.0));
+        assert_eq!(glows(&mut app), [], "nothing in it");
+    }
+
+    let row = Node {
+        width: px(200),
+        height: px(120),
+        ..default()
+    };
+    let row = app.world_mut().spawn((row, ChildOf(area))).id();
+    app.update();
+    assert_eq!(size(&app), Vec2::new(400.0, 240.0));
+    assert_eq!(glows(&mut app), [Rect::new(60.0, 100.0, 460.0, 164.0)]);
+
+    // Its row taken away while it glows, its glow goes too.
+    app.world_mut().despawn(row);
+    app.update();
+    assert_eq!(size(&app), Vec2::new(400.0, 240.0));
     assert_eq!(glows(&mut app), []);
 }
