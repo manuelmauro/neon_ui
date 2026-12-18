@@ -121,7 +121,7 @@ pub(super) fn print_patterns(
     let layer = commands
         .spawn_scene(pattern_layer(
             PatternFill { ink, ..fill },
-            skin.border_radius(),
+            skin.inner_radius(),
         ))
         .id();
     commands

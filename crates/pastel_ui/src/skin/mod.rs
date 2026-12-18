@@ -91,6 +91,13 @@ impl Skin {
     pub(crate) fn border_radius(&self) -> BorderRadius {
         BorderRadius::all(px(self.radius))
     }
+
+    /// The corners of the inside of the skin's frame, which Bevy rounds by
+    /// the frame's corners less its width ([`EDGE_WIDTH`]): those of
+    /// whatever fills the widget edge to edge, as its pattern does.
+    pub(crate) fn inner_radius(&self) -> BorderRadius {
+        BorderRadius::all(px((self.radius - EDGE_WIDTH).max(0.0)))
+    }
 }
 
 pub(crate) struct SkinPlugin;

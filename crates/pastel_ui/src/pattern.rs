@@ -259,8 +259,10 @@ impl Default for PatternLayer {
     }
 }
 
-/// A layer drawing `fill` over the whole of its parent, with the parent's
-/// `radius`. Put it first among the children, so it lies under the rest.
+/// A layer drawing `fill` over the whole of its parent inside any border,
+/// rounded by `radius`: the parent's own corners less the width of its
+/// border, as Bevy rounds the inside of a border. Put it first among the
+/// children, so it lies under the rest.
 pub fn pattern_layer(fill: PatternFill, radius: BorderRadius) -> impl Scene {
     let image = tinted(fill.ink, move |ink| ImageNode {
         image: fill.pattern.handle(),

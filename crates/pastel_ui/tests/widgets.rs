@@ -184,10 +184,13 @@ fn a_patterned_skin_prints_under_the_content() {
 /// same frame from the tile's corner, inside its node's corners, in its
 /// pattern and ink. On a skinned widget and on a printed card alike.
 ///
-/// Wrong answer: an image sized to its texture rect ([`NodeImageMode::Auto`]),
+/// Wrong answers: an image sized to its texture rect ([`NodeImageMode::Auto`]),
 /// which Bevy draws in the proportions it measured a frame earlier: a
 /// square in the middle of a wide button as it spawns, a narrow strip of
-/// a widened one.
+/// a widened one; and a skin's layer rounded like the outside of its
+/// frame, which leaves an unprinted sliver inside each corner of the
+/// 14 dp button. Its frame's insides are rounded by less, while the pill's
+/// are clamped to its height either way.
 #[test]
 fn a_pattern_covers_its_node_from_the_frame_it_spawns_or_resizes() {
     let mut app = app();
@@ -198,22 +201,26 @@ fn a_pattern_covers_its_node_from_the_frame_it_spawns_or_resizes() {
             @PastelTextButton { @label: "Pour", @skin: skin::BUTTON_FORWARD }
             Node { width: px(200), height: px(60) }
             --
+            @PastelTextButton { @label: "Pour", @skin: skin::BUTTON }
+            Node { width: px(200), height: px(60) }
+            --
             @patterned(fill, BorderRadius::all(px(12)))
             Node { width: px(300), height: px(100) }
         ]
     });
     let palette = *app.world().resource::<Palette>();
-    let skin_ink = skin::BUTTON_FORWARD.idle.resolve(&palette).pattern;
-    let skin_pattern = skin::BUTTON_FORWARD.pattern().unwrap().pattern;
     let card_ink = fill.ink.resolve(&palette);
     let covered = |app: &mut App, when: &str| {
         let layers = all::<With<PatternLayer>>(app);
-        assert_eq!(layers.len(), 2, "{when}");
+        assert_eq!(layers.len(), 3, "{when}");
         for layer in layers {
             let parent = app.world().get::<ChildOf>(layer).unwrap().parent();
             assert_eq!(corners(app, layer), inner_corners(app, parent), "{when}");
             let (pattern, ink) = match app.world().get::<Skin>(parent) {
-                Some(_) => (skin_pattern, skin_ink),
+                Some(skin) => (
+                    skin.pattern().unwrap().pattern,
+                    skin.idle.resolve(&palette).pattern,
+                ),
                 None => (fill.pattern, card_ink),
             };
             let image = app.world().get::<ImageNode>(layer).unwrap();
