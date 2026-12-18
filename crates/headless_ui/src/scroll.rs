@@ -96,8 +96,8 @@ impl Scroll {
 #[derive(Component, Clone, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct ScrollDrag {
-    /// The pointer driving the drag, from its first move; or the touch
-    /// that caught a fling, until it lifts.
+    /// The pointer driving the drag, from its first move; or the pointer
+    /// that caught a fling (the mouse's too), until it lets go.
     pointer: Option<PointerId>,
     /// How far the drag went, in dp, until it picks its way.
     travelled: Vec2,
