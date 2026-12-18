@@ -13,7 +13,7 @@ use bevy::{
 };
 use headless_ui::{
     anim::{AfterFade, FadeOut},
-    headless::Dropdown,
+    headless::{Choice, Dropdown},
     interaction::VisualState,
     paint::InkIcon,
     safe_area::SafeAreaRoot,
@@ -530,4 +530,44 @@ fn a_spawned_pattern_is_measured_once() {
         let measured = written.get("ContentSize").cloned().unwrap_or_default();
         assert!(!measured.contains(&layer), "frame {frame}: measured again");
     }
+}
+
+/// Choosing another option reprints the chip chosen in its new skin's
+/// pattern, gingham for the dots its old skin prints under a finger, and
+/// lays nothing out: not in the frame it is chosen, nor in any after it as
+/// the chips ease. (The chip let go prints nothing at rest, and keeps its
+/// texture.)
+///
+/// Wrong answer: the new pattern's texture written as any change to the
+/// layer's `ImageNode`, after which Bevy takes the stretched layer for
+/// resized and lays the screen out again, its texts included.
+#[test]
+fn a_chip_is_reprinted_without_layout() {
+    let mut app = showing(pastel(1200), screens::pastel::tea_party(), IN_PLACE);
+    let choice = one::<Choice>(&mut app);
+    let textures = |app: &mut App| {
+        let world = app.world_mut();
+        let mut layers = world.query_filtered::<&ImageNode, With<PatternLayer>>();
+        layers
+            .iter(world)
+            .map(|image| image.image.id())
+            .collect::<Vec<_>>()
+    };
+    let before = textures(&mut app);
+    app.world_mut().get_mut::<Choice>(choice).unwrap().selected = 1;
+    let mut frames = 0;
+    loop {
+        let written = written_in_a_frame(&mut app);
+        for laid_out in ["ContentSize", "ComputedTextBlock", "ComputedNode"] {
+            assert_eq!(written.get(laid_out), None, "frame {frames}: {laid_out}");
+        }
+        if !written.contains_key("SkinState") {
+            break;
+        }
+        frames += 1;
+        assert!(frames < SETTLE_LIMIT, "never settles");
+    }
+    let after = textures(&mut app);
+    let reprinted = before.iter().zip(&after).filter(|(b, a)| b != a).count();
+    assert_eq!(reprinted, 1, "the chip chosen");
 }

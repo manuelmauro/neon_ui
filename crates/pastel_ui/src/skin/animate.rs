@@ -6,7 +6,7 @@ use bevy::{prelude::*, ui::widget::ImageNodeSize};
 use headless_ui::{
     interaction::VisualState,
     paint::{ContentInk, ContentPainter, Ink},
-    redraw::tint_image,
+    redraw::{retexture_image, tint_image},
 };
 
 use super::{EDGE_WIDTH, Shade, Skin, SkinIcon};
@@ -184,9 +184,7 @@ pub(super) fn animate_skins(
             tint_image(&mut image, &mut size, shade.pattern);
             // A look printed with another pattern prints with it.
             if let Some(PatternFill { pattern, scale, .. }) = look.pattern {
-                if image.image != pattern.handle() {
-                    image.image = pattern.handle();
-                }
+                retexture_image(&mut image, &mut size, pattern.handle());
                 if layer.scale != scale {
                     layer.scale = scale;
                 }

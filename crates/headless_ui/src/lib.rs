@@ -16,9 +16,10 @@
 //! - [`paint`]: colours the text, icons and marks inside a widget with its
 //!   look's [`ContentInk`](paint::ContentInk).
 //! - [`redraw`]: changes how an image is drawn, its colour
-//!   ([`tint_image`](redraw::tint_image)) or the part of its texture it
-//!   shows ([`crop_image`](redraw::crop_image)), without laying the screen
-//!   out again.
+//!   ([`tint_image`](redraw::tint_image)), the part of its texture it
+//!   shows ([`crop_image`](redraw::crop_image)) or the texture itself
+//!   ([`retexture_image`](redraw::retexture_image)), without laying the
+//!   screen out again.
 //! - [`scroll`]: [`Scroll`](scroll::Scroll), a column that scrolls by touch
 //!   drag and wheel, flings, and lets controls in it activate on a tap.
 //! - [`overscroll`]: the edge glow of a scroll or swipe pulled past its end.
