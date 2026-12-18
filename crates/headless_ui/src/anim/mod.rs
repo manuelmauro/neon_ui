@@ -6,6 +6,7 @@ mod inert;
 
 use bevy::{
     a11y::AccessibilitySystems,
+    ecs::relationship::Relationship,
     input_focus::{InputFocusSystems, tab_navigation::TabIndex},
     picking::Pickable,
     prelude::*,
@@ -313,7 +314,7 @@ fn stop_fade(remove: On<Remove<FadeOut>>, mut commands: Commands) {
 /// (`R` is [`ChildOf`]) or a popup ([`PopupOf`]), so it is inert before
 /// anything reads it. What is moved out from under a fade is put back by
 /// [`fade`], which finds no fade around it.
-fn adopt_newcomer<R: Component>(
+fn adopt_newcomer<R: Relationship>(
     insert: On<Insert<R>>,
     tree: UiTree,
     fades: Query<(), With<FadeOut>>,
