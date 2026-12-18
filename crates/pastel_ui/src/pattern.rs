@@ -23,8 +23,9 @@ use bevy::{
     picking::Pickable,
     prelude::*,
     scene::{ResolveContext, ResolvedScene, SceneFunction},
-    ui::UiSystems,
+    ui::{UiSystems, widget::ImageNodeSize},
 };
+use headless_ui::redraw::crop_image;
 
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
@@ -335,18 +336,18 @@ type RefitLayers<'w, 's> = Query<
         &'static PatternLayer,
         &'static ComputedNode,
         &'static mut ImageNode,
+        &'static mut ImageNodeSize,
     ),
     Or<(Changed<ComputedNode>, Changed<PatternLayer>)>,
 >;
 
 /// Stretches every layer's image over its node, wrapping the tile every
-/// [`PatternLayer::scale`] dp from the top left.
+/// [`PatternLayer::scale`] dp from the top left. Laid out already, it is
+/// drawn again in the same frame, and not laid out for it.
 fn fit_layers(mut layers: RefitLayers) {
-    for (layer, node, mut image) in &mut layers {
+    for (layer, node, mut image, mut size) in &mut layers {
         let rect = layer_rect(node.size() * node.inverse_scale_factor, layer.scale);
-        if image.rect != Some(rect) {
-            image.rect = Some(rect);
-        }
+        crop_image(&mut image, &mut size, Some(rect));
     }
 }
 

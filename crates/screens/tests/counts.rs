@@ -19,6 +19,7 @@ use headless_ui::{
     safe_area::SafeAreaRoot,
     scroll::Scroll,
 };
+use pastel_ui::pattern::PatternLayer;
 use ui_testkit::{
     all, changes_in_a_frame, frames, layout_app, load_faces, one, rect, showing, touch,
     written_in_a_frame,
@@ -464,4 +465,69 @@ fn a_despawned_screen_leaves_nothing_behind() {
         gallery,
         light_the_edge_and_open_the_dropdown,
     );
+}
+
+/// A widget given another size is laid out in the frame it changes, and
+/// the screen is still from the next: what is drawn on it follows it in
+/// that same frame, without a second layout.
+///
+/// Wrong answer: pastel's printed pattern refitted to the new size by any
+/// change to its `ImageNode`, after which Bevy measures it again, and lays
+/// out the screen a second time, a frame after the first.
+#[test]
+fn a_resized_widget_is_laid_out_once() {
+    let bare = bare(1);
+    for (name, mut app) in tea_parties(900) {
+        let printed = all::<With<PatternLayer>>(&mut app);
+        let button = all::<With<Button>>(&mut app)
+            .into_iter()
+            .find(|&b| {
+                let children = app.world().get::<Children>(b).unwrap();
+                name != "pastel" || printed.contains(&children[0])
+            })
+            .expect("a button to resize");
+        let width = rect(&app, button).width();
+        let mut node = app.world_mut().get_mut::<Node>(button).unwrap();
+        node.width = px(width + 40.0);
+        let resized = changes_in_a_frame(&mut app);
+        assert!(resized.contains_key("ComputedNode"), "{name}: laid out");
+        assert_eq!(rect(&app, button).width(), width + 40.0, "{name}");
+        for frame in 0..3 {
+            assert_eq!(changes_in_a_frame(&mut app), bare, "{name}, frame {frame}");
+        }
+    }
+}
+
+/// A printed widget spawned on a screen is laid out as it spawns, and its
+/// pattern is not measured again once fitted to it.
+///
+/// Wrong answer: as for a resized widget, the pattern fitted after layout
+/// by a change Bevy measures again in the next frame.
+#[test]
+fn a_spawned_pattern_is_measured_once() {
+    let mut app = showing(pastel(900), screens::pastel::tea_party(), IN_PLACE);
+    let root = one::<SafeAreaRoot>(&mut app);
+    let button = app
+        .world_mut()
+        .commands()
+        .spawn_scene(bsn! {
+            @pastel_ui::controls::PastelTextButton {
+                @label: "Pour",
+                @skin: pastel_ui::skin::BUTTON_FORWARD,
+            }
+        })
+        .insert(ChildOf(root))
+        .id();
+    let spawned = written_in_a_frame(&mut app);
+    let layer = app.world().get::<Children>(button).unwrap()[0];
+    assert!(app.world().get::<PatternLayer>(layer).is_some(), "printed");
+    assert!(
+        spawned["ContentSize"].contains(&layer),
+        "measured as it spawns"
+    );
+    for frame in 0..3 {
+        let written = written_in_a_frame(&mut app);
+        let measured = written.get("ContentSize").cloned().unwrap_or_default();
+        assert!(!measured.contains(&layer), "frame {frame}: measured again");
+    }
 }
