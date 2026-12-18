@@ -100,31 +100,54 @@ impl Default for SkinEasing {
     }
 }
 
-/// Gives a widget whose skin prints a pattern the layer to print it on,
-/// first among its children so it lies under them.
-pub(super) fn print_patterns(
-    insert: On<Insert<Skin>>,
-    widgets: Query<(&Skin, Has<SkinPattern>)>,
+/// A widget [`dress_skins`] cuts and prints, as its skin was put on or
+/// changed.
+type DressQuery<'w> = (
+    Entity,
+    &'w Skin,
+    &'w VisualState,
+    &'w SkinState,
+    &'w mut Node,
+    Has<SkinPattern>,
+);
+
+/// Cuts every widget whose [`Skin`] was put on or changed with the skin's
+/// corners, and gives one whose skin prints a pattern the layer to print
+/// it on, first among its children so it lies under them, in the ink of
+/// the look it shows. Run before the UI is laid out, so a widget is drawn
+/// as its skin says in the frame the skin is put on or changed, however
+/// it was: a skin changed in place is no insert, and no observer of one
+/// sees it.
+pub(super) fn dress_skins(
+    mut widgets: Query<DressQuery, Changed<Skin>>,
+    palette: Res<Palette>,
     mut commands: Commands,
 ) {
-    let Ok((skin, printed)) = widgets.get(insert.entity) else {
-        return;
-    };
-    let Some(fill) = skin.pattern().filter(|_| !printed) else {
-        return;
-    };
-    // Printed in the resting look's ink, none if it prints nothing.
-    let ink = skin
-        .idle
-        .pattern
-        .map_or(Tint::color(Color::NONE), |p| p.ink);
-    let layer = commands
-        .spawn_scene(pattern_layer(PatternFill { ink, ..fill }))
-        .id();
-    commands
-        .entity(insert.entity)
-        .insert_children(0, &[layer])
-        .insert(SkinPattern(layer));
+    for (entity, skin, state, shown, mut node, printed) in &mut widgets {
+        let corners = skin.border_radius();
+        if node.border_radius != corners {
+            node.border_radius = corners;
+        }
+        let Some(fill) = skin.pattern().filter(|_| !printed) else {
+            continue;
+        };
+        // Printed as the widget is shown, or is about to be: none if its
+        // look prints nothing.
+        let ink = shown
+            .0
+            .unwrap_or_else(|| skin.look(*state).resolve(&palette))
+            .pattern;
+        let layer = commands
+            .spawn_scene(pattern_layer(PatternFill {
+                ink: Tint::color(ink),
+                ..fill
+            }))
+            .id();
+        commands
+            .entity(entity)
+            .insert_children(0, &[layer])
+            .insert(SkinPattern(layer));
+    }
 }
 
 type SkinQuery<'w> = (

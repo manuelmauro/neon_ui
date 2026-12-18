@@ -13,7 +13,7 @@
 //! [`CHIP_ON`] and [`CHIP_OFF`]; [`DISABLED`] is the disabled look they
 //! share.
 
-use bevy::prelude::*;
+use bevy::{prelude::*, ui::UiSystems};
 use headless_ui::interaction::{InteractionSystems, VisualState};
 
 mod animate;
@@ -101,11 +101,11 @@ impl Plugin for SkinPlugin {
             .register_type::<SkinEasing>()
             .register_type::<Skin>()
             .register_type::<SkinState>()
-            .add_observer(animate::print_patterns)
             .add_systems(
                 Update,
                 animate::animate_skins.in_set(InteractionSystems::Looks),
-            );
+            )
+            .add_systems(PostUpdate, animate::dress_skins.before(UiSystems::Prepare));
     }
 }
 
