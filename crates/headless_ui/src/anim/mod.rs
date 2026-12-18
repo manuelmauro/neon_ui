@@ -223,6 +223,7 @@ impl Plugin for AnimPlugin {
         if app.is_plugin_added::<AnimPlugin>() {
             return;
         }
+        crate::schedule::add_phases(app);
         hold::keys_off::<Faded>(app);
         app.add_plugins(crate::popup::PopupPlugin)
             .register_type::<FadeOut>()

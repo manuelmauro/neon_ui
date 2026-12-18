@@ -56,6 +56,7 @@ pub mod paint;
 pub mod popup;
 pub mod redraw;
 pub mod safe_area;
+pub mod schedule;
 pub mod scroll;
 pub mod tokens;
 
@@ -75,6 +76,7 @@ impl Plugin for HeadlessUiPlugin {
             return;
         }
         use interaction::{InteractionSystems, VisualState};
+        schedule::add_phases(app);
         app.init_resource::<tokens::TextScale>()
             .register_type::<tokens::TextScale>()
             .register_type::<VisualState>()

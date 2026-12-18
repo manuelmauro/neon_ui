@@ -68,6 +68,7 @@ pub struct HeadlessPlugin;
 
 impl Plugin for HeadlessPlugin {
     fn build(&self, app: &mut App) {
+        crate::schedule::add_phases(app);
         app.register_type::<Choice>()
             .register_type::<ChoiceOption>()
             .add_observer(choice::choose)
