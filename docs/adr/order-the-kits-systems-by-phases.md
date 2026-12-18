@@ -78,7 +78,7 @@ The phases, in the order they run:
 
 | Phase | Schedule, and its place there | What runs in it |
 |---|---|---|
-| `Ready` | `PreUpdate`, after `InputSystems`, before `PickingSystems::Hover` and `InputFocusSystems::Dispatch` | kit state is made ready for this frame's input before Bevy fires its observers: lost drags and swipes are forgotten, focus under a fade or on a carousel's page off the keys is let go, controls in a scroll are set to activate on a tap |
+| `Ready` | `PreUpdate`, after `InputSystems`, before `PickingSystems::Hover`, `PickingSystems::Last` and `InputFocusSystems::Dispatch` | kit state is made ready for this frame's input before Bevy fires its observers and copies the hovered widget's cursor to the window: lost drags and swipes are forgotten, focus under a fade or on a carousel's page off the keys is let go, controls in a scroll are set to activate on a tap, a widget that looks disabled has its cursor held at "not allowed" |
 | `Input` | `PreUpdate`, after `PickingSystems::Last` and `InputFocusSystems::Dispatch` | what picking and the window sent is read into kit state: drags end, flings are caught, the window's size class is followed |
 | `Parts` | `Update` | kit widgets and their headless parts agree, and the parts' checks and locks (`Checked`, `InteractionDisabled`) follow what the parts say |
 | `VisualStates` | `Update` | quick taps settle, and every `VisualState` is worked out |
@@ -125,6 +125,11 @@ fit:
   the keys, late in the previous frame must be let go before Enter
   reaches it (#41, #47). A control just put
   in a scroll must be set to activate on a tap before its first press.
+  A widget that looks disabled must have its cursor held at "not
+  allowed" before picking copies it to the window in
+  `PickingSystems::Last`, or the window shows the game's for a frame
+  (#49); `Ready` is placed before `Last` itself, not only through
+  picking's own chain, for apps that add the cursor without it.
   None of these can run after picking, as the rest of `Input` must.
 - **`Parts` before `VisualStates`.** The visual state follows `Checked` and
   `InteractionDisabled`, which the parts' checks and locks write. When

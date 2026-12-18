@@ -38,10 +38,12 @@ use bevy::{
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UiPhase {
     /// In `PreUpdate`, before Bevy's picking and focus dispatch send this
-    /// frame's pointer events and keys, whose observers read kit state:
-    /// lost drags and swipes are forgotten, focus under a fade or on a
-    /// carousel's page off the keys is let go, and controls in a scroll
-    /// are set to activate on a tap.
+    /// frame's pointer events and keys, whose observers read kit state,
+    /// and before picking copies the hovered widget's cursor to the
+    /// window (`PickingSystems::Last`): lost drags and swipes are
+    /// forgotten, focus under a fade or on a carousel's page off the keys
+    /// is let go, controls in a scroll are set to activate on a tap, and a
+    /// widget that looks disabled has its cursor held at "not allowed".
     Ready,
     /// In `PreUpdate`, after picking and focus dispatch: what they and the
     /// window sent is read into kit state. Drags and swipes end, flings
@@ -114,6 +116,7 @@ impl Plugin for PhasesPlugin {
                 Ready
                     .after(InputSystems)
                     .before(PickingSystems::Hover)
+                    .before(PickingSystems::Last)
                     .before(InputFocusSystems::Dispatch),
                 Input
                     .after(PickingSystems::Last)
@@ -194,7 +197,10 @@ mod tests {
     /// alone passes. Ruled out by: each pair's two probes write a resource
     /// of their own, so a pair the schedule leaves unordered conflicts.
     /// `FocusRings` after `MenuFocusSystem` and before `FocusChangeEvents`
-    /// can't fail here: Bevy's own orderings imply both in this app.
+    /// can't fail here: Bevy's own orderings imply both in this app. Nor
+    /// can `Ready` before `PickingSystems::Last`, which picking's own chain
+    /// implies; the scroll's window tests, in an app without picking's
+    /// sets, fail without it.
     #[test]
     fn each_phase_is_ordered_where_it_is_placed() {
         use UiPhase::*;
@@ -282,6 +288,10 @@ mod tests {
             (
                 pair::<18>(&mut app, PostUpdate, UiSystems::PostLayout, AfterLayout),
                 "post-layout, AfterLayout",
+            ),
+            (
+                pair::<19>(&mut app, PreUpdate, Ready, PickingSystems::Last),
+                "Ready, picking's cursor",
             ),
         ];
         app.update();

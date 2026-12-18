@@ -97,10 +97,18 @@ impl Plugin for HeadlessUiPlugin {
                     .run_if(resource_changed::<tokens::TextScale>)
                     .in_set(UiPhase::Structure),
             )
-            // Before picking sets the window's cursor from the widget's.
             .add_systems(
                 PreUpdate,
-                hold::hold_back::<bevy::picking::cursor::EntityCursor>.in_set(UiPhase::Ready),
+                // Before picking sets the window's cursor from the widget's
+                // (in `PickingSystems::Last`, after `Ready`): the game's
+                // writes held back, then the locks seen since the frame
+                // before.
+                (
+                    hold::hold_back::<bevy::picking::cursor::EntityCursor>,
+                    interaction::hold_disabled_cursors,
+                )
+                    .chain()
+                    .in_set(UiPhase::Ready),
             )
             .add_observer(interaction::track_touch_presses)
             .add_observer(a11y::hide_new_nodes)
@@ -114,7 +122,6 @@ impl Plugin for HeadlessUiPlugin {
                         scroll::activate_missed_taps,
                         interaction::release_touch_presses,
                         interaction::update_visual_states,
-                        interaction::hold_disabled_cursors,
                     )
                         .chain()
                         .in_set(UiPhase::VisualStates),

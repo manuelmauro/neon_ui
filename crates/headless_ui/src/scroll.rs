@@ -1749,4 +1749,144 @@ mod tests {
         app.update();
         assert!(!locked(&app), "the game's unlock sticks");
     }
+
+    /// A window with the mouse over `over`, whose cursor picking sets from
+    /// the hovered entity's, as an app with a window has it.
+    fn window_over(app: &mut App, over: Entity) -> Entity {
+        use bevy::picking::{cursor::CursorIconPlugin, hover::HoverMap, pointer::PointerId};
+        app.add_plugins(CursorIconPlugin);
+        let window = app.world_mut().spawn(bevy::window::Window::default()).id();
+        let mut map = HoverMap::default();
+        map.0
+            .insert(PointerId::Mouse, [(over, hit())].into_iter().collect());
+        app.insert_resource(map);
+        window
+    }
+
+    fn window_cursor(app: &App, window: Entity) -> Option<bevy::window::CursorIcon> {
+        app.world().get::<bevy::window::CursorIcon>(window).cloned()
+    }
+
+    fn shows(icon: SystemCursorIcon) -> Option<bevy::window::CursorIcon> {
+        Some(icon.into())
+    }
+
+    /// The window shows "not allowed" over a locked control in the frame
+    /// it is locked, and its own cursor again in the frame it is unlocked.
+    ///
+    /// Wrong answer: holding the cursor, and letting go of it, after
+    /// picking has copied it to the window for that frame. Ruled out by
+    /// the window's cursor after one frame each way.
+    #[test]
+    fn the_window_shows_a_lock_in_its_frame() {
+        let mut app = app();
+        let button = free_button(&mut app, false);
+        let window = window_over(&mut app, button);
+        app.update();
+        assert_eq!(
+            window_cursor(&app, window),
+            shows(SystemCursorIcon::Pointer)
+        );
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        assert_eq!(
+            window_cursor(&app, window),
+            shows(SystemCursorIcon::NotAllowed),
+            "locked"
+        );
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert_eq!(
+            window_cursor(&app, window),
+            shows(SystemCursorIcon::Pointer),
+            "unlocked"
+        );
+    }
+
+    /// The window never shows a cursor the game gives a locked control,
+    /// nor its lack of one: the hold is put back before picking reads it.
+    ///
+    /// Wrong answer: a cursor held back after picking has copied it to
+    /// the window. Ruled out by "not allowed" in the frame of each write.
+    #[test]
+    fn the_window_never_shows_a_games_cursor_on_a_locked_control() {
+        let mut app = app();
+        let button = free_button(&mut app, false);
+        let window = window_over(&mut app, button);
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        app.update();
+        let help = EntityCursor::System(SystemCursorIcon::Help);
+        app.world_mut().entity_mut(button).insert(help);
+        app.update();
+        assert_eq!(
+            window_cursor(&app, window),
+            shows(SystemCursorIcon::NotAllowed),
+            "the game's cursor"
+        );
+        app.world_mut().entity_mut(button).remove::<EntityCursor>();
+        app.update();
+        assert_eq!(
+            window_cursor(&app, window),
+            shows(SystemCursorIcon::NotAllowed),
+            "the game's lack of one"
+        );
+    }
+
+    /// A widget that stops being interactive while locked lets go of its
+    /// cursor: the game's writes after are its own.
+    ///
+    /// Wrong answer: a cursor held until the look changes, which nothing
+    /// works out for a widget no longer interactive. Ruled out by the
+    /// game's help shown after.
+    #[test]
+    fn a_widget_no_longer_interactive_lets_go_of_its_cursor() {
+        let mut app = app();
+        let button = free_button(&mut app, false);
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED));
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<crate::interaction::Interactive>();
+        app.update();
+        let help = EntityCursor::System(SystemCursorIcon::Help);
+        app.world_mut().entity_mut(button).insert(help.clone());
+        app.update();
+        app.update();
+        assert_eq!(cursor(&app, button), Some(help));
+    }
+
+    /// A locked node made interactive shows "not allowed" at once, though
+    /// its look, disabled already, doesn't change.
+    ///
+    /// Wrong answer: a cursor held only as the look changes. Ruled out by
+    /// the node's look, disabled before it was made interactive.
+    #[test]
+    fn a_locked_node_made_interactive_shows_not_allowed() {
+        use crate::interaction::{Interactive, VisualState};
+
+        let mut app = app();
+        let pointer = EntityCursor::System(SystemCursorIcon::Pointer);
+        let node = app
+            .world_mut()
+            .spawn((InteractionDisabled, VisualState::default(), pointer))
+            .id();
+        app.update();
+        assert_eq!(
+            app.world().get::<VisualState>(node),
+            Some(&VisualState::Disabled)
+        );
+        app.world_mut().entity_mut(node).insert(Interactive);
+        app.update();
+        assert_eq!(cursor(&app, node), Some(NOT_ALLOWED));
+    }
 }

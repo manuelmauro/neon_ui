@@ -35,22 +35,23 @@ use crate::{
     scroll::HeldByScroll,
 };
 
-/// Marks a widget made with [`interactive`]. It has a [`VisualState`],
-/// which its cursor follows.
+/// Marks a widget made with [`interactive`].
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
-#[require(VisualState)]
 pub struct Interactive;
 
 /// Pointer cursor, keyboard focusability and focus ring shared by all
 /// interactive widgets.
 ///
-/// While the widget looks [`Disabled`](VisualState::Disabled), its
-/// [`EntityCursor`] is held at "not allowed", by the rule of
-/// [`crate::hold`]: a cursor the game gives it meanwhile, or takes away,
-/// is the widget's once it looks enabled again, and the pointer given
-/// here is only the one it starts with. A control a scroll holds off
-/// looks enabled, and keeps its cursor.
+/// While the widget is disabled as its look shows it (see
+/// [`VisualState`]), its [`EntityCursor`] is held at "not allowed", by the
+/// rule of [`crate::hold`]: a cursor the game gives it meanwhile, or takes
+/// away, is the widget's once it is enabled again, or no longer
+/// interactive, and the pointer given here is only the one it starts
+/// with. A control a scroll holds off looks enabled, and keeps its
+/// cursor. The cursor is held, and let go of, in `PreUpdate` before
+/// picking copies it to the window, so the window shows a lock in the
+/// frame it is first seen.
 pub fn interactive() -> impl Scene {
     bsn! {
         Interactive
@@ -66,10 +67,11 @@ pub fn interactive() -> impl Scene {
 /// Kept up to date every frame on every entity that has one, so a kit's
 /// look component requires it and reads it.
 ///
-/// - **Disabled** beats everything: [`InteractionDisabled`], unless only a
-///   scroll holds the control off (see
-///   [`HeldByScroll`](crate::scroll::HeldByScroll)), which keeps the look it
-///   had.
+/// - **Disabled** beats everything: [`InteractionDisabled`], unless it is
+///   there only by a scroll's hold on the control (see
+///   [`HeldByScroll`](crate::scroll::HeldByScroll)), which locks it only to
+///   refuse the release: it looks disabled exactly while it would be
+///   locked without that hold.
 /// - **Pressed** while the pointer that pressed it stays on it (sliding off
 ///   cancels a tap, and looks so), or until the key that pressed it is let
 ///   go.
@@ -240,19 +242,49 @@ impl Holdable for EntityCursor {
     }
 }
 
-/// Interactive widgets whose look has changed.
-type ChangedLooks = (With<Interactive>, Changed<VisualState>);
+/// Widgets whose lock, or the holders of it, changed since the frame
+/// before, and those made interactive.
+type MayLookOtherwise = Or<(
+    Changed<InteractionDisabled>,
+    Changed<Held<InteractionDisabled>>,
+    Added<Interactive>,
+)>;
+
+/// What a widget's cursor hold goes by: whether it is interactive, its
+/// lock and the record of it, and whether its cursor is held.
+type CursorQuery<'w> = (
+    Has<Interactive>,
+    Has<InteractionDisabled>,
+    Option<&'w Held<InteractionDisabled>>,
+    Has<LooksDisabled>,
+);
 
 /// Holds the cursor of each interactive widget that has come to look
-/// disabled, and lets go of each that no longer does: the cursor follows
-/// the look, not `InteractionDisabled`, which a scroll's hold puts on a
-/// control that looks enabled.
+/// disabled, and lets go of each that no longer does, or is no longer
+/// interactive. It goes by the lock as the look does ([`looks_disabled`]),
+/// not by `InteractionDisabled` alone, which a scroll's hold puts on a
+/// control that looks enabled; and in `PreUpdate`, before picking copies
+/// the cursor to the window, so the window follows in the same frame. It
+/// visits only the widgets whose lock or holders changed, and those that
+/// lost either or their interactivity, so that a frame no one locks
+/// costs nothing here.
 pub(crate) fn hold_disabled_cursors(
-    widgets: Query<(Entity, &VisualState, Has<LooksDisabled>), ChangedLooks>,
+    changed: Query<Entity, (With<Interactive>, MayLookOtherwise)>,
+    widgets: Query<CursorQuery>,
+    (mut unlocked, mut let_go, mut gone): (
+        RemovedComponents<InteractionDisabled>,
+        RemovedComponents<Held<InteractionDisabled>>,
+        RemovedComponents<Interactive>,
+    ),
+    scroll: ComponentIdFor<HeldByScroll>,
     mut commands: Commands,
 ) {
-    for (entity, &state, held) in &widgets {
-        let disabled = state == VisualState::Disabled;
+    let removed = unlocked.read().chain(let_go.read()).chain(gone.read());
+    for entity in changed.iter().chain(removed) {
+        let Ok((interactive, locked, record, held)) = widgets.get(entity) else {
+            continue;
+        };
+        let disabled = interactive && looks_disabled(locked, record, scroll.get());
         if disabled != held {
             commands
                 .entity(entity)
