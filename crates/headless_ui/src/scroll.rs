@@ -1806,34 +1806,64 @@ mod tests {
         assert!(!app.world().entity(button).contains::<HeldByScroll>());
     }
 
-    /// A drag lost while the scroll flings (a second finger dragging on
-    /// as the first lifted and flung it) is let go without the fling: the
-    /// new touch catches it, holding off the control under it rather than
-    /// pressing it.
+    /// A drag lost while the scroll flings (one left dragging on as another
+    /// lifted and flung it) is let go without the fling: as the next
+    /// gesture starts, the scroll lets go of the control and flings on,
+    /// and a press then catches it, holding off the control under it
+    /// rather than pressing it. Picking sends a touch's press in the frame
+    /// the touch starts: the press catches the fling all the same.
     ///
     /// Wrong-answer: the drag forgotten with all it holds, its fling too.
     /// Ruled-out-by: the scroll still flinging after the new touch, and
-    /// the control it lands on held off, not pressed.
+    /// the control the press lands on held off, not pressed.
+    /// Wrong-answer: the press catches the fling before the lost drag is
+    /// forgotten, which then lets go of the control just caught.
+    /// Ruled-out-by: the touch and its press in one frame, leaving the
+    /// control held off.
     #[test]
     fn a_new_touch_keeps_a_fling_for_it_to_catch() {
-        let mut app = app();
-        let (scroll, button) = scroll(&mut app);
-        paced(&mut app);
-        for _ in 0..3 {
-            drag(&mut app, button, -10.0);
-        }
-        end_drag_on(&mut app, button);
-        // The second finger, still dragging, is lost.
-        for _ in 0..3 {
-            drag(&mut app, button, -10.0);
-        }
-        assert!(fling_speed(&app, scroll) > 0.0);
+        let lose_a_drag_while_flinging = |app: &mut App| {
+            let (scroll, button) = scroll(app);
+            paced(app);
+            for _ in 0..3 {
+                drag(app, button, -10.0);
+            }
+            end_drag_on(app, button);
+            // A drag still going on is lost.
+            for _ in 0..3 {
+                drag(app, button, -10.0);
+            }
+            assert!(fling_speed(app, scroll) > 0.0);
+            assert!(app.world().entity(button).contains::<HeldByScroll>());
+            (scroll, button)
+        };
 
+        let mut app = app();
+        let (scroll, button) = lose_a_drag_while_flinging(&mut app);
         start_touch(&mut app, 3);
         assert!(fling_speed(&app, scroll) > 0.0, "still flinging");
+        let control = app.world().entity(button);
+        assert!(!control.contains::<HeldByScroll>(), "the lost drag lets go");
         press(&mut app, button);
         assert_eq!(fling_speed(&app, scroll), 0.0, "caught");
-        let held = app.world().entity(button);
-        assert!(held.contains::<HeldByScroll>() && !held.contains::<Pressed>());
+        let control = app.world().entity(button);
+        assert!(control.contains::<HeldByScroll>(), "held off");
+        assert!(!control.contains::<Pressed>(), "not pressed");
+
+        // The touch and its press in one frame, as picking sends them.
+        let mut app = self::app();
+        let (scroll, button) = lose_a_drag_while_flinging(&mut app);
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Started,
+            position: Vec2::ZERO,
+            window: Entity::PLACEHOLDER,
+            force: None,
+            id: 3,
+        });
+        press(&mut app, button);
+        assert_eq!(fling_speed(&app, scroll), 0.0, "caught");
+        let control = app.world().entity(button);
+        assert!(control.contains::<HeldByScroll>(), "held off");
+        assert!(!control.contains::<Pressed>(), "not pressed");
     }
 }
