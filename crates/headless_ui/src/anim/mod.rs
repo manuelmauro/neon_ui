@@ -339,46 +339,71 @@ fn tick_fades(
 /// so that no hold takes it for the game's outline
 /// ([`Held::write_over`]). A write recorded with the ring's colour as the
 /// fade left it, one field written, has the ring's own colour.
+///
+/// Ringed nodes are gone over apart, so that every other node, nearly
+/// all of them, is painted as it was before rings were held (`fading/*`
+/// in the benches).
 fn fade(
     roots: Query<(&FadeOut, &Fading)>,
-    mut nodes: Query<(Entity, &mut Faded, Painted, Option<&mut Held<Outline>>)>,
+    mut nodes: Query<(Entity, &mut Faded, Painted), Without<Held<Outline>>>,
+    mut rings: Query<(Entity, &mut Faded, Painted, &mut Held<Outline>)>,
     tree: UiTree,
     mut commands: Commands,
 ) {
-    for (entity, mut faded, mut painted, ring) in &mut nodes {
-        // Every fade around the node, its own included, takes its share.
-        let left = tree
-            .up(entity)
+    // Every fade around the node, its own included, takes its share.
+    let left = |entity| {
+        tree.up(entity)
             .filter_map(|e| roots.get(e).ok())
-            .map(|(fade, fading)| fade.left(fading.elapsed))
-            .reduce(|a, b| a * b);
-        let mut paint = |painted: &mut PaintedItem, written: Option<&mut Outline>| {
-            // A ring's write recorded as the fade left the ring, seen
-            // through before the fade paints the ring again.
-            if let Some(written) = written {
-                faded.colours.see_through(written);
-            }
-            match left {
-                Some(left) => faded.colours.fade(left, painted),
-                None => {
-                    // The fade has been taken away: what it held back is put
-                    // back.
-                    faded.colours.put_back(painted);
-                    commands.queue(move |world: &mut World| {
-                        if let Ok(mut node) = world.get_entity_mut(entity) {
-                            hold::let_go::<Faded>(&mut node);
-                        }
-                    });
+            .map(|(fade, fading): (&FadeOut, &Fading)| fade.left(fading.elapsed))
+            .reduce(|a, b| a * b)
+    };
+    for (entity, mut faded, mut painted) in &mut nodes {
+        paint(
+            entity,
+            left(entity),
+            &mut faded,
+            &mut painted,
+            &mut commands,
+        );
+    }
+    for (entity, mut faded, mut painted, mut ring) in &mut rings {
+        let left = left(entity);
+        // No one reads a record's change: only the outline's is marked.
+        ring.bypass_change_detection().write_over(
+            &mut painted,
+            PaintedItem::outline,
+            |painted, written| {
+                // A ring's write recorded as the fade left the ring, seen
+                // through before the fade paints the ring again.
+                if let Some(written) = written {
+                    faded.colours.see_through(written);
                 }
-            }
-        };
-        match ring {
-            // No one reads a record's change: only the outline's is marked.
-            Some(mut ring) => {
-                ring.bypass_change_detection()
-                    .write_over(&mut painted, PaintedItem::outline, paint)
-            }
-            None => paint(&mut painted, None),
+                paint(entity, left, &mut faded, painted, &mut commands);
+            },
+        );
+    }
+}
+
+/// Dims a node under a fade by `left` of its colours, or, with no fade
+/// over it any more, puts back what the fade held back.
+#[inline(always)]
+fn paint(
+    entity: Entity,
+    left: Option<f32>,
+    faded: &mut Faded,
+    painted: &mut PaintedItem,
+    commands: &mut Commands,
+) {
+    match left {
+        Some(left) => faded.colours.fade(left, painted),
+        None => {
+            // The fade has been taken away: what it held back is put back.
+            faded.colours.put_back(painted);
+            commands.queue(move |world: &mut World| {
+                if let Ok(mut node) = world.get_entity_mut(entity) {
+                    hold::let_go::<Faded>(&mut node);
+                }
+            });
         }
     }
 }
