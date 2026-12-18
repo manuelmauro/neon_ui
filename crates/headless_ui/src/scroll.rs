@@ -393,8 +393,9 @@ pub(crate) fn forget_lost_drags(
             fling: state.fling,
             ..default()
         };
-        // Any trace of a drag is one, down to the speed of moves that
-        // cancelled out; a scroll with none is left unchanged.
+        // Any trace of a drag counts as one under way, down to the samples
+        // of moves that cancelled out. A scroll with none is left
+        // untouched, not marked changed.
         if *state == forgotten {
             continue;
         }
@@ -1836,6 +1837,33 @@ mod tests {
         let fresh = flick(false);
         assert!(fresh > 1000.0, "a flick: {fresh}");
         assert_eq!(flick(true), fresh);
+    }
+
+    /// A new touch leaves a scroll with no drag to forget untouched: it
+    /// writes neither its drag nor its overscroll, so neither reads as
+    /// changed.
+    ///
+    /// Wrong-answer: every scroll is reset as a touch starts, whether it
+    /// was dragged or not, which is the same state but marked changed.
+    /// Ruled-out-by: the ticks a resting scroll's drag and overscroll were
+    /// last changed at stay where they were, while a drag moves the drag's.
+    #[test]
+    fn a_new_touch_leaves_a_resting_scroll_unchanged() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        app.update();
+        let ticks = |app: &App| {
+            let scroll = app.world().entity(scroll);
+            (
+                scroll.get_ref::<ScrollDrag>().unwrap().last_changed(),
+                scroll.get_ref::<Overscroll>().unwrap().last_changed(),
+            )
+        };
+        let resting = ticks(&app);
+        start_touch(&mut app, 2);
+        assert_eq!(ticks(&app), resting);
+        drag(&mut app, button, 3.0);
+        assert_ne!(ticks(&app).0, resting.0, "a drag writes the drag");
     }
 
     /// A drag lost while the scroll flings (one left dragging on as another
