@@ -167,3 +167,51 @@ fn a_system_in_no_phase_is_found() {
         assert!(found.contains(system), "{found}, not {system}");
     }
 }
+
+/// The focus rings are drawn once focus that can't stay is let go, by
+/// whichever system lets go of it: no ring is drawn round focus let go
+/// in the same frame.
+///
+/// Wrong answer: the rings ordered after the fade's release alone, which
+/// leaves them racing the carousel's, of focus on a page off the keys.
+/// Ruled out by: no system at all may be left unordered against the
+/// rings, which read the focus every release writes.
+#[test]
+fn nothing_races_the_focus_rings() {
+    for (kit, mut app) in [
+        (
+            "neon",
+            ui_testkit::layout_app(412, 800, neon_ui::NeonUiPlugins),
+        ),
+        (
+            "pastel",
+            ui_testkit::layout_app(412, 800, pastel_ui::PastelUiPlugins),
+        ),
+    ] {
+        app.update();
+        let schedule = app
+            .world()
+            .resource::<Schedules>()
+            .get(PostUpdate)
+            .expect("PostUpdate is there");
+        let names: Vec<_> = schedule
+            .systems()
+            .expect("the schedule has run")
+            .map(|(key, system)| (key, system.name().to_string()))
+            .collect();
+        let name = |key| &names.iter().find(|(k, _)| *k == key).expect("a system").1;
+        let rings = "headless_ui::focus::update_focus_rings";
+        assert!(names.iter().any(|(_, name)| name == rings), "{kit}");
+        let racing: Vec<_> = schedule
+            .graph()
+            .conflicting_systems()
+            .iter()
+            .filter_map(|(a, b, _)| match (name(*a), name(*b)) {
+                (a, b) if a == rings => Some(b.clone()),
+                (a, b) if b == rings => Some(a.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(racing, Vec::<String>::new(), "{kit}");
+    }
+}

@@ -2,7 +2,7 @@
 
 mod colours;
 mod held;
-pub(crate) mod inert;
+mod inert;
 
 use bevy::{ecs::relationship::Relationship, picking::Pickable, prelude::*};
 
@@ -228,7 +228,9 @@ impl Plugin for AnimPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    inert::let_go_of_faded_focus.in_set(UiPhase::FocusRings),
+                    inert::let_go_of_faded_focus
+                        .in_set(UiPhase::FocusRings)
+                        .in_set(crate::focus::LetGoOfFocus),
                     hide_again.in_set(UiPhase::AfterLayout),
                 ),
             )

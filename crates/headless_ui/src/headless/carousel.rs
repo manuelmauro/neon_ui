@@ -390,7 +390,9 @@ pub(super) fn plugin(app: &mut App) {
             PostUpdate,
             (
                 place_pages.in_set(UiPhase::Structure),
-                let_go_of_parked_focus.in_set(UiPhase::FocusRings),
+                let_go_of_parked_focus
+                    .in_set(UiPhase::FocusRings)
+                    .in_set(crate::focus::LetGoOfFocus),
             ),
         );
 }
@@ -708,8 +710,9 @@ fn focus_committed(
 /// Lets go of the focus on a node off the keys, on a page that isn't
 /// committed: as its page stops being committed, and however it is put
 /// there (Bevy's `AutoFocus`, the game). In `PostUpdate`, after the pages
-/// are placed and before Bevy sends the frame's focus events, and in
-/// `PreUpdate`, before keys are sent to what has focus.
+/// are placed and before Bevy sends the frame's focus events and the
+/// rings are drawn, and in `PreUpdate`, before keys are sent to what has
+/// focus.
 fn let_go_of_parked_focus(focus: Option<ResMut<InputFocus>>, held: Query<(), With<OffTheKeys>>) {
     if let Some(mut focus) = focus
         && focus.get().is_some_and(|focused| held.contains(focused))

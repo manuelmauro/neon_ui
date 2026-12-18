@@ -12,7 +12,7 @@ use crate::popup::UiTree;
 /// focus put there or a fade begun before; and in `PreUpdate`, before keys
 /// are sent to what has focus, for a node moved under a fade or focused
 /// later in the frame before.
-pub(crate) fn let_go_of_faded_focus(
+pub(super) fn let_go_of_faded_focus(
     focus: Option<ResMut<InputFocus>>,
     tree: UiTree,
     fades: Query<(), With<FadeOut>>,

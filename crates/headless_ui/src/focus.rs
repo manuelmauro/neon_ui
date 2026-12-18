@@ -57,6 +57,13 @@ impl FocusRing {
     }
 }
 
+/// The systems in [`UiPhase::FocusRings`] that let go of focus that can't
+/// stay where it is (under a fade, on a page off the keys), which the
+/// rings follow, so no ring is drawn round focus let go in that frame.
+/// The one ordering inside a phase between systems of different modules.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct LetGoOfFocus;
+
 pub(crate) struct FocusPlugin;
 
 impl Plugin for FocusPlugin {
@@ -67,10 +74,9 @@ impl Plugin for FocusPlugin {
             .register_type::<FocusWithinIndicator>()
             .add_systems(
                 PostUpdate,
-                // No ring is drawn around focus the fade over it lets go.
                 update_focus_rings
                     .in_set(UiPhase::FocusRings)
-                    .after(crate::anim::inert::let_go_of_faded_focus),
+                    .after(LetGoOfFocus),
             );
     }
 }
