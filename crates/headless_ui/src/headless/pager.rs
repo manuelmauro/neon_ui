@@ -400,7 +400,7 @@ pub(super) fn swipe_pages(
 /// [`forget_lost_drags`](crate::scroll::forget_lost_drags)), and a swipe
 /// left mid-way would keep later drags as its own. It turns nothing. A
 /// mouse's swipe, or a touch's still down, is left alone.
-pub(super) fn forget_lost_swipes(
+pub(crate) fn forget_lost_swipes(
     touches: Option<Res<Touches>>,
     mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
     mut commands: Commands,

@@ -626,11 +626,14 @@ impl Plugin for ScrollPlugin {
             .add_message::<PointerCancel>()
             .add_message::<TouchInput>()
             .add_systems(PreUpdate, tap_inside_scrolls)
+            // With this frame's touches, and before picking sends this
+            // frame's drags (from its `Hover` set), which record their
+            // pointer and must start from a forgotten state.
             .add_systems(
                 PreUpdate,
                 forget_lost_drags
                     .after(bevy::input::InputSystems)
-                    .before(PickingSystems::Last),
+                    .before(PickingSystems::ProcessInput),
             )
             .add_systems(
                 PreUpdate,
@@ -682,6 +685,8 @@ mod tests {
             bevy::ui_widgets::ButtonPlugin,
             bevy::ui_widgets::CheckboxPlugin,
             bevy::ui_widgets::RadioGroupPlugin,
+            // Picking's sets, in its order; the tests send its events.
+            bevy::picking::PickingPlugin,
             HeadlessUiPlugin,
         ))
         .init_resource::<UiScale>()
@@ -1390,6 +1395,126 @@ mod tests {
         drag_by(app, button, Vec2::new(dx / 2.0, 4.0));
         drag_by(app, button, Vec2::new(dx / 2.0, -4.0));
         assert!(app.world().entity(button).contains::<HeldByScroll>());
+    }
+
+    /// The drags picking sends this frame, as it does: from
+    /// `pointer_events`, in [`PickingSystems::Hover`].
+    #[derive(Resource, Default)]
+    struct PickedDrags(Vec<PointerDrag>);
+
+    fn picking_app() -> App {
+        let mut app = app();
+        app.init_resource::<PickedDrags>().add_systems(
+            PreUpdate,
+            (|mut drags: ResMut<PickedDrags>, mut commands: Commands| {
+                for drag in drags.0.drain(..) {
+                    commands.trigger(drag);
+                }
+            })
+            .in_set(PickingSystems::Hover),
+        );
+        app
+    }
+
+    /// Whether `PreUpdate` orders `system` before `set`: by a path of
+    /// `before`/`after` edges, not by how the executor happens to run
+    /// systems it may run in either order.
+    fn ordered_before<M>(app: &App, system: impl IntoSystemSet<M>, set: impl SystemSet) -> bool {
+        use bevy::ecs::schedule::{NodeId, graph::Direction};
+        let graph = app
+            .world()
+            .resource::<Schedules>()
+            .get(PreUpdate)
+            .unwrap()
+            .graph();
+        let set = NodeId::Set(graph.system_sets.get_key(set.intern()).unwrap());
+        let systems = graph
+            .systems_in_set(system.into_system_set().intern())
+            .unwrap();
+        let mut to_visit: Vec<_> = systems.iter().map(|&key| NodeId::System(key)).collect();
+        assert!(!to_visit.is_empty());
+        let mut visited = bevy::platform::collections::HashSet::new();
+        while let Some(node) = to_visit.pop() {
+            if node == set {
+                return true;
+            }
+            if visited.insert(node) {
+                to_visit.extend(
+                    graph
+                        .dependency()
+                        .neighbors_directed(node, Direction::Outgoing),
+                );
+            }
+        }
+        false
+    }
+
+    /// A lost drag is forgotten before picking sends the frame's drags: a
+    /// touch that starts and moves in one frame drags from a clean slate,
+    /// for a scroll and for a swipe. Picking sends drags from its `Hover`
+    /// set, which runs before `PickingSystems::Last`.
+    ///
+    /// Wrong-answer: forgetting at any point before `PickingSystems::Last`,
+    /// after the frame's drags.
+    /// Ruled-out-by: the lost drag went sideways; the new touch's first
+    /// move of 20 dp up, in the frame it lands, scrolls those 20 dp, not
+    /// nothing (left to the lost drag's swipe, then forgotten with it);
+    /// and a new swipe of 60 dp left, after a lost one of 60 dp right,
+    /// turns the page, which it doesn't with its first 30 dp forgotten.
+    /// Either can come out right by chance, the executor free to run the
+    /// systems in either order, so the test also checks that both are
+    /// ordered before picking's `Hover` set.
+    #[test]
+    fn a_lost_drag_is_forgotten_before_the_frames_drags() {
+        let mut app = picking_app();
+        let (scroll, button) = scroll(&mut app);
+        drag_by(&mut app, button, Vec2::new(30.0, 0.0));
+        app.world_mut()
+            .resource_mut::<PickedDrags>()
+            .0
+            .push(PointerDrag {
+                entity: button,
+                pointer: pointer(PointerId::Touch(2)),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                distance: Vec2::ZERO,
+                delta: Vec2::new(0.0, -20.0),
+            });
+        start_touch(&mut app, 2);
+        assert_eq!(scrolled(&app, scroll), 20.0, "the new touch scrolls");
+        // Ordered so, not by the executor's choice in this run.
+        assert!(ordered_before(
+            &app,
+            forget_lost_drags,
+            PickingSystems::Hover
+        ));
+        assert!(ordered_before(
+            &app,
+            crate::headless::pager::forget_lost_swipes,
+            PickingSystems::Hover
+        ));
+
+        let mut app = picking_app();
+        let (_, pager, button) = paged(&mut app);
+        lose_a_swipe(&mut app, button, 60.0);
+        app.world_mut()
+            .resource_mut::<PickedDrags>()
+            .0
+            .push(PointerDrag {
+                entity: button,
+                pointer: pointer(PointerId::Touch(2)),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                distance: Vec2::ZERO,
+                delta: Vec2::new(-30.0, 4.0),
+            });
+        start_touch(&mut app, 2);
+        drag_with(
+            &mut app,
+            pointer(PointerId::Touch(2)),
+            button,
+            Vec2::new(-30.0, -4.0),
+        );
+        end_drag_with(&mut app, pointer(PointerId::Touch(2)), button);
+        assert_eq!(page(&app, pager), 2, "the new swipe turns the page");
     }
 
     /// Sends these touches in one frame.

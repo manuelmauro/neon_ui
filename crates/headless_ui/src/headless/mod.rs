@@ -43,7 +43,7 @@ use bevy::prelude::*;
 mod carousel;
 mod choice;
 mod dropdown;
-mod pager;
+pub(crate) mod pager;
 mod stepper;
 
 pub use carousel::{
@@ -82,11 +82,12 @@ impl Plugin for HeadlessPlugin {
             .add_observer(pager::swipe_pages)
             .add_message::<bevy::picking::events::PointerDragEnd>()
             .add_message::<bevy::picking::events::PointerCancel>()
+            // Ordered as `forget_lost_drags`, for the same reasons.
             .add_systems(
                 PreUpdate,
                 pager::forget_lost_swipes
                     .after(bevy::input::InputSystems)
-                    .before(bevy::picking::PickingSystems::Last),
+                    .before(bevy::picking::PickingSystems::ProcessInput),
             )
             .add_systems(
                 PreUpdate,
