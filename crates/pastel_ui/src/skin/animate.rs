@@ -2,11 +2,11 @@
 //! and every frame each skinned widget eases ([`SkinEasing`]) towards the
 //! look of its [`VisualState`], its pattern, lift and tilt included.
 
-use bevy::{prelude::*, ui::widget::ImageNodeSize};
+use bevy::prelude::*;
 use headless_ui::{
     interaction::VisualState,
     paint::{ContentInk, ContentPainter, Ink},
-    redraw::{retexture_image, tint_image},
+    redraw::ImageRedraw,
 };
 
 use super::{EDGE_WIDTH, Shade, Skin, SkinIcon};
@@ -143,7 +143,7 @@ pub(super) fn animate_skins(
     time: Res<Time>,
     mut widgets: Query<SkinQuery>,
     // Disjoint from the icons the painter tints.
-    mut layers: Query<(&mut ImageNode, &mut ImageNodeSize, &mut PatternLayer), Without<SkinIcon>>,
+    mut layers: Query<(ImageRedraw, &mut PatternLayer), Without<SkinIcon>>,
     mut painter: ContentPainter,
     (palette, easing): (Res<Palette>, Res<SkinEasing>),
 ) {
@@ -179,12 +179,12 @@ pub(super) fn animate_skins(
         }
         *transform = shade.transform();
         if let Some(SkinPattern(layer)) = pattern
-            && let Ok((mut image, mut size, mut layer)) = layers.get_mut(*layer)
+            && let Ok((mut image, mut layer)) = layers.get_mut(*layer)
         {
-            tint_image(&mut image, &mut size, shade.pattern);
+            image.tint(shade.pattern);
             // A look printed with another pattern prints with it.
             if let Some(PatternFill { pattern, scale, .. }) = look.pattern {
-                retexture_image(&mut image, &mut size, pattern.handle());
+                image.retexture(pattern.handle());
                 if layer.scale != scale {
                     layer.scale = scale;
                 }

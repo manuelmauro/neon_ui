@@ -1,61 +1,83 @@
 //! Changing how an image is drawn without laying the screen out again.
 //!
-//! Bevy takes any change to an [`ImageNode`] for one of its size: it
-//! measures the image again and lays the screen out, even for an image whose
-//! size doesn't come from its texture. For an image whose colour eases, that
-//! is every frame of the ease. So what only changes how an image is drawn is
-//! written without marking its [`ImageNode`] as changed, and its
-//! [`ImageNodeSize`] is marked instead. Bevy's renderer draws an image again
-//! for a mark on either, and its layout doesn't look for one on the size.
-//! `Changed<ImageNode>` doesn't see these writes.
+//! Bevy takes any change to an [`ImageNode`] for a change to its size. An
+//! image sized to its texture ([`NodeImageMode::Auto`]) is measured again;
+//! any other has its [`ContentSize`](bevy::ui::ContentSize) cleared, which
+//! is a change too. Either way the screen is laid out again: for an image
+//! whose colour eases, every frame of the ease. So [`ImageRedraw`] writes
+//! what only changes how an image is drawn without marking its
+//! [`ImageNode`] as changed, and marks its [`ImageNodeSize`] instead. Bevy's
+//! renderer draws an image again for a mark on either, and its layout
+//! doesn't look for one on the size. `Changed<ImageNode>` doesn't see these
+//! writes.
 //!
 //! No test here draws, so look at these again when Bevy is upgraded:
 //! `extract_uinode_changes`, `extract_ui_texture_slices` (for sliced and
 //! tiled images) and `update_image_content_size_system`.
 
-use bevy::{prelude::*, ui::widget::ImageNodeSize};
+use std::ops::Deref;
 
-/// Gives an image another colour, to be drawn again but not laid out. An
-/// image that has the colour already is left alone.
-pub fn tint_image(image: &mut Mut<ImageNode>, size: &mut Mut<ImageNodeSize>, color: Color) {
-    if image.color != color {
-        image.bypass_change_detection().color = color;
-        size.set_changed();
+use bevy::{ecs::query::QueryData, prelude::*, ui::widget::ImageNodeSize};
+
+/// An image to be drawn otherwise without laying the screen out: query it
+/// in place of its [`ImageNode`], read the image through it, and change it
+/// with [`tint`](ImageRedrawItem::tint), [`crop`](ImageRedrawItem::crop)
+/// and [`retexture`](ImageRedrawItem::retexture). The mark it writes is on
+/// the image's own [`ImageNodeSize`].
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub struct ImageRedraw {
+    image: &'static mut ImageNode,
+    size: &'static mut ImageNodeSize,
+}
+
+impl ImageRedrawItem<'_, '_> {
+    /// Gives the image another colour, to be drawn again but not laid out.
+    /// An image that has the colour already is left alone.
+    pub fn tint(&mut self, color: Color) {
+        if self.image.color != color {
+            self.image.bypass_change_detection().color = color;
+            self.size.set_changed();
+        }
+    }
+
+    /// Shows another part of the image's texture, `rect` in texture pixels
+    /// (all of it for `None`), to be drawn again but not laid out. An image
+    /// sized to its texture ([`NodeImageMode::Auto`]) is laid out again
+    /// only if the part is another size: Bevy measures such an image from
+    /// its rect every frame, and lays it out when that size changes. An
+    /// image that shows that part already is left alone.
+    pub fn crop(&mut self, rect: Option<Rect>) {
+        if self.image.rect != rect {
+            self.image.bypass_change_detection().rect = rect;
+            self.size.set_changed();
+        }
+    }
+
+    /// Draws the image from another texture. An image whose node gives it
+    /// its size is drawn again but not laid out. One sized to its texture
+    /// ([`NodeImageMode::Auto`]) is written as any change, so Bevy measures
+    /// it again: it takes the image away from layout altogether when its
+    /// texture is the transparent one, and only for an image marked as
+    /// changed. An image drawn from that texture already is left alone.
+    pub fn retexture(&mut self, texture: Handle<Image>) {
+        if self.image.image == texture {
+            return;
+        }
+        if matches!(self.image.image_mode, NodeImageMode::Auto) {
+            self.image.image = texture;
+        } else {
+            self.image.bypass_change_detection().image = texture;
+            self.size.set_changed();
+        }
     }
 }
 
-/// Shows another part of an image's texture, `rect` in texture pixels (all
-/// of it for `None`), to be drawn again but not laid out. An image sized to
-/// its texture ([`NodeImageMode::Auto`]) is laid out again only if the part
-/// is another size: Bevy measures such an image from its rect every frame,
-/// and lays it out when that size changes. An image that shows that part
-/// already is left alone.
-pub fn crop_image(image: &mut Mut<ImageNode>, size: &mut Mut<ImageNodeSize>, rect: Option<Rect>) {
-    if image.rect != rect {
-        image.bypass_change_detection().rect = rect;
-        size.set_changed();
-    }
-}
+impl Deref for ImageRedrawItem<'_, '_> {
+    type Target = ImageNode;
 
-/// Draws an image from another texture. An image whose node gives it its
-/// size is drawn again but not laid out. One sized to its texture
-/// ([`NodeImageMode::Auto`]) is written as any change, so Bevy measures it
-/// again: it takes the image away from layout altogether when its texture
-/// is the transparent one, and only for an image marked as changed. An
-/// image drawn from that texture already is left alone.
-pub fn retexture_image(
-    image: &mut Mut<ImageNode>,
-    size: &mut Mut<ImageNodeSize>,
-    texture: Handle<Image>,
-) {
-    if image.image == texture {
-        return;
-    }
-    if matches!(image.image_mode, NodeImageMode::Auto) {
-        image.image = texture;
-    } else {
-        image.bypass_change_detection().image = texture;
-        size.set_changed();
+    fn deref(&self) -> &ImageNode {
+        &self.image
     }
 }
 
@@ -109,16 +131,13 @@ mod tests {
     fn redraw(
         app: &mut App,
         image: Entity,
-        redraw: impl Fn(&mut Mut<ImageNode>, &mut Mut<ImageNodeSize>) + Send + Sync + 'static,
+        redraw: impl Fn(&mut ImageRedrawItem) + Send + Sync + 'static,
     ) -> [bool; 3] {
         let before = app.world_mut().increment_change_tick();
         app.world_mut()
-            .run_system_once(
-                move |mut images: Query<(&mut ImageNode, &mut ImageNodeSize)>| {
-                    let (mut node, mut size) = images.get_mut(image).unwrap();
-                    redraw(&mut node, &mut size);
-                },
-            )
+            .run_system_once(move |mut images: Query<ImageRedraw>| {
+                redraw(&mut images.get_mut(image).unwrap());
+            })
             .unwrap();
         app.update();
         let after = app.world_mut().change_tick();
@@ -132,15 +151,11 @@ mod tests {
     }
 
     fn crop(app: &mut App, image: Entity, rect: Rect) -> [bool; 3] {
-        redraw(app, image, move |node, size| {
-            crop_image(node, size, Some(rect));
-        })
+        redraw(app, image, move |image| image.crop(Some(rect)))
     }
 
     fn retexture(app: &mut App, image: Entity, texture: Handle<Image>) -> [bool; 3] {
-        redraw(app, image, move |node, size| {
-            retexture_image(node, size, texture.clone());
-        })
+        redraw(app, image, move |image| image.retexture(texture.clone()))
     }
 
     /// Drawn again, not measured, not laid out.

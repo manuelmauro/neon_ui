@@ -7,12 +7,12 @@
 //! Text spawned into a widget later is painted as the widget is now, in
 //! [`InteractionSystems::Newcomers`](crate::interaction::InteractionSystems::Newcomers).
 //!
-//! An icon takes its colour through [`tint_image`](crate::redraw::tint_image),
-//! which draws it again without laying the screen out.
+//! An icon takes its colour through [`ImageRedraw`], which draws it again
+//! without laying the screen out.
 
-use bevy::{ecs::system::SystemParam, prelude::*, ui::widget::ImageNodeSize};
+use bevy::{ecs::system::SystemParam, prelude::*};
 
-use crate::redraw::tint_image;
+use crate::redraw::ImageRedraw;
 
 /// The colours a widget paints what is inside it with.
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
@@ -56,7 +56,7 @@ type PaintStop = Or<(With<ContentInk>, With<OwnTextColor>)>;
 pub struct ContentPainter<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     colors: Query<'w, 's, &'static mut TextColor>,
-    icons: Query<'w, 's, (&'static mut ImageNode, &'static mut ImageNodeSize), With<InkIcon>>,
+    icons: Query<'w, 's, ImageRedraw, With<InkIcon>>,
     marks: Query<'w, 's, &'static mut BorderColor, (With<InkMark>, Without<ContentInk>)>,
     /// Where painting stops: nested widgets paint their own content.
     stops: Query<'w, 's, (), PaintStop>,
@@ -90,8 +90,8 @@ impl ContentPainter<'_, '_> {
             if let Ok(mut text) = self.colors.get_mut(entity) {
                 text.0 = ink.text;
             }
-            if let Ok((mut icon, mut size)) = self.icons.get_mut(entity) {
-                tint_image(&mut icon, &mut size, ink.text);
+            if let Ok(mut icon) = self.icons.get_mut(entity) {
+                icon.tint(ink.text);
             }
             if let Ok(mut mark) = self.marks.get_mut(entity) {
                 *mark = BorderColor::all(ink.mark);

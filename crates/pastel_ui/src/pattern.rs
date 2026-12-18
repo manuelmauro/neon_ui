@@ -23,9 +23,9 @@ use bevy::{
     picking::Pickable,
     prelude::*,
     scene::{ResolveContext, ResolvedScene, SceneFunction},
-    ui::{UiSystems, widget::ImageNodeSize},
+    ui::UiSystems,
 };
-use headless_ui::redraw::crop_image;
+use headless_ui::redraw::ImageRedraw;
 
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
@@ -332,12 +332,7 @@ fn make_tiles(images: Option<ResMut<Assets<Image>>>) {
 type RefitLayers<'w, 's> = Query<
     'w,
     's,
-    (
-        &'static PatternLayer,
-        &'static ComputedNode,
-        &'static mut ImageNode,
-        &'static mut ImageNodeSize,
-    ),
+    (&'static PatternLayer, &'static ComputedNode, ImageRedraw),
     Or<(Changed<ComputedNode>, Changed<PatternLayer>)>,
 >;
 
@@ -345,9 +340,9 @@ type RefitLayers<'w, 's> = Query<
 /// [`PatternLayer::scale`] dp from the top left. Laid out already, it is
 /// drawn again in the same frame, and not laid out for it.
 fn fit_layers(mut layers: RefitLayers) {
-    for (layer, node, mut image, mut size) in &mut layers {
+    for (layer, node, mut image) in &mut layers {
         let rect = layer_rect(node.size() * node.inverse_scale_factor, layer.scale);
-        crop_image(&mut image, &mut size, Some(rect));
+        image.crop(Some(rect));
     }
 }
 
