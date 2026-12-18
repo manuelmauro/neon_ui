@@ -395,8 +395,8 @@ pub(super) fn swipe_pages(
 }
 
 /// Forgets the swipes whose drag never ended, its touch lost (see
-/// [`lost`](crate::scroll::lost)): the cancel of a touch the platform took
-/// over can miss the area (see
+/// [`touch_lost`](crate::scroll::touch_lost)): the cancel of a touch the
+/// platform took over can miss the area (see
 /// [`forget_lost_drags`](crate::scroll::forget_lost_drags)), and a swipe
 /// left mid-way would keep later drags as its own. It turns nothing. A
 /// mouse's swipe, or a touch's still down, is left alone.
@@ -409,7 +409,10 @@ pub(crate) fn forget_lost_swipes(
         return;
     };
     for (mut swipe, mut overscroll) in &mut swipes {
-        if !crate::scroll::lost(swipe.pointer, &touches) {
+        if !swipe
+            .pointer
+            .is_some_and(|pointer| crate::scroll::touch_lost(pointer, &touches))
+        {
             continue;
         }
         overscroll.release();

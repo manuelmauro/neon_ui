@@ -382,8 +382,9 @@ fn end_drags(
 /// the scroll: its drag would never end, and having gone sideways, it
 /// would leave every later drag to a swipe around it, so the scroll would
 /// stop scrolling and a drag would land as a tap. So as a touch is
-/// cancelled or starts, a drag whose own touch is lost (see [`lost`]) is
-/// let go, as a cancel would, keeping a fling the new touch then catches.
+/// cancelled or starts, a drag whose own touch is lost (see
+/// [`touch_lost`]) is let go, as a cancel would, keeping a fling the new
+/// touch then catches.
 /// A mouse's drag, or a touch's still down, is left alone.
 pub(crate) fn forget_lost_drags(
     touches: Option<Res<Touches>>,
@@ -394,7 +395,10 @@ pub(crate) fn forget_lost_drags(
         return;
     };
     for (mut state, mut overscroll) in &mut scrolls {
-        if !lost(state.pointer, &touches) {
+        if !state
+            .pointer
+            .is_some_and(|pointer| touch_lost(pointer, &touches))
+        {
             continue;
         }
         overscroll.release();
@@ -410,9 +414,10 @@ pub(crate) fn forget_lost_drags(
 
 /// Whether the drag of `pointer` is lost, as of this frame's `touches`:
 /// it is a touch's, a touch was cancelled or started this frame, and its
-/// own is not just lifted, and is either not down or down anew. Only a
-/// cancel or a new gesture can reveal one lost; a touch lifted ends its
-/// drag itself, later this frame, even as another lands.
+/// own is not just lifted, and is either not down or down anew. The
+/// mouse's and custom pointers' drags are never lost. Only a cancel or a
+/// new gesture can reveal one lost; a touch lifted ends its drag itself,
+/// later this frame, even as another lands.
 ///
 /// A touch that started this frame is not the one whose drag was kept
 /// from before: platforms reuse ids (Android gives every gesture's first
@@ -422,11 +427,11 @@ pub(crate) fn forget_lost_drags(
 /// drags. A touch both lifted and started this frame may be a new tap
 /// whose end never comes, or a finger lifted as another lands under its
 /// id; `Touches` can't tell them apart, and the end on its way wins.
-pub(crate) fn lost(pointer: Option<PointerId>, touches: &Touches) -> bool {
-    let Some(id) = pointer.and_then(|pointer| pointer.get_touch_id()) else {
+pub(crate) fn touch_lost(pointer: PointerId, touches: &Touches) -> bool {
+    let Some(id) = pointer.get_touch_id() else {
         return false;
     };
-    let changed = touches.any_just_canceled() || touches.iter_just_pressed().next().is_some();
+    let changed = touches.any_just_canceled() || touches.any_just_pressed();
     changed
         && !touches.just_released(id)
         && (touches.get_pressed(id).is_none() || touches.just_pressed(id))
