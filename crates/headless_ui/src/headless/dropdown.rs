@@ -87,7 +87,7 @@ pub struct Dropdown {
     /// Whether it is locked: it holds `InteractionDisabled` on the
     /// dropdown while set, by the rule of [`crate::hold`]. A lock the game
     /// puts on the dropdown itself, or takes off, meanwhile or at any
-    /// time, is the dropdown's whenever this is clear.
+    /// time, is the dropdown's once nothing in the kit holds it locked.
     pub disabled: bool,
 }
 

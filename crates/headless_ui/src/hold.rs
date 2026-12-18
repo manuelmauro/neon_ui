@@ -52,12 +52,15 @@ pub(crate) enum HeldAs<T> {
     Off,
     /// On the node, a marker. A write is an insert, seen as it is made, or
     /// a removal, seen as it is made and put back at the next command
-    /// flush.
+    /// flush. An insert that inserts nothing on a node that has the
+    /// marker, as a held node does (`insert_if_new`, or a component that
+    /// requires it), makes no `Insert` and is not seen.
     On(T),
     /// At a value. A write is a change, seen by the component's change
     /// tick when [`hold_back`] next runs and held back then, or a removal,
     /// seen as it is made and put back at the next command flush. A write
-    /// past change detection is not seen, as Bevy means it.
+    /// past change detection is not seen, as Bevy means it, nor is an
+    /// insert that inserts nothing, as for a marker.
     At(T),
 }
 

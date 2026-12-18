@@ -16,9 +16,10 @@ use crate::hold::{self, Holder};
 /// `ValueChange<i64>` on the stepper with the value one step over, kept
 /// within the range, and an observer sets `value` (or refuses the change).
 /// [`stepper_self_update`] is one that always accepts. A key is locked
-/// (with [`InteractionDisabled`]) at its end of the range, held so by the
-/// rule of [`crate::hold`]: a lock the game puts on a key, or takes off,
-/// meanwhile or at any time, is the key's whenever it is off its end.
+/// (with [`InteractionDisabled`]) while it is at its end of the range,
+/// held so by the rule of [`crate::hold`]: a lock the game puts on a key,
+/// or takes off, meanwhile or at any time, is the key's once nothing in
+/// the kit holds it locked (a scroll's hold may, mid-drag).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct Stepper {

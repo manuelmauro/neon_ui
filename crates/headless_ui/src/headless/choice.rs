@@ -12,9 +12,10 @@ use crate::hold::{self, Holder};
 /// Which of its options a choice has chosen. Put it with a `RadioGroup`
 /// whose children are `RadioButton`s marked [`ChoiceOption`]s: the chosen
 /// one is `Checked`, and while the choice is `disabled` every option is
-/// held `InteractionDisabled`, the chosen one still checked. A lock the
-/// game puts on an option, or takes off, is held back meanwhile, and is
-/// the option's once the choice is unlocked.
+/// held `InteractionDisabled`, the chosen one still checked, by the rule
+/// of [`crate::hold`]. A lock the game puts on an option, or takes off, is
+/// held back meanwhile, and is the option's once nothing in the kit holds
+/// it locked.
 ///
 /// Tapping an option (or the arrow keys, through the group) chooses it and
 /// triggers a [`ChoiceChanged`] on the choice. Setting

@@ -52,7 +52,7 @@ impl Pager {
 /// turn (back on the first page, on on the last) is locked
 /// (`InteractionDisabled`), and let go of once it has, held so by the rule
 /// of [`crate::hold`]: a lock the game puts on a step, or takes off, is
-/// the step's whenever it has somewhere to turn.
+/// the step's once nothing in the kit holds it locked.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub enum PagerStep {
