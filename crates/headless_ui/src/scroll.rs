@@ -2182,6 +2182,60 @@ mod tests {
         assert_eq!(edges.pulled(Edge::Bottom), 0.0, "a fling pulls nothing");
     }
 
+    /// A drag that hasn't picked its way, however fast, doesn't fling as
+    /// it lifts; nor does one still pulled past an edge, which lets the
+    /// pull go, even as the finger heads back.
+    ///
+    /// Wrong-answer: every lift flings at the finger's speed.
+    /// Ruled-out-by: a quick 6 dp (within the slop) leaving no fling.
+    /// Wrong-answer: a drag pulled past an edge flings away from it as
+    /// the finger heads back (past either edge, or only past both).
+    /// Ruled-out-by: a pull past the top, then past the bottom, headed
+    /// back fast but still pulled, leaving no fling and the list at its
+    /// edge.
+    #[test]
+    fn a_drag_within_the_slop_or_pulled_past_an_edge_doesnt_fling() {
+        let mut slop = app();
+        let (list, button) = scroll(&mut slop);
+        paced(&mut slop);
+        drag(&mut slop, button, -3.0);
+        drag(&mut slop, button, -3.0);
+        end_drag_on(&mut slop, button);
+        assert_eq!(fling_speed(&slop, list), 0.0, "within the slop");
+        for (pull, edge, at) in [(20.0, Edge::Top, 0.0), (-20.0, Edge::Bottom, 200.0)] {
+            let mut app = app();
+            let (scroll, button) = scroll(&mut app);
+            paced(&mut app);
+            if edge == Edge::Bottom {
+                for _ in 0..10 {
+                    drag(&mut app, button, -20.0);
+                }
+                end_drag_on(&mut app, button);
+                for _ in 0..240 {
+                    app.update();
+                }
+                assert_eq!(scrolled(&app, scroll), 200.0, "at the end");
+            }
+            for _ in 0..4 {
+                drag(&mut app, button, pull);
+            }
+            // Held still, then headed back fast.
+            for _ in 0..8 {
+                app.update();
+            }
+            drag(&mut app, button, -pull / 4.0);
+            drag(&mut app, button, -pull / 4.0);
+            let pulled = app.world().get::<Overscroll>(scroll).unwrap().pulled(edge);
+            assert!(pulled > 0.0, "{edge:?}: still pulled");
+            end_drag_on(&mut app, button);
+            assert_eq!(fling_speed(&app, scroll), 0.0, "{edge:?}: no fling");
+            for _ in 0..30 {
+                app.update();
+            }
+            assert_eq!(scrolled(&app, scroll), at, "{edge:?}: at the edge");
+        }
+    }
+
     /// A finger that stops before it lifts doesn't fling.
     #[test]
     fn a_scroll_let_go_still_stays() {
@@ -3719,6 +3773,76 @@ mod tests {
             assert!(!held(&app, outside), "not held");
             fingers.frame(&mut app, &[(f1, Up)]);
             assert!(fling_speed(&app, scroll) > 0.0, "flings");
+        }
+
+        /// Two areas' fingers lifting in one frame: the outer area's drag
+        /// isn't handed to a finger inside an inner area with the gesture,
+        /// whichever area is seen to first, though that area only takes
+        /// the finger in the same frame.
+        ///
+        /// Wrong-answer: each area asks what the others have the gesture
+        /// under as it goes, so the outer one, seen first, finds the
+        /// finger no area's yet.
+        /// Ruled-out-by: the outer list ending as its finger lifts, not
+        /// following the finger the inner list carries on with, whose 10 dp
+        /// scroll the inner list alone.
+        #[test]
+        fn a_drag_is_not_handed_to_a_finger_an_inner_area_takes_in_the_frame() {
+            for last in [false, true] {
+                let mut app = app();
+                app.world_mut().commands().spawn_scene(bsn! {
+                    @Scroll
+                    Children [
+                        @Scroll
+                        Children [ @plain_button("ROW 1") -- @plain_button("ROW 2") ]
+                        --
+                        @plain_button("BELOW")
+                    ]
+                });
+                app.update();
+                app.update();
+                let world = app.world_mut();
+                let below = world
+                    .query_filtered::<(Entity, &ChildOf), With<Button>>()
+                    .iter(world)
+                    .map(|(button, _)| button)
+                    .last()
+                    .unwrap();
+                let outer = world.get::<ChildOf>(below).unwrap().parent();
+                let inner = world.get::<Children>(outer).unwrap()[0];
+                // Either list seen to first: an entity taken out of its table
+                // and put back goes last.
+                let moved = if last { outer } else { inner };
+                let drag = world.entity_mut(moved).take::<ScrollDrag>().unwrap();
+                world.entity_mut(moved).insert(drag);
+                for list in [outer, inner] {
+                    let mut node = world.get_mut::<ComputedNode>(list).unwrap();
+                    node.size = Vec2::new(200.0, 200.0);
+                    node.content_size = Vec2::new(200.0, 400.0);
+                    node.inverse_scale_factor = 1.0;
+                }
+                let rows = world.get::<Children>(inner).unwrap().to_vec();
+                assert!(world.get::<Scroll>(inner).is_some() && rows.len() == 2);
+                let (f1, f2, f3) = (finger(1), finger(2), finger(3));
+                let mut fingers = Fingers::new(&mut app, &[f1, f2, f3]);
+                fingers.frame(&mut app, &[(f1, Down(rows[0]))]);
+                fingers.frame(&mut app, &[(f1, dy(-30.0))]);
+                fingers.frame(&mut app, &[(f2, Down(below))]);
+                fingers.frame(&mut app, &[(f2, dy(-30.0))]);
+                assert_eq!((scrolled(&app, inner), scrolled(&app, outer)), (30.0, 30.0));
+                fingers.frame(&mut app, &[(f3, Down(rows[1]))]);
+                fingers.frame(&mut app, &[(f1, Up), (f2, Up)]);
+                let followed =
+                    |app: &App, list| app.world().get::<ScrollDrag>(list).unwrap().grip.followed();
+                assert_eq!(followed(&app, outer), None, "the outer list's drag ended");
+                assert_eq!(
+                    followed(&app, inner).map(|finger| finger.pointer),
+                    Some(f3),
+                    "the inner one's goes on"
+                );
+                fingers.frame(&mut app, &[(f3, dy(-10.0))]);
+                assert_eq!((scrolled(&app, inner), scrolled(&app, outer)), (40.0, 30.0));
+            }
         }
     }
 }
