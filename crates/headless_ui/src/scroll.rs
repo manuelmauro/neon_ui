@@ -426,7 +426,7 @@ fn lift_off(
     now: f64,
 ) {
     match state.grip.lift(lift.finger, next) {
-        Off::NotOn | Off::Dropped => {}
+        Off::Kept => {}
         Off::HandedOver => {
             state.track.clear();
             // Before the drag picks its way, the new finger's own drag

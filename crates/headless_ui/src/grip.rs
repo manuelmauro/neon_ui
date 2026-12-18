@@ -119,10 +119,9 @@ pub(crate) enum Grip {
 /// What a finger's lift did to a grip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Off {
-    /// The finger wasn't on the drag.
-    NotOn,
-    /// Another finger than the one followed: its claims are dropped.
-    Dropped,
+    /// Another finger than the one followed (its claims, if any, dropped),
+    /// or none: the drag goes on as it was.
+    Kept,
     /// The finger followed: another carries the drag on.
     HandedOver,
     /// The finger followed, with none to carry it on: the drag is over,
@@ -207,18 +206,12 @@ impl Grip {
     /// followed it, it follows `next()` from here, or is over.
     pub fn lift(&mut self, lifted: Finger, next: impl FnOnce() -> Option<Finger>) -> Off {
         let Grip::Following { finger, claims } = self else {
-            return Off::NotOn;
+            return Off::Kept;
         };
-        if *finger != lifted {
-            let before = claims.len();
-            claims.retain(|&(on, _)| on != lifted);
-            return if claims.len() < before {
-                Off::Dropped
-            } else {
-                Off::NotOn
-            };
-        }
         claims.retain(|&(on, _)| on != lifted);
+        if *finger != lifted {
+            return Off::Kept;
+        }
         match next() {
             Some(next) => {
                 *finger = next;

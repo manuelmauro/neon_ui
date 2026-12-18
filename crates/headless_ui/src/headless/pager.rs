@@ -602,7 +602,7 @@ fn lift_off(
     next: impl FnOnce() -> Option<Finger>,
 ) -> Option<PageSwipe> {
     match swipe.grip.lift(lift.finger, next) {
-        Off::NotOn | Off::Dropped => None,
+        Off::Kept => None,
         Off::HandedOver => {
             swipe.velocity = Vec2::ZERO;
             swipe.moved = None;
