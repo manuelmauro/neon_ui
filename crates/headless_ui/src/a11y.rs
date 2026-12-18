@@ -26,7 +26,7 @@ use bevy::{
 /// The mark owns the node's hidden flag: taking it off shows the node.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default, PartialEq)]
-#[component(on_insert = hide, on_remove = show)]
+#[component(immutable, on_insert = hide, on_remove = show)]
 pub struct Decoration;
 
 fn hide(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
