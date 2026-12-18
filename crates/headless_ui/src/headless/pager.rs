@@ -546,6 +546,10 @@ fn lift_off(
         swipe.grip.take(next);
         swipe.velocity = Vec2::ZERO;
         swipe.moved = None;
+        // Before the drag picks its way, the new finger's own drag picks it.
+        if swipe.sideways.is_none() {
+            swipe.travelled = Vec2::ZERO;
+        }
         return None;
     }
     overscroll.release();

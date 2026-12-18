@@ -432,6 +432,10 @@ fn lift_off(
         state.grip.let_go(finger, commands);
         state.grip.take(next);
         state.track.clear();
+        // Before the drag picks its way, the new finger's own drag picks it.
+        if !state.scrolling && !state.sideways {
+            state.travelled = Vec2::ZERO;
+        }
         return;
     }
     // Pulled past an edge, the scroll lets the pull go rather than fling.
@@ -3045,5 +3049,165 @@ mod tests {
         drag_with(&mut app, touch_n(1), button, Vec2::new(-30.0, 0.0));
         drag_with(&mut app, touch_n(2), button, Vec2::new(0.0, -30.0));
         assert_eq!(scrolled(&app, scroll), 0.0, "not scrolled");
+    }
+
+    /// Tests through picking's own `pointer_events` (its
+    /// `InteractionPlugin`), fed real pointer input and hits: presses,
+    /// drags, releases, drag ends, cancels and `PointerState` all come
+    /// from picking, in picking's order.
+    mod picked {
+        use std::collections::HashMap;
+
+        use bevy::{
+            camera::NormalizedRenderTarget,
+            picking::{
+                InteractionPlugin,
+                backend::{HitData, PointerHits},
+                pointer::{Location, PointerAction, PointerButton, PointerInput},
+            },
+        };
+
+        use super::*;
+        use crate::headless::PageSwipe;
+
+        /// What a finger does in a frame.
+        #[derive(Clone, Copy)]
+        pub(super) enum Act {
+            /// Lands on an entity, which it hovers from then on.
+            Down(Entity),
+            /// Moves by this many pixels.
+            Move(Vec2),
+            Up,
+        }
+        use Act::*;
+
+        pub(super) fn dx(x: f32) -> Act {
+            Move(Vec2::new(x, 0.0))
+        }
+
+        pub(super) fn dy(y: f32) -> Act {
+            Move(Vec2::new(0.0, y))
+        }
+
+        /// Custom pointer `n`: a finger the platform never loses.
+        pub(super) fn finger(n: u128) -> PointerId {
+            PointerId::Custom(bevy::asset::uuid::Uuid::from_u128(n))
+        }
+
+        /// The fingers on the screen: where each is, and what it hovers.
+        pub(super) struct Fingers(HashMap<PointerId, (Vec2, Entity)>);
+
+        impl Fingers {
+            /// Spawns the pointers `ids`, as picking's input plugins do.
+            pub fn new(app: &mut App, ids: &[PointerId]) -> Fingers {
+                for &id in ids {
+                    app.world_mut().spawn(id);
+                }
+                Fingers(HashMap::new())
+            }
+
+            /// One frame of input: what each finger does, in order.
+            pub fn frame(&mut self, app: &mut App, acts: &[(PointerId, Act)]) {
+                let location = |position| Location {
+                    target: NormalizedRenderTarget::None {
+                        width: 400,
+                        height: 800,
+                    },
+                    position,
+                };
+                let mut inputs = Vec::new();
+                for &(id, act) in acts {
+                    let action = match act {
+                        Down(on) => {
+                            self.0.insert(id, (Vec2::ZERO, on));
+                            PointerAction::Press(PointerButton::Primary)
+                        }
+                        Move(delta) => {
+                            self.0.get_mut(&id).unwrap().0 += delta;
+                            PointerAction::Move { delta }
+                        }
+                        Up => PointerAction::Release(PointerButton::Primary),
+                    };
+                    inputs.push(PointerInput::new(id, location(self.0[&id].0), action));
+                }
+                for (&id, &(_, on)) in &self.0 {
+                    let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
+                    app.world_mut()
+                        .write_message(PointerHits::new(id, vec![(on, hit)], 0.0));
+                }
+                for input in inputs {
+                    app.world_mut().write_message(input);
+                }
+                app.update();
+                for &(id, act) in acts {
+                    if matches!(act, Up) {
+                        self.0.remove(&id);
+                    }
+                }
+            }
+        }
+
+        /// The tests' app, with picking's pointer events.
+        pub(super) fn app() -> App {
+            let mut app = super::app();
+            app.add_plugins(InteractionPlugin);
+            app
+        }
+
+        fn swipe(app: &App, area: Entity) -> &PageSwipe {
+            app.world().get::<PageSwipe>(area).unwrap()
+        }
+
+        /// The finger the drag follows lifting before the drag picks its
+        /// way, the finger left carries it on from where that one is: its
+        /// own drag picks the way.
+        ///
+        /// Wrong-answer: the drag hands over keeping how far the first
+        /// finger went, the second finger's way decided by both.
+        /// Ruled-out-by: the first finger goes 7 dp sideways (within the
+        /// 8 dp slop) and lifts, and the second's drag straight down
+        /// scrolls the list, rather than going sideways at its fourth dp.
+        #[test]
+        fn a_drag_handed_over_before_it_picks_its_way_starts_afresh() {
+            let mut app = app();
+            let (scroll, a, b) = two_buttons(&mut app);
+            let (f1, f2) = (finger(1), finger(2));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f1, Down(a)), (f2, Down(b))]);
+            fingers.frame(&mut app, &[(f1, dx(7.0))]);
+            fingers.frame(&mut app, &[(f1, Up)]);
+            for _ in 0..12 {
+                fingers.frame(&mut app, &[(f2, dy(-1.0))]);
+            }
+            // From its eighth dp, where it passes the slop.
+            assert_eq!(scrolled(&app, scroll), 5.0, "scrolled");
+        }
+
+        /// The same for a swipe: the finger left picks the way.
+        ///
+        /// Wrong-answer: as for a scroll, the way decided by both fingers.
+        /// Ruled-out-by: the second finger's drag straight down, after the
+        /// first went 7 dp sideways, scrolls the list around the area, and
+        /// the swipe doesn't take it.
+        #[test]
+        fn a_swipe_handed_over_before_it_picks_its_way_starts_afresh() {
+            let mut app = app();
+            let (scroll, _, button) = paged(&mut app);
+            let area = app
+                .world_mut()
+                .query_filtered::<Entity, With<PageSwipe>>()
+                .single(app.world())
+                .unwrap();
+            let (f1, f2) = (finger(1), finger(2));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f1, Down(button)), (f2, Down(area))]);
+            fingers.frame(&mut app, &[(f1, dx(-7.0))]);
+            fingers.frame(&mut app, &[(f1, Up)]);
+            for _ in 0..12 {
+                fingers.frame(&mut app, &[(f2, dy(-1.0))]);
+            }
+            assert_eq!(swipe(&app, area).sideways(), Some(false));
+            assert_eq!(scrolled(&app, scroll), 5.0, "the list scrolls");
+        }
     }
 }
