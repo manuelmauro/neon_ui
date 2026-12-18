@@ -23,6 +23,8 @@
 //! - [`overscroll`]: the edge glow of a scroll or swipe pulled past its end.
 //! - [`anim`]: [`FadeOut`](anim::FadeOut), which fades a node and all under
 //!   it, whatever its look.
+//! - [`popup`]: [`PopupOf`](popup::PopupOf), a layer over the window that
+//!   is a UI root of its own and still lies under the node it is for.
 //! - [`focus`]: focus rings for keyboard navigation.
 //! - [`safe_area`]: keeps screen roots clear of notches and rounded corners
 //!   on phones.
@@ -50,6 +52,7 @@ pub mod interaction;
 pub mod layout;
 pub mod overscroll;
 pub mod paint;
+pub mod popup;
 pub mod redraw;
 pub mod safe_area;
 pub mod scroll;

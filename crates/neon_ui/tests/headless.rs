@@ -20,9 +20,10 @@ use bevy::{
 };
 use neon_ui::headless::{
     DROPDOWN_Z, Dropdown, DropdownList, DropdownOption, DropdownPopup, DropdownPopupSpawned,
-    DropdownPopups, HeadlessPlugin, OpenDropdowns, PageChanged, Pager, PagerStep, PopupOf,
-    SelectedOption, Stepper, StepperKey, dropdown_self_update, stepper_self_update,
+    HeadlessPlugin, OpenDropdowns, PageChanged, Pager, PagerStep, SelectedOption, Stepper,
+    StepperKey, dropdown_self_update, stepper_self_update,
 };
+use neon_ui::popup::{PopupOf, Popups};
 
 fn app() -> App {
     let mut app = App::new();
@@ -472,7 +473,7 @@ fn a_dropdowns_popup_is_built_again_when_asked() {
     let rows = options(&mut app);
     assert_eq!(focused(&app), Some(rows[1]));
     assert_eq!(app.world().resource::<Dropped>().filled, [0, 1]);
-    assert!(app.world().get::<DropdownPopups>(dropdown).is_some());
+    assert!(app.world().get::<Popups>(dropdown).is_some());
 
     // It goes with its dropdown.
     app.world_mut().entity_mut(dropdown).despawn();

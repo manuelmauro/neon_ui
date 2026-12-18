@@ -10,8 +10,9 @@ use bevy::{
 use crate::{
     headless::{
         Dropdown, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
-        DropdownPopupSpawned, DropdownPopups, DropdownSystems, SelectedOption,
+        DropdownPopupSpawned, DropdownSystems, SelectedOption,
     },
+    popup::Popups,
     scroll::{HeldByScroll, NeonScroll, TapToActivate},
     skin::{self, SkinStripe},
     theme::{self, Tint, tinted},
@@ -461,11 +462,7 @@ fn sync_dropdowns(
 type NewOptions<'w, 's> = Query<
     'w,
     's,
-    (
-        &'static DropdownOptions,
-        &'static Dropdown,
-        &'static DropdownPopups,
-    ),
+    (&'static DropdownOptions, &'static Dropdown, &'static Popups),
     (With<NeonDropdown>, Changed<DropdownOptions>),
 >;
 

@@ -53,8 +53,7 @@ pub use carousel::{
 pub use choice::{Choice, ChoiceChanged, ChoiceOption};
 pub use dropdown::{
     DROPDOWN_Z, Dropdown, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
-    DropdownPopupSpawned, DropdownPopups, DropdownSystems, OpenDropdowns, PopupOf, SelectedOption,
-    dropdown_self_update,
+    DropdownPopupSpawned, DropdownSystems, OpenDropdowns, SelectedOption, dropdown_self_update,
 };
 pub use pager::{
     FLICK_VELOCITY, PageChanged, PageSwipe, Pager, PagerStep, SWIPE_DISTANCE, SwipeThreshold,

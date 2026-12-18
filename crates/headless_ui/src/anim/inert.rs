@@ -4,6 +4,7 @@
 use bevy::{input_focus::InputFocus, prelude::*};
 
 use super::FadeOut;
+use crate::popup::UiTree;
 
 /// Lets go of the focus on a node under a fade, its own or one around it.
 /// In `PostUpdate`, after a menu has put focus on what it opens and before
@@ -13,14 +14,12 @@ use super::FadeOut;
 /// later in the frame before.
 pub(super) fn let_go_of_faded_focus(
     focus: Option<ResMut<InputFocus>>,
-    parents: Query<&ChildOf>,
+    tree: UiTree,
     fades: Query<(), With<FadeOut>>,
 ) {
     if let Some(mut focus) = focus
         && let Some(focused) = focus.get()
-        && std::iter::once(focused)
-            .chain(parents.iter_ancestors(focused))
-            .any(|e| fades.contains(e))
+        && tree.up(focused).any(|e| fades.contains(e))
     {
         focus.clear();
     }

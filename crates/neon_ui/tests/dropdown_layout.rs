@@ -5,7 +5,8 @@ use bevy::{camera::RenderTargetInfo, input_focus::InputFocus, prelude::*, ui_wid
 use neon_ui::{
     NeonUiPlugin,
     controls::NeonDropdown,
-    headless::{DropdownOption, DropdownPopup, PopupOf},
+    headless::{DropdownOption, DropdownPopup},
+    popup::PopupOf,
 };
 use ui_testkit::{frames, layout_app, one, rect};
 

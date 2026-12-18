@@ -13,6 +13,7 @@ use bevy::{
     ui_widgets::MenuFocusSystem,
 };
 
+use crate::popup::{PopupOf, UiTree};
 use colours::{ColourTracks, Painted};
 use held::{Hidden, Holder, hide_again, hide_new_node, hold_back, hold_off, pass_our_tick};
 
@@ -64,10 +65,14 @@ pub enum AfterFade {
 ///   has left them all clear: shadows alike but for their alpha, one of
 ///   them taken away then, come back by place. A shadow or stop written
 ///   as the fade shows another of its component is taken for that one.
+/// - Under the node is what is under it in the tree and the popups of all
+///   that, and theirs (see [`PopupOf`]): an open dropdown's list fades and
+///   is inert with the screen the dropdown is on, though it is a UI root
+///   of its own, drawn over the window.
 /// - What is spawned or moved under the node while it fades, or after it
-///   has faded and stayed, fades with it, and is inert as it comes there;
-///   what is moved out from under it is put back, as if the fade were
-///   taken away.
+///   has faded and stayed, a popup opened there included, fades with it,
+///   and is inert as it comes there; what is moved out from under it is
+///   put back, as if the fade were taken away.
 /// - A fade inside a fade multiplies: the inner node is as faint as both
 ///   make it.
 /// - The node and everything under it are inert from the moment the fade
@@ -228,7 +233,8 @@ impl Plugin for AnimPlugin {
         app.register_type::<FadeOut>()
             .add_observer(start_fade)
             .add_observer(stop_fade)
-            .add_observer(adopt_newcomer)
+            .add_observer(adopt_newcomer::<ChildOf>)
+            .add_observer(adopt_newcomer::<PopupOf>)
             .add_observer(hold_off::<TabIndex>)
             .add_observer(hold_off::<AutoDirectionalNavigation>)
             .add_observer(hide_new_node)
@@ -263,11 +269,11 @@ impl Plugin for AnimPlugin {
 /// under another fade keeps what it had.
 fn mark_faded(
     entity: Entity,
-    children: &Query<&Children>,
+    tree: &UiTree,
     unfaded: &Query<(), Without<Faded>>,
     commands: &mut Commands,
 ) {
-    for entity in std::iter::once(entity).chain(children.iter_descendants(entity)) {
+    for entity in tree.down(entity) {
         if unfaded.contains(entity) {
             commands.queue(move |world: &mut World| {
                 let Ok(mut node) = world.get_entity_mut(entity) else {
@@ -287,12 +293,12 @@ fn mark_faded(
 
 fn start_fade(
     add: On<Add<FadeOut>>,
-    children: Query<&Children>,
+    tree: UiTree,
     unfaded: Query<(), Without<Faded>>,
     mut commands: Commands,
 ) {
     commands.entity(add.entity).try_insert(Fading::default());
-    mark_faded(add.entity, &children, &unfaded, &mut commands);
+    mark_faded(add.entity, &tree, &unfaded, &mut commands);
 }
 
 fn stop_fade(remove: On<Remove<FadeOut>>, mut commands: Commands) {
@@ -300,20 +306,20 @@ fn stop_fade(remove: On<Remove<FadeOut>>, mut commands: Commands) {
 }
 
 /// Marks what is put under a fading node as fading too, as it is put
-/// there, whether spawned there or moved there from elsewhere, so it is
-/// inert before anything reads it. What is moved out from under a fade is
-/// put back by [`fade`], which finds no fade around it.
-fn adopt_newcomer(
-    insert: On<Insert<ChildOf>>,
-    parents: Query<&ChildOf>,
+/// there, whether spawned there or moved there from elsewhere, as a child
+/// (`R` is [`ChildOf`]) or a popup ([`PopupOf`]), so it is inert before
+/// anything reads it. What is moved out from under a fade is put back by
+/// [`fade`], which finds no fade around it.
+fn adopt_newcomer<R: Component>(
+    insert: On<Insert<R>>,
+    tree: UiTree,
     fades: Query<(), With<FadeOut>>,
-    children: Query<&Children>,
     unfaded: Query<(), Without<Faded>>,
     mut commands: Commands,
 ) {
     let entity = insert.entity;
-    if unfaded.contains(entity) && parents.iter_ancestors(entity).any(|e| fades.contains(e)) {
-        mark_faded(entity, &children, &unfaded, &mut commands);
+    if unfaded.contains(entity) && tree.up(entity).skip(1).any(|e| fades.contains(e)) {
+        mark_faded(entity, &tree, &unfaded, &mut commands);
     }
 }
 
@@ -342,13 +348,13 @@ fn tick_fades(
 fn fade(
     roots: Query<(&FadeOut, &Fading)>,
     mut nodes: Query<(Entity, &mut Faded, Painted)>,
-    parents: Query<&ChildOf>,
+    tree: UiTree,
     mut commands: Commands,
 ) {
     for (entity, mut faded, mut painted) in &mut nodes {
         // Every fade around the node, its own included, takes its share.
-        let left = std::iter::once(entity)
-            .chain(parents.iter_ancestors(entity))
+        let left = tree
+            .up(entity)
             .filter_map(|e| roots.get(e).ok())
             .map(|(fade, fading)| fade.left(fading.elapsed))
             .reduce(|a, b| a * b);

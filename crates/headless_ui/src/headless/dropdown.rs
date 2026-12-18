@@ -12,7 +12,10 @@ use bevy::{
     ui_widgets::{Activate, ValueChange},
 };
 
-use crate::safe_area::SafeAreaRoot;
+use crate::{
+    popup::{PopupOf, Popups},
+    safe_area::SafeAreaRoot,
+};
 
 /// How high an open dropdown's popup is drawn: over the rest of the UI,
 /// modals and overlays a little above it included.
@@ -31,8 +34,11 @@ pub const DROPDOWN_Z: i32 = 100;
 /// presses.
 ///
 /// Open, it spawns its popup as a UI root of its own, tied to it with
-/// [`PopupOf`], drawn at [`DROPDOWN_Z`] over the whole window: a press on
-/// it, outside the options, closes the popup. In it is an area kept inside
+/// [`PopupOf`], drawn at [`DROPDOWN_Z`] over the whole window: no panel or
+/// scroll around the dropdown clips it, and presses and keys in it don't
+/// go up through the dropdown and what is around it. It is under the
+/// dropdown all the same for a fade, which fades it and makes it inert with
+/// the dropdown. A press on it, outside the options, closes the popup. In it is an area kept inside
 /// the safe area, and the dropdown triggers [`DropdownPopupSpawned`] for
 /// a look to fill it: with a [`DropdownPopup`] frame holding a
 /// [`DropdownList`] column of [`DropdownOption`] buttons, one per option.
@@ -99,21 +105,6 @@ impl Default for DropdownPlacement {
         }
     }
 }
-
-/// The open popup of a [`Dropdown`], by the dropdown: a layer over the
-/// whole window (a press on it, outside the options, closes the popup).
-/// It is a UI root of its own, so no panel or scroll around the dropdown
-/// clips it; it goes when the popup closes, with its dropdown, and when
-/// the entity loses its [`Dropdown`]. It is drawn by the dropdown's UI
-/// camera, followed while it is open.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-#[relationship(relationship_target = DropdownPopups)]
-pub struct PopupOf(#[entities] pub Entity);
-
-/// The open popup of a [`Dropdown`], if any (see [`PopupOf`]).
-#[derive(Component, Debug, Default, PartialEq, Eq)]
-#[relationship_target(relationship = PopupOf, linked_spawn)]
-pub struct DropdownPopups(Vec<Entity>);
 
 /// Triggered on a [`Dropdown`] when it spawns its popup, opening or built
 /// again: the look fills `area` with a [`DropdownPopup`]. Later changes
@@ -402,12 +393,8 @@ fn row_for(
 }
 
 /// An entity that loses its [`Dropdown`] loses its popup too.
-fn remove_popups(
-    remove: On<Remove<Dropdown>>,
-    popups: Query<&DropdownPopups>,
-    mut commands: Commands,
-) {
-    for &popup in popups.get(remove.entity).into_iter().flat_map(|p| &p.0) {
+fn remove_popups(remove: On<Remove<Dropdown>>, popups: Query<&Popups>, mut commands: Commands) {
+    for &popup in popups.get(remove.entity).into_iter().flatten() {
         commands.entity(popup).try_despawn();
     }
 }
@@ -486,7 +473,7 @@ type DropdownsWithPopups<'w, 's> = Query<
     (
         Entity,
         &'static mut Dropdown,
-        Option<&'static DropdownPopups>,
+        Option<&'static Popups>,
         Has<InteractionDisabled>,
         Option<&'static ComputedUiTargetCamera>,
     ),
@@ -544,7 +531,7 @@ fn sync_popups(
         if dropdown.open && (locked || !is_shown(entity, &nodes, &parents)) {
             dropdown.open = false;
         }
-        let shown: &[Entity] = popups.map_or(&[], |popups| &popups.0);
+        let shown: &[Entity] = popups.map_or(&[], |popups| popups);
         if !dropdown.open {
             if shown.is_empty() {
                 continue;
@@ -786,7 +773,7 @@ type Described<'w, 's> = Query<
     (
         Entity,
         &'static Dropdown,
-        Option<&'static DropdownPopups>,
+        Option<&'static Popups>,
         Option<&'static mut AccessibilityNode>,
     ),
     Without<DropdownOption>,
@@ -813,7 +800,7 @@ fn describe_dropdowns(
     mut commands: Commands,
 ) {
     for (entity, dropdown, popups, accessible) in &mut dropdowns {
-        let layers = popups.map_or(&[][..], |popups| &popups.0[..]);
+        let layers: &[Entity] = popups.map_or(&[], |popups| popups);
         let list = layers
             .iter()
             .flat_map(|&layer| children.iter_descendants(layer))

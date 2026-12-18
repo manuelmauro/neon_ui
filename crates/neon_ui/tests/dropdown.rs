@@ -21,7 +21,8 @@ use bevy::{
 use neon_ui::{
     NeonUiPlugin,
     controls::{ChoiceChanged, DropdownChevron, DropdownLabel, DropdownOptions, NeonDropdown},
-    headless::{DROPDOWN_Z, Dropdown, DropdownOption, DropdownPopup, PopupOf},
+    headless::{DROPDOWN_Z, Dropdown, DropdownOption, DropdownPopup},
+    popup::PopupOf,
     skin::{self, Skin},
     theme,
 };
