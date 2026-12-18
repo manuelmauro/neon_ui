@@ -2,7 +2,7 @@
 //! swipe on a [`PageSwipe`] area.
 
 use bevy::{
-    picking::events::{PointerDrag, PointerState},
+    picking::events::PointerDrag,
     prelude::*,
     ui::{InteractionDisabled, UiScale},
     ui_widgets::Activate,
@@ -10,9 +10,11 @@ use bevy::{
 
 use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
-    grip::{Finger, Fingers, Grip, Lift, taken_around, taken_elsewhere},
+    grip::{
+        End, Finger, Fingers, FingersDown, Grip, Lift, Off, path, taken_around, taken_elsewhere,
+    },
     overscroll::{Edge, Overscroll},
-    scroll::{Controls, DRAG_SLOP, ScrollDrag, control_of, path},
+    scroll::{DRAG_SLOP, ScrollDrag, claim, claim_all_inside},
 };
 
 /// A page among `pages`, for a list too long for one screen, turned by the
@@ -240,7 +242,7 @@ impl PageSwipe {
     /// The finger the area has the gesture under: the one it follows,
     /// once the drag is its swipe.
     pub(crate) fn gesture(&self) -> Option<Finger> {
-        self.grip.driver().filter(|_| self.sideways == Some(true))
+        self.grip.followed().filter(|_| self.sideways == Some(true))
     }
 
     /// Adds a move of `delta` dp at `now` seconds: measures the drag's
@@ -356,7 +358,7 @@ pub(super) fn swipe_pages(
     mut drag: On<PointerDrag>,
     mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
     (children, pagers, carousels): (Query<&Children>, Query<&Pager>, Query<(), With<Carousel>>),
-    (parents, controls, pointers): (Query<&ChildOf>, Controls, Res<PointerState>),
+    down: FingersDown,
     (ui_scale, time, reduced, scrolls): (
         Res<UiScale>,
         Res<Time>,
@@ -366,10 +368,11 @@ pub(super) fn swipe_pages(
     mut commands: Commands,
 ) {
     let area = drag.entity;
-    let inside_another = parents
+    let inside_another = down
+        .parents
         .iter_ancestors(area)
         .any(|ancestor| swipes.contains(ancestor));
-    let around = taken_around(area, &parents, |e| {
+    let around = taken_around(area, &down.parents, |e| {
         swipes
             .get(e)
             .ok()
@@ -384,7 +387,7 @@ pub(super) fn swipe_pages(
         return;
     }
     let finger = Finger::new(drag.pointer.id, drag.button);
-    if !swipe.grip.follows(finger) {
+    if !swipe.grip.follow(finger) {
         // Another finger's: the area follows one. Once the swipe has the
         // gesture, this finger is part of it, and a scroll around doesn't
         // take it either.
@@ -406,12 +409,10 @@ pub(super) fn swipe_pages(
         });
         if swipe.sideways == Some(true) {
             swipe.taken = swipe.travelled.x;
-            if let Some(control) = control_of(drag.original_event_target(), &parents, &controls) {
-                swipe.grip.hold(finger, control, &mut commands);
+            if let Some(control) = down.control_of(drag.original_event_target()) {
+                claim(&mut swipe.grip, finger, control, &mut commands);
             }
-            swipe
-                .grip
-                .hold_all_inside(area, &pointers, (&parents, &controls), &mut commands);
+            claim_all_inside(&mut swipe.grip, area, &down, &mut commands);
         }
     }
     if swipe.sideways == Some(true) {
@@ -449,7 +450,7 @@ pub(crate) fn forget_lost_swipes(
     for (mut swipe, mut overscroll) in &mut swipes {
         if !swipe
             .grip
-            .driver()
+            .followed()
             .is_some_and(|finger| crate::scroll::touch_lost(finger.pointer, &touches))
         {
             continue;
@@ -466,10 +467,10 @@ pub(crate) fn forget_lost_swipes(
 /// As the finger the swipe follows lifts, or is cancelled, the swipe is
 /// handed to another finger down inside the area, if any (but one another
 /// area has the gesture under), which carries it on from where it is (a
-/// carousel's pan with it), its speed measured afresh. Otherwise the swipe ends: it lets go of the controls it held,
-/// and turns the page if it went far enough, or commits a carousel to a
-/// page; a cancelled one turns nothing. Another finger's lift lets go of
-/// the control under it.
+/// carousel's pan with it), its speed measured afresh. Otherwise the swipe
+/// ends, and turns the page if it went far enough, or commits a carousel
+/// to a page; a cancelled one turns nothing. Each finger off the area
+/// drops what it held.
 pub(crate) fn end_swipes(
     mut fingers: Fingers,
     mut swipes: Query<(
@@ -487,17 +488,17 @@ pub(crate) fn end_swipes(
     mut commands: Commands,
 ) {
     for (finger, target) in fingers.presses() {
-        let Some(control) = fingers.control_of(target) else {
+        let Some(control) = fingers.down.control_of(target) else {
             continue;
         };
         // The innermost area that has the gesture holds the control.
-        let taken = path(target, &fingers.parents).find(|&area| {
+        let taken = path(target, &fingers.down.parents).find(|&area| {
             swipes
                 .get(area)
                 .is_ok_and(|(_, swipe, _, _)| swipe.sideways == Some(true))
         });
         if let Some(Ok((_, mut swipe, _, _))) = taken.map(|area| swipes.get_mut(area)) {
-            swipe.grip.hold(finger, control, &mut commands);
+            claim(&mut swipe.grip, finger, control, &mut commands);
         }
     }
     let lifts = fingers.lifts();
@@ -514,16 +515,14 @@ pub(crate) fn end_swipes(
     let mut ended = Vec::new();
     for (area, mut swipe, mut overscroll, threshold) in &mut swipes {
         // Only an area a lift concerns is written.
-        let mut mine: Vec<Lift> = lifts
-            .iter()
-            .copied()
-            .filter(|lift| swipe.grip.has(lift.finger))
-            .collect();
-        mine.extend(fingers.gone(&swipe.grip));
-        for lift in mine {
-            let next = || fingers.next_inside(area, |f| taken_elsewhere(&taken, area, f));
+        for lift in fingers.off(&swipe.grip, &lifts) {
+            let next = || {
+                fingers
+                    .down
+                    .next_inside(area, |f| taken_elsewhere(&taken, area, f))
+            };
             if let Some(swiped) = lift_off((&mut swipe, &mut overscroll), lift, next) {
-                ended.push((area, swiped, lift.lifted, threshold.copied()));
+                ended.push((area, swiped, lift.end == End::Lifted, threshold.copied()));
             }
             taken.retain(|&(other, _)| other != area);
             taken.extend(swipe.gesture().map(|finger| (area, finger)));
@@ -558,34 +557,30 @@ pub(crate) fn end_swipes(
     }
 }
 
-/// `lift`'s finger is off the swipe area `area`: see [`end_swipes`].
-/// Returns the swipe, if it ended.
+/// `lift`'s finger is off the swipe area: see [`end_swipes`]. Returns
+/// the swipe, if it ended.
 fn lift_off(
     (swipe, overscroll): (&mut PageSwipe, &mut Overscroll),
     lift: Lift,
     next: impl FnOnce() -> Option<Finger>,
 ) -> Option<PageSwipe> {
-    let finger = lift.finger;
-    if !swipe.grip.has(finger) {
-        return None;
-    }
-    if swipe.grip.driver() != Some(finger) {
-        swipe.grip.let_go(finger);
-        return None;
-    }
-    if let Some(next) = next() {
-        swipe.grip.let_go(finger);
-        swipe.grip.take(next);
-        swipe.velocity = Vec2::ZERO;
-        swipe.moved = None;
-        // Before the drag picks its way, the new finger's own drag picks it.
-        if swipe.sideways.is_none() {
-            swipe.travelled = Vec2::ZERO;
+    match swipe.grip.lift(lift.finger, next) {
+        Off::NotOn | Off::Dropped => None,
+        Off::HandedOver => {
+            swipe.velocity = Vec2::ZERO;
+            swipe.moved = None;
+            // Before the drag picks its way, the new finger's own drag
+            // picks it.
+            if swipe.sideways.is_none() {
+                swipe.travelled = Vec2::ZERO;
+            }
+            None
         }
-        return None;
+        Off::Ended => {
+            overscroll.release();
+            Some(std::mem::take(swipe))
+        }
     }
-    overscroll.release();
-    Some(std::mem::take(swipe))
 }
 
 /// Forgets the speed of each swipe whose finger holds still: one let go

@@ -243,7 +243,7 @@ pub(crate) struct TouchPress(pub(crate) u64);
 /// Remembers which touch pressed each button.
 pub(crate) fn track_touch_presses(
     press: On<PointerPress>,
-    controls: crate::scroll::Controls,
+    controls: crate::grip::Controls,
     mut commands: Commands,
 ) {
     if let PointerId::Touch(id) = press.pointer.id

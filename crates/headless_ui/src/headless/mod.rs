@@ -83,7 +83,6 @@ impl Plugin for HeadlessPlugin {
             .add_message::<bevy::picking::events::PointerPress>()
             .add_message::<bevy::picking::events::PointerRelease>()
             .add_message::<bevy::picking::events::PointerDragEnd>()
-            .add_message::<bevy::picking::events::PointerCancel>()
             .init_resource::<bevy::picking::events::PointerState>()
             // Ordered as `forget_lost_drags`, for the same reasons.
             .add_systems(

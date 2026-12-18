@@ -24,21 +24,21 @@ use bevy::{
     picking::{
         PickingSystems,
         events::{
-            PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease,
-            PointerScroll, PointerState,
+            PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll, PointerState,
         },
         pointer::PointerId,
     },
     prelude::*,
     ui::{Checked, InteractionDisabled, Pressed, UiScale},
     ui_widgets::{
-        Activate, ActivateOnPress, Button, Checkbox, RadioButton, RadioGroup, ScrollArea,
-        ValueChange,
+        Activate, ActivateOnPress, Checkbox, RadioButton, RadioGroup, ScrollArea, ValueChange,
     },
 };
 
 use crate::{
-    grip::{Finger, Fingers, Grip, Lift, taken_around, taken_elsewhere},
+    grip::{
+        End, Finger, Fingers, FingersDown, Grip, Lift, Off, path, taken_around, taken_elsewhere,
+    },
     headless::PageSwipe,
     interaction::TouchPress,
     overscroll::{Edge, Overscroll},
@@ -155,7 +155,7 @@ impl ScrollDrag {
     /// The finger the scroll has the gesture under: the one it follows,
     /// once it scrolls.
     pub(crate) fn gesture(&self) -> Option<Finger> {
-        self.grip.driver().filter(|_| self.scrolling)
+        self.grip.followed().filter(|_| self.scrolling)
     }
 }
 
@@ -238,10 +238,6 @@ fn unlock_held(remove: On<Remove<InteractionDisabled>>, mut commands: Commands) 
         });
 }
 
-/// Buttons, checkboxes and radio buttons: the controls a scroll knows of.
-pub(crate) type Controls<'w, 's> =
-    Query<'w, 's, (), Or<(With<Button>, With<Checkbox>, With<RadioButton>)>>;
-
 /// Tapped controls that may have missed their click: still pressed, by a
 /// touch, and not held off by a scroll.
 type PressedTaps<'w, 's> = Query<
@@ -263,15 +259,28 @@ type PressedTaps<'w, 's> = Query<
     ),
 >;
 
-/// The control `entity` is, or is inside.
-pub(crate) fn control_of(
-    entity: Entity,
-    parents: &Query<&ChildOf>,
-    controls: &Controls,
-) -> Option<Entity> {
-    std::iter::once(entity)
-        .chain(parents.iter_ancestors(entity))
-        .find(|&e| controls.contains(e))
+/// Has `grip` hold `control` off under `finger`: claimed anew, it is
+/// held (see [`hold`]); it is let go once no area claims it (see
+/// [`let_go_of_strays`]).
+pub(crate) fn claim(grip: &mut Grip, finger: Finger, control: Entity, commands: &mut Commands) {
+    if grip.claim(finger, control) {
+        commands.entity(control).queue_silenced(hold);
+    }
+}
+
+/// Has `grip`, its area `area` taking the gesture, hold off the control
+/// under each finger picking has down inside it: none of them taps.
+pub(crate) fn claim_all_inside(
+    grip: &mut Grip,
+    area: Entity,
+    down: &FingersDown,
+    commands: &mut Commands,
+) {
+    for (finger, target) in down.down_inside(area) {
+        if let Some(control) = down.control_of(target) {
+            claim(grip, finger, control, commands);
+        }
+    }
 }
 
 /// Scrolls by the drag once it passes [`DRAG_SLOP`], and holds off the
@@ -285,11 +294,11 @@ fn drag_scroll(
         &mut Overscroll,
         &ComputedNode,
     )>,
-    (parents, controls, swipes): (Query<&ChildOf>, Controls, Query<&PageSwipe>),
-    (ui_scale, time, pointers): (Res<UiScale>, Res<Time<Real>>, Res<PointerState>),
+    (down, swipes): (FingersDown, Query<&PageSwipe>),
+    (ui_scale, time): (Res<UiScale>, Res<Time<Real>>),
     mut commands: Commands,
 ) {
-    let around = taken_around(drag.entity, &parents, |area| {
+    let around = taken_around(drag.entity, &down.parents, |area| {
         scrolls
             .get(area)
             .ok()
@@ -304,7 +313,7 @@ fn drag_scroll(
         return;
     }
     let finger = Finger::new(drag.pointer.id, drag.button);
-    if !state.grip.follows(finger) {
+    if !state.grip.follow(finger) {
         // Another finger's: the scroll follows one. Once the scroll has
         // the gesture, this finger is part of it, and the scrolls around
         // don't take it either.
@@ -331,15 +340,10 @@ fn drag_scroll(
             return;
         }
         state.scrolling = true;
-        // The control under a finger that caught a fling is held already.
-        if !state.grip.holds(finger)
-            && let Some(control) = control_of(drag.original_event_target(), &parents, &controls)
-        {
-            state.grip.hold(finger, control, &mut commands);
+        if let Some(control) = down.control_of(drag.original_event_target()) {
+            claim(&mut state.grip, finger, control, &mut commands);
         }
-        state
-            .grip
-            .hold_all_inside(drag.entity, &pointers, (&parents, &controls), &mut commands);
+        claim_all_inside(&mut state.grip, drag.entity, &down, &mut commands);
     }
     // An inner scroll takes the drag; outer ones don't move with it.
     drag.propagate(false);
@@ -347,37 +351,23 @@ fn drag_scroll(
     position.y = overscroll.scroll(position.y, max, -delta.y, Edge::Top, Edge::Bottom);
 }
 
-/// The target of a pointer event and every ancestor: where the scrolls
-/// and swipes it concerns are.
-///
-/// Bevy's widgets stop the pointer events they handle from bubbling past
-/// them: a button stops its press, release, drag end and cancel. So the
-/// kit reads those from picking's messages, which reach it whatever
-/// handled them, rather than observing them on its areas.
-pub(crate) fn path<'a>(
-    target: Entity,
-    parents: &'a Query<&ChildOf>,
-) -> impl Iterator<Item = Entity> + 'a {
-    std::iter::once(target).chain(parents.iter_ancestors(target))
-}
-
 /// Follows each scroll's fingers: a press catches a fling, or lands on a
 /// scroll another finger drags; a lift ends the drag, or hands it over.
 ///
 /// A press on a flinging scroll stops it, and the control under it is
-/// held off, so lifting doesn't activate it; the finger takes the drag,
-/// unless another has it already. A press on a scroll another finger is
-/// scrolling holds the control under it off too (see
+/// held off, so lifting doesn't activate it; the scroll follows the
+/// finger, unless it follows another already. A press on a scroll another
+/// finger is scrolling holds the control under it off too (see
 /// [`grip`](crate::grip)).
 ///
 /// As the finger the drag follows lifts, or is cancelled, the drag is
 /// handed to another finger down inside the scroll, if any (but one
-/// another area has the gesture under), which carries it on from there: it lets go of the lifted finger's control, and
-/// measures its own speed. Otherwise the drag ends: it lets go of the
-/// controls it held, and flings on if it was still moving as the finger
-/// lifted; a cancelled one doesn't fling. Another finger's lift lets go
-/// of the control under it. Picking sends the click before the release
-/// and the drag's end, so the control has already refused it.
+/// another area has the gesture under), which carries it on from there,
+/// measuring its own speed. Otherwise the drag ends, and flings on if it
+/// was still moving as the finger lifted; a cancelled one doesn't fling.
+/// Each finger off the scroll drops what it held; picking sends the click
+/// before the release and the drag's end, so a held control has already
+/// refused it.
 pub(crate) fn follow_fingers(
     mut fingers: Fingers,
     mut scrolls: Query<(Entity, &mut ScrollDrag, &mut Overscroll)>,
@@ -387,23 +377,21 @@ pub(crate) fn follow_fingers(
 ) {
     for (finger, target) in fingers.presses() {
         // Held by the innermost scroll it concerns.
-        let mut control = fingers.control_of(target);
-        for area in path(target, &fingers.parents) {
+        let mut control = fingers.down.control_of(target);
+        for area in path(target, &fingers.down.parents) {
             let Ok((_, mut state, _)) = scrolls.get_mut(area) else {
                 continue;
             };
             let caught = state.flinging();
             if caught {
                 state.fling = 0.0;
-                if state.grip.driver().is_none() {
-                    state.grip.take(finger);
-                }
+                state.grip.follow(finger);
             }
             let taken = state.scrolling;
             if (caught || taken)
                 && let Some(control) = control.take()
             {
-                state.grip.hold(finger, control, &mut commands);
+                claim(&mut state.grip, finger, control, &mut commands);
             }
         }
     }
@@ -422,14 +410,12 @@ pub(crate) fn follow_fingers(
     for (area, mut state, mut overscroll) in &mut scrolls {
         // Only a scroll a lift concerns is written, so a resting one reads
         // as unchanged.
-        let mut mine: Vec<Lift> = lifts
-            .iter()
-            .copied()
-            .filter(|lift| state.grip.has(lift.finger))
-            .collect();
-        mine.extend(fingers.gone(&state.grip));
-        for lift in mine {
-            let next = || fingers.next_inside(area, |f| taken_elsewhere(&taken, area, f));
+        for lift in fingers.off(&state.grip, &lifts) {
+            let next = || {
+                fingers
+                    .down
+                    .next_inside(area, |f| taken_elsewhere(&taken, area, f))
+            };
             lift_off((&mut state, &mut overscroll), lift, next, now);
             taken.retain(|&(other, _)| other != area);
             taken.extend(state.gesture().map(|finger| (area, finger)));
@@ -437,40 +423,37 @@ pub(crate) fn follow_fingers(
     }
 }
 
-/// `lift`'s finger is off the scroll `area`: see [`follow_fingers`].
+/// `lift`'s finger is off the scroll: see [`follow_fingers`].
 fn lift_off(
     (state, overscroll): (&mut ScrollDrag, &mut Overscroll),
     lift: Lift,
     next: impl FnOnce() -> Option<Finger>,
     now: f64,
 ) {
-    let finger = lift.finger;
-    if !state.grip.has(finger) {
-        return;
-    }
-    if state.grip.driver() != Some(finger) {
-        state.grip.let_go(finger);
-        return;
-    }
-    if let Some(next) = next() {
-        state.grip.let_go(finger);
-        state.grip.take(next);
-        state.track.clear();
-        // Before the drag picks its way, the new finger's own drag picks it.
-        if !state.scrolling && !state.sideways {
-            state.travelled = Vec2::ZERO;
+    match state.grip.lift(lift.finger, next) {
+        Off::NotOn | Off::Dropped => {}
+        Off::HandedOver => {
+            state.track.clear();
+            // Before the drag picks its way, the new finger's own drag
+            // picks it.
+            if !state.scrolling && !state.sideways {
+                state.travelled = Vec2::ZERO;
+            }
         }
-        return;
+        Off::Ended => {
+            // Pulled past an edge, the scroll lets the pull go rather than
+            // fling.
+            let pulled =
+                overscroll.pulled(Edge::Top) > 0.0 || overscroll.pulled(Edge::Bottom) > 0.0;
+            let fling = if lift.end == End::Lifted && state.scrolling && !pulled {
+                state.fling_speed(now)
+            } else {
+                0.0
+            };
+            overscroll.release();
+            *state = ScrollDrag { fling, ..default() };
+        }
     }
-    // Pulled past an edge, the scroll lets the pull go rather than fling.
-    let pulled = overscroll.pulled(Edge::Top) > 0.0 || overscroll.pulled(Edge::Bottom) > 0.0;
-    let fling = if lift.lifted && state.scrolling && !pulled {
-        state.fling_speed(now)
-    } else {
-        0.0
-    };
-    overscroll.release();
-    *state = ScrollDrag { fling, ..default() };
 }
 
 /// Lets go of each control no scroll or swipe on its path holds off any
@@ -523,7 +506,7 @@ pub(crate) fn forget_lost_drags(
     for (mut state, mut overscroll) in &mut scrolls {
         if !state
             .grip
-            .driver()
+            .followed()
             .is_some_and(|finger| touch_lost(finger.pointer, &touches))
         {
             continue;
@@ -695,7 +678,6 @@ impl Plugin for ScrollPlugin {
             .add_message::<PointerPress>()
             .add_message::<PointerRelease>()
             .add_message::<PointerDragEnd>()
-            .add_message::<PointerCancel>()
             .add_message::<TouchInput>()
             // Picking's `InteractionPlugin` keeps it; a game without it
             // has no fingers down.
@@ -731,7 +713,11 @@ mod tests {
         input::InputPlugin, input_focus::InputFocusPlugin, scene::ScenePlugin, ui::UiScale,
     };
 
-    use bevy::picking::{events::PointerClick, pointer::PointerId};
+    use bevy::picking::{
+        events::{PointerCancel, PointerClick},
+        pointer::PointerId,
+    };
+    use bevy::ui_widgets::Button;
 
     use super::*;
     use crate::{HeadlessUiPlugin, interaction::interactive};
@@ -771,6 +757,8 @@ mod tests {
         .init_resource::<Activated>()
         .init_asset::<Font>()
         .add_message::<TouchInput>()
+        // Picking's, which the tests send as picking would.
+        .add_message::<PointerCancel>()
         .add_observer(|_: On<Activate>, mut activated: ResMut<Activated>| activated.0 += 1);
         app
     }
