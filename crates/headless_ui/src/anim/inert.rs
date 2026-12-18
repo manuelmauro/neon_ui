@@ -354,6 +354,43 @@ mod tests {
         assert_eq!(activations(&app, b), 1, "and takes keys");
     }
 
+    /// A tab list under a fade, its tab chosen meanwhile, has that tab
+    /// selected and in the tab order once the fade is taken away, as
+    /// Bevy's tabs have it: the chosen tab at index 0, the other at -1.
+    ///
+    /// Wrong answer: putting the tabs' indices back and leaving Bevy's
+    /// tab list to work them out again only when something it watches
+    /// changes, which putting them back is not. Ruled out by: nothing
+    /// else changing after the fade is taken away.
+    #[test]
+    fn a_tab_list_faded_while_its_tab_is_chosen_selects_it_after() {
+        use bevy::ui::Selected;
+        use bevy::ui_widgets::{SelectedTab, Tab, TabList};
+        let (mut app, Row { card, .. }) = app();
+        let world = app.world_mut();
+        let list = world
+            .spawn((Node::default(), TabList::default(), ChildOf(card)))
+            .id();
+        let tabs = [0, 1].map(|_| world.spawn((Node::default(), Tab, ChildOf(list))).id());
+        fade(&mut app, card, 10.0);
+        ui_testkit::frames(&mut app, 2);
+        app.world_mut()
+            .entity_mut(list)
+            .insert(SelectedTab(Some(tabs[1])));
+        ui_testkit::frames(&mut app, 2);
+        app.world_mut().entity_mut(card).remove::<FadeOut>();
+        ui_testkit::frames(&mut app, 3);
+        let world = app.world();
+        assert_eq!(
+            tabs.map(|tab| world.get::<TabIndex>(tab).copied()),
+            [Some(TabIndex(-1)), Some(TabIndex(0))]
+        );
+        assert_eq!(
+            tabs.map(|tab| world.entity(tab).contains::<Selected>()),
+            [false, true]
+        );
+    }
+
     fn tab(app: &mut App) {
         tap(app, KeyCode::Tab, Key::Tab);
     }

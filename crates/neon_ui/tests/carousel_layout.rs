@@ -720,3 +720,40 @@ fn a_carousel_on_a_page_out_of_the_tab_order_is_out_of_it_all() {
         [k.keys[0], inner_keys[1], k.after].map(Some)
     );
 }
+
+/// A tab list on a page that isn't committed, its tab chosen meanwhile,
+/// has that tab selected and in the tab order once its page is committed,
+/// as Bevy's tabs have it: the chosen tab at index 0, the other at -1.
+///
+/// Wrong answer: putting the tabs' indices back and leaving Bevy's tab
+/// list to work out its roving index and selection only when something
+/// it watches changes, which putting them back is not. Ruled out by:
+/// nothing else changing after the commit.
+#[test]
+fn a_tab_list_on_a_page_committed_late_selects_its_tab() {
+    use bevy::ui::Selected;
+    use bevy::ui_widgets::{SelectedTab, Tab, TabList};
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    let world = app.world_mut();
+    let list = world
+        .spawn((Node::default(), TabList::default(), ChildOf(k.pages[1])))
+        .id();
+    let tabs = [0, 1].map(|_| world.spawn((Node::default(), Tab, ChildOf(list))).id());
+    app.update();
+    app.world_mut()
+        .entity_mut(list)
+        .insert(SelectedTab(Some(tabs[1])));
+    app.update();
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 1;
+    ui_testkit::frames(&mut app, 60);
+    let world = app.world();
+    assert_eq!(
+        tabs.map(|tab| world.get::<TabIndex>(tab).copied()),
+        [Some(TabIndex(-1)), Some(TabIndex(0))]
+    );
+    assert_eq!(
+        tabs.map(|tab| world.entity(tab).contains::<Selected>()),
+        [false, true]
+    );
+}

@@ -33,6 +33,7 @@ use bevy::{
     input_focus::tab_navigation::TabIndex,
     prelude::*,
     ui::auto_directional_navigation::AutoDirectionalNavigation,
+    ui_widgets::{SelectedTab, Tab},
 };
 
 /// A holder: its component on each node it holds, made as it takes the
@@ -210,9 +211,27 @@ impl Keys {
 
     /// Puts back on `node` the keys it would have if it weren't held:
     /// called from [`Holding::put_back`].
+    ///
+    /// A tab of Bevy's [`TabList`](bevy::ui_widgets::TabList) given its
+    /// index back has its list work out its roving index and selection
+    /// again. The list does that only when something it watches changes,
+    /// and a tab index put back is not one of them; until then it leaves
+    /// the tabs as it last saw them, which was without this one.
     pub(crate) fn put_back(self, node: &mut EntityWorldMut) {
+        let had = node.contains::<TabIndex>();
         self.tab_index.put_back(node);
         self.directional.put_back(node);
+        if !had
+            && node.contains::<TabIndex>()
+            && node.contains::<Tab>()
+            && let Some(list) = node.get::<ChildOf>().map(ChildOf::parent)
+        {
+            node.world_scope(|world| {
+                if let Some(mut selected) = world.get_mut::<SelectedTab>(list) {
+                    selected.set_changed();
+                }
+            });
+        }
     }
 }
 
