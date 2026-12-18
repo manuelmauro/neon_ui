@@ -130,15 +130,18 @@ pub(super) fn dress_skins(
         if node.border_radius != corners {
             node.border_radius = corners;
         }
-        let Some(fill) = skin.pattern().filter(|_| !printed) else {
+        if printed {
+            continue;
+        }
+        // Printed with the pattern of the look it shows, or with the
+        // skin's for a look with none, which prints it in no ink until a
+        // look with one fades it in.
+        let look = skin.look(*state);
+        let Some(fill) = look.pattern.or(skin.pattern()) else {
             continue;
         };
-        // Printed as the widget is shown, or is about to be: none if its
-        // look prints nothing.
-        let ink = shown
-            .0
-            .unwrap_or_else(|| skin.look(*state).resolve(&palette))
-            .pattern;
+        // In the ink it is shown in, or is about to be.
+        let ink = shown.0.unwrap_or_else(|| look.resolve(&palette)).pattern;
         let layer = commands
             .spawn_scene(pattern_layer(PatternFill {
                 ink: Tint::color(ink),

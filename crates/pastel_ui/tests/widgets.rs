@@ -23,7 +23,7 @@ use pastel_ui::{
     headless::{Choice, Pager, Stepper, StepperKey, stepper_self_update},
     pattern::{Pattern, PatternFill, PatternLayer, TILE_PX, pattern_layer, patterned},
     scroll::PastelScroll,
-    skin::{self, Skin, SkinEasing},
+    skin::{self, Skin},
     theme::{self, Palette, TARGET_MIN, Tint},
 };
 use ui_testkit::{all, frames, layout_app_at, load_faces, one, rect};
@@ -372,51 +372,65 @@ fn skinned(app: &mut App, skin: Skin, bundle: impl Bundle) -> Entity {
         .id()
 }
 
-/// A skin's layer is printed, in the frame the skin is put on, in the ink
-/// of the look the widget shows: its resting look's, none at all for a
-/// skin that prints only under a finger, and its disabled look's for a
-/// widget disabled from the start.
+/// A skin's layer is printed, in the frame the skin is put on, as the
+/// look the widget shows: its resting look's ink, none at all for a skin
+/// that prints only under a finger, and for a widget disabled from the
+/// start its disabled look's pattern, scale and ink. It stays so in the
+/// frames after.
 ///
 /// Wrong answers: one ink for every layer; a skin's first pattern's ink,
-/// which would print a resting button with its hover dots; and the
-/// resting look's ink whatever the widget's state, which prints the
-/// disabled button's stripes for its first frame.
+/// which would print a resting button with its hover dots; the resting
+/// look's ink whatever the widget's state, which keeps the disabled
+/// button's stripes in their resting ink; and the disabled look's ink on
+/// the skin's first pattern, which prints the dots of the disabled look
+/// as the resting look's stripes.
 #[test]
-fn a_skin_prints_in_the_ink_of_its_look_from_the_start() {
+fn a_skin_prints_its_look_from_the_start() {
     let mut app = app();
     let palette = *app.world().resource::<Palette>();
-    let disabled = app
-        .world_mut()
-        .spawn((Node::default(), skin::BUTTON_FORWARD, InteractionDisabled))
-        .id();
+    let dotted = Skin {
+        disabled: skin::Look {
+            pattern: Some(PatternFill::new(Pattern::Dots, Tint::TEXT.with_alpha(0.1)).scaled(12.0)),
+            ..skin::DISABLED
+        },
+        ..skin::BUTTON_FORWARD
+    };
+    let disabled = skinned(&mut app, dotted, InteractionDisabled);
     let widgets = [skin::BUTTON_FORWARD, skin::BUTTON].map(|skin| {
         (
-            app.world_mut().spawn((Node::default(), skin)).id(),
+            skinned(&mut app, skin, ()),
             skin.idle,
+            skin.idle.pattern.or(skin.pattern()).unwrap(),
         )
     });
-    app.update();
-    for (widget, look) in widgets
-        .into_iter()
-        .chain([(disabled, skin::BUTTON_FORWARD.disabled)])
-    {
-        let layer = app.world().get::<Children>(widget).unwrap()[0];
-        assert_eq!(
-            app.world().get::<ImageNode>(layer).unwrap().color,
-            look.resolve(&palette).pattern,
-            "{widget}"
-        );
+    let printed = [(disabled, dotted.disabled, dotted.disabled.pattern.unwrap())];
+    for frame in 0..5 {
+        app.update();
+        for (widget, look, fill) in widgets.into_iter().chain(printed) {
+            let layer = app.world().get::<Children>(widget).unwrap()[0];
+            let image = app.world().get::<ImageNode>(layer).unwrap();
+            let when = format!("{widget}, frame {frame}");
+            assert_eq!(image.color, look.resolve(&palette).pattern, "{when}");
+            assert_eq!(image.image, fill.pattern.handle(), "{when}");
+            let scale = app.world().get::<PatternLayer>(layer).unwrap().scale;
+            assert_eq!(scale, fill.scale, "{when}");
+        }
     }
     assert_eq!(
         skin::BUTTON.idle.resolve(&palette).pattern,
         Color::NONE,
         "the control: a skin that prints nothing at rest"
     );
-    assert_ne!(
-        skin::BUTTON_FORWARD.idle.resolve(&palette).pattern,
-        skin::BUTTON_FORWARD.disabled.resolve(&palette).pattern,
-        "the disabled look prints otherwise than the resting one"
+    let (resting, disabled) = (
+        dotted.idle.pattern.unwrap(),
+        dotted.disabled.pattern.unwrap(),
     );
+    assert_ne!(
+        resting.ink.resolve(&palette),
+        disabled.ink.resolve(&palette)
+    );
+    assert_ne!(resting.pattern, disabled.pattern);
+    assert_ne!(resting.scale, disabled.scale);
 }
 
 /// A widget whose skin is changed in place is cut with the new skin's
@@ -463,17 +477,16 @@ fn shown(app: &App, widget: Entity) -> skin::Shade {
 
 /// A widget whose skin is changed in place to one that prints a pattern
 /// gets a layer to print it on, in the frame of the change, in the ink
-/// of the look it shows.
+/// the widget shows as it eases there.
 ///
-/// Wrong answer: a layer given only as a skin is put on, which a skin
+/// Wrong answers: a layer given only as a skin is put on, which a skin
 /// changed in place never is: the quiet arrow made a forward button would
-/// print no stripes.
+/// print no stripes; and one printed in the new look's ink, which shows
+/// the stripes at once while the rest of the widget eases in.
 #[test]
 fn a_widget_changed_to_a_patterned_skin_prints_it() {
     let mut app = app();
-    // Eased at once, so the look shown is the new skin's.
-    app.insert_resource(SkinEasing::from_seconds(0.0, 0.0));
-    let widget = app.world_mut().spawn((Node::default(), skin::QUIET)).id();
+    let widget = skinned(&mut app, skin::QUIET, ());
     frames(&mut app, 2);
     assert!(
         app.world().get::<Children>(widget).is_none(),
@@ -486,9 +499,13 @@ fn a_widget_changed_to_a_patterned_skin_prints_it() {
     let image = app.world().get::<ImageNode>(layer).unwrap();
     let fill = skin::BUTTON_FORWARD.idle.pattern.unwrap();
     assert_eq!(image.image, fill.pattern.handle());
+    assert_eq!(image.color, shown(&app, widget).pattern);
     let ink = skin::BUTTON_FORWARD.idle.resolve(&palette).pattern;
-    assert_eq!(image.color, ink);
-    assert_ne!(ink, Color::NONE, "the control: it prints at rest");
+    assert!(
+        (0.0..ink.alpha()).contains(&image.color.alpha()) && image.color.alpha() > 0.0,
+        "on its way in: {:?}",
+        image.color
+    );
     assert_eq!(
         app.world().get::<PatternLayer>(layer).unwrap().scale,
         fill.scale

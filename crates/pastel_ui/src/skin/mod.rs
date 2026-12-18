@@ -81,7 +81,8 @@ impl Skin {
     }
 
     /// The pattern of the first of its looks that has one: what its
-    /// pattern layer is printed with. Looks without one fade it out.
+    /// pattern layer is printed with while it shows a look without one,
+    /// which fades it out.
     pub fn pattern(&self) -> Option<crate::pattern::PatternFill> {
         [self.idle, self.hover, self.press, self.disabled]
             .iter()
