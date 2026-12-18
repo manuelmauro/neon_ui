@@ -101,9 +101,10 @@ impl Holder for LockedDropdown {
 }
 
 /// Locks each new or changed dropdown that is `disabled`, and lets go of
-/// each that no longer is.
+/// each that no longer is, or is no longer a dropdown.
 fn lock_dropdowns(
     dropdowns: Query<(Entity, &Dropdown, Has<LockedDropdown>), Changed<Dropdown>>,
+    strays: Query<Entity, (With<LockedDropdown>, Without<Dropdown>)>,
     mut commands: Commands,
 ) {
     for (entity, dropdown, held) in &dropdowns {
@@ -112,6 +113,11 @@ fn lock_dropdowns(
                 .entity(entity)
                 .queue_silenced(hold::holding::<LockedDropdown>(dropdown.disabled));
         }
+    }
+    for entity in &strays {
+        commands
+            .entity(entity)
+            .queue_silenced(hold::holding::<LockedDropdown>(false));
     }
 }
 

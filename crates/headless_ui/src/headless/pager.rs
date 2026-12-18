@@ -89,33 +89,33 @@ impl Holder for NowhereToTurn {
     type Holds = InteractionDisabled;
 }
 
-/// Locks each step of a new or changed pager that has nowhere to turn,
-/// and lets go of the others, as a stepper's keys at the ends of its
-/// range; and a step spawned into a pager (a page built again) as it
-/// comes.
+/// Locks each pager's step that has nowhere to turn, and lets go of
+/// every other: a step is held exactly while the pager it turns (the
+/// nearest around it) has nowhere to turn it to. Every frame, so a step
+/// moved under a pager, or out from under it, or one that stops being a
+/// step, is locked or let go of as it is, as a stepper's keys are.
 pub(super) fn disable_pager_steps(
-    steps: Query<(Entity, Ref<PagerStep>, Has<NowhereToTurn>)>,
+    steps: Query<(Entity, &PagerStep, Has<NowhereToTurn>)>,
+    strays: Query<Entity, (With<NowhereToTurn>, Without<PagerStep>)>,
     parents: Query<&ChildOf>,
-    pagers: Query<Ref<Pager>>,
+    pagers: Query<&Pager>,
     mut commands: Commands,
 ) {
-    for (entity, step, held) in &steps {
-        // The pager the step turns: the nearest around it.
-        let Some(pager) = parents
+    for (entity, &step, held) in &steps {
+        let nowhere = parents
             .iter_ancestors(entity)
             .find_map(|ancestor| pagers.get(ancestor).ok())
-        else {
-            continue;
-        };
-        if !pager.is_changed() && !step.is_added() {
-            continue;
-        }
-        let nowhere = pager.turned(*step) == pager.page;
+            .is_some_and(|pager| pager.turned(step) == pager.page);
         if nowhere != held {
             commands
                 .entity(entity)
                 .queue_silenced(hold::holding::<NowhereToTurn>(nowhere));
         }
+    }
+    for entity in &strays {
+        commands
+            .entity(entity)
+            .queue_silenced(hold::holding::<NowhereToTurn>(false));
     }
 }
 
@@ -236,6 +236,11 @@ impl PageSwipe {
     /// second (it would no longer flick), and between drags.
     pub fn velocity(&self) -> Vec2 {
         self.velocity
+    }
+
+    /// Whether the swipe holds `control` off, the control it started on.
+    pub(crate) fn holds(&self, control: Entity) -> bool {
+        self.held == Some(control)
     }
 
     /// Adds a move of `delta` dp at `now` seconds: measures the drag's

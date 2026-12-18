@@ -83,16 +83,15 @@ impl Holder for OfALockedChoice {
     type Holds = InteractionDisabled;
 }
 
-/// Checks the chosen option of every new or changed choice, and locks or
-/// lets go of its options.
+/// Checks the chosen option of every new or changed choice.
 pub(super) fn check_choices(
     choices: Query<(&Choice, &Children), Changed<Choice>>,
-    options: Query<(&ChoiceOption, Has<Checked>, Has<OfALockedChoice>)>,
+    options: Query<(&ChoiceOption, Has<Checked>)>,
     mut commands: Commands,
 ) {
     for (choice, children) in &choices {
         for &child in children {
-            let Ok((option, checked, held)) = options.get(child) else {
+            let Ok((option, checked)) = options.get(child) else {
                 continue;
             };
             let chosen = option.0 == choice.selected;
@@ -101,11 +100,37 @@ pub(super) fn check_choices(
             } else if !chosen && checked {
                 commands.entity(child).remove::<Checked>();
             }
-            if choice.disabled != held {
-                commands
-                    .entity(child)
-                    .queue_silenced(hold::holding::<OfALockedChoice>(choice.disabled));
-            }
         }
+    }
+}
+
+/// An option, the node it is a child of, and whether it is held locked.
+type OptionQuery<'w> = (Entity, Option<&'w ChildOf>, Has<OfALockedChoice>);
+
+/// Locks each option of a locked choice, and lets go of every other: an
+/// option is held exactly while it is a child of a choice that is
+/// `disabled`. Every frame, so an option put in a locked choice, or taken
+/// out of one, or one that stops being an option, is locked or let go of
+/// as it is.
+pub(super) fn lock_choice_options(
+    options: Query<OptionQuery, With<ChoiceOption>>,
+    strays: Query<Entity, (With<OfALockedChoice>, Without<ChoiceOption>)>,
+    choices: Query<&Choice>,
+    mut commands: Commands,
+) {
+    for (entity, parent, held) in &options {
+        let locked = parent
+            .and_then(|parent| choices.get(parent.parent()).ok())
+            .is_some_and(|choice| choice.disabled);
+        if locked != held {
+            commands
+                .entity(entity)
+                .queue_silenced(hold::holding::<OfALockedChoice>(locked));
+        }
+    }
+    for entity in &strays {
+        commands
+            .entity(entity)
+            .queue_silenced(hold::holding::<OfALockedChoice>(false));
     }
 }

@@ -100,6 +100,7 @@ impl Plugin for HeadlessPlugin {
                     stepper::disable_stepper_keys,
                     pager::disable_pager_steps,
                     choice::check_choices,
+                    choice::lock_choice_options,
                 )
                     .in_set(UiPhase::Parts),
             );

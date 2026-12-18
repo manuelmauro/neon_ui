@@ -342,6 +342,31 @@ fn end_drags(
     }
 }
 
+/// Lets go of each control that no scroll or swipe around it holds off
+/// any more: moved out from under the area that took its gesture, or
+/// that area no longer one. The drag's end reaches an area only through
+/// the control's ancestors, so for such a control it would never come;
+/// and the gesture is no longer the control's to refuse.
+fn let_go_of_strays(
+    held: Query<Entity, With<HeldByScroll>>,
+    parents: Query<&ChildOf>,
+    scrolls: Query<&ScrollDrag>,
+    swipes: Query<&crate::headless::PageSwipe>,
+    mut commands: Commands,
+) {
+    for control in &held {
+        let holds = path(control, &parents).any(|area| {
+            scrolls
+                .get(area)
+                .is_ok_and(|scroll| scroll.held == Some(control))
+                || swipes.get(area).is_ok_and(|swipe| swipe.holds(control))
+        });
+        if !holds {
+            commands.entity(control).queue_silenced(release_control);
+        }
+    }
+}
+
 /// Forgets the drags whose end never came, as a new gesture begins.
 ///
 /// A drag ends with a drag end or a cancel, which picking sends only to
@@ -588,8 +613,9 @@ impl Plugin for ScrollPlugin {
                     // A touch that lands on a flinging scroll and lifts in
                     // one frame: the fling is caught, and the control it
                     // held off is let go, in that order, or the control
-                    // stays held.
-                    (catch_flings, let_go_caught, end_drags)
+                    // stays held. A control no area holds any more is let
+                    // go of once the drags have ended.
+                    (catch_flings, let_go_caught, end_drags, let_go_of_strays)
                         .chain()
                         .in_set(UiPhase::Input),
                 ),
@@ -661,6 +687,29 @@ mod tests {
             .query_filtered::<Entity, With<Button>>()
             .single(app.world())
             .unwrap()
+    }
+
+    /// Has the scroll around `control` hold it off, as a drag on it that
+    /// became a scroll does.
+    fn hold_in_scroll(app: &mut App, control: Entity) {
+        let scroll = app
+            .world_mut()
+            .query_filtered::<Entity, With<Scroll>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().held = Some(control);
+        hold_control(app.world_mut().entity_mut(control));
+    }
+
+    /// Has the scroll around `control` let go of it, as a drag's end does.
+    fn let_go_in_scroll(app: &mut App, control: Entity) {
+        let scroll = app
+            .world_mut()
+            .query_filtered::<Entity, With<Scroll>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().held = None;
+        release_control(app.world_mut().entity_mut(control));
     }
 
     fn end_touch(app: &mut App, id: u64) {
@@ -803,7 +852,7 @@ mod tests {
         end_touch(&mut app, 7);
         assert_eq!(app.world().resource::<Activated>().0, 1, "released");
 
-        hold_control(app.world_mut().entity_mut(button));
+        hold_in_scroll(&mut app, button);
         app.world_mut()
             .entity_mut(button)
             .insert((Pressed, TouchPress(8)));
@@ -1420,13 +1469,17 @@ mod tests {
 
         let mut app = app();
         let button = button(&mut app);
+        let scroll = app.world().get::<ChildOf>(button).unwrap().parent();
         let stepper = app
             .world_mut()
-            .spawn(Stepper {
-                value: 1,
-                min: 0,
-                max: 1,
-            })
+            .spawn((
+                Stepper {
+                    value: 1,
+                    min: 0,
+                    max: 1,
+                },
+                ChildOf(scroll),
+            ))
             .id();
         app.world_mut().entity_mut(button).insert((
             VisualState::default(),
@@ -1444,9 +1497,10 @@ mod tests {
             }
             app.update();
         };
-        hold_control(app.world_mut().entity_mut(button));
+        hold_in_scroll(&mut app, button);
         app.update();
         assert_eq!(state(&app), VisualState::Idle, "held");
+        assert!(app.world().entity(button).contains::<InteractionDisabled>());
         lock(&mut app, true);
         assert_eq!(state(&app), VisualState::Disabled, "the game's lock");
         lock(&mut app, false);
@@ -1459,7 +1513,7 @@ mod tests {
         lock(&mut app, false);
         assert_eq!(state(&app), VisualState::Disabled, "still at its end");
 
-        release_control(app.world_mut().entity_mut(button));
+        let_go_in_scroll(&mut app, button);
         app.update();
         assert_eq!(state(&app), VisualState::Disabled, "let go of: at its end");
         app.world_mut().get_mut::<Stepper>(stepper).unwrap().value = 1;
@@ -1732,7 +1786,7 @@ mod tests {
     fn a_hold_taken_off_by_anyone_lets_go() {
         let mut app = app();
         let button = button(&mut app);
-        hold_control(app.world_mut().entity_mut(button));
+        hold_in_scroll(&mut app, button);
         app.update();
         assert!(app.world().entity(button).contains::<InteractionDisabled>());
         app.world_mut().entity_mut(button).remove::<HeldByScroll>();
@@ -1888,5 +1942,35 @@ mod tests {
         app.world_mut().entity_mut(node).insert(Interactive);
         app.update();
         assert_eq!(cursor(&app, node), Some(NOT_ALLOWED));
+    }
+
+    /// A control moved out of its scroll mid-drag is let go of: the
+    /// drag's end, which the scroll hears through the control's
+    /// ancestors, can't reach it, and the gesture is no longer the
+    /// control's to refuse.
+    ///
+    /// Wrong answer: a control let go of only as the drag ends. Ruled out
+    /// by the control unlocked, and the game's unlock its own, the drag
+    /// never ended.
+    #[test]
+    fn a_control_moved_out_of_its_scroll_is_let_go() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        drag(&mut app, button, -30.0);
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
+        app.world_mut().entity_mut(button).remove::<ChildOf>();
+        app.update();
+        let locked = |app: &App| app.world().entity(button).contains::<InteractionDisabled>();
+        assert!(!locked(&app), "moved out mid-drag");
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert!(!locked(&app), "the game's unlock sticks");
+        assert!(app.world().get_entity(scroll).is_ok());
     }
 }

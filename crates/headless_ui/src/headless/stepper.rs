@@ -106,23 +106,32 @@ impl Holder for AtItsEnd {
     type Holds = InteractionDisabled;
 }
 
-/// Locks each new or changed stepper's keys at their end of the range,
-/// and lets go of the others.
+/// Locks each stepper's key at its end of the range, and lets go of
+/// every other: a key is held exactly while it is a key of the stepper
+/// it steps (the nearest around it, as [`step_stepper`] finds it), and
+/// that stepper is at the key's end. Every frame, so a key moved under a
+/// stepper, or out from under it, or one that stops being a key, is
+/// locked or let go of as it is; it costs a walk up from each key.
 pub(super) fn disable_stepper_keys(
-    steppers: Query<(Entity, &Stepper), Changed<Stepper>>,
-    children: Query<&Children>,
-    keys: Query<&StepperKey>,
+    keys: Query<(Entity, &StepperKey, Has<AtItsEnd>)>,
+    strays: Query<Entity, (With<AtItsEnd>, Without<StepperKey>)>,
+    parents: Query<&ChildOf>,
+    steppers: Query<&Stepper>,
     mut commands: Commands,
 ) {
-    for (entity, stepper) in &steppers {
-        for part in children.iter_descendants(entity) {
-            let Ok(&key) = keys.get(part) else {
-                continue;
-            };
+    for (entity, &key, held) in &keys {
+        let at_end = ancestor_with(entity, &parents, &steppers)
+            .is_some_and(|(_, stepper)| stepper.at_end(key));
+        if at_end != held {
             commands
-                .entity(part)
-                .queue_silenced(hold::holding::<AtItsEnd>(stepper.at_end(key)));
+                .entity(entity)
+                .queue_silenced(hold::holding::<AtItsEnd>(at_end));
         }
+    }
+    for entity in &strays {
+        commands
+            .entity(entity)
+            .queue_silenced(hold::holding::<AtItsEnd>(false));
     }
 }
 
