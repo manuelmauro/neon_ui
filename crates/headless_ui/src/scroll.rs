@@ -15,9 +15,11 @@
 //! and lights the edge it runs into. A touch catches a fling: it stops
 //! the scroll, and doesn't press the control under it.
 //!
-//! A scroll follows one finger at a time (see [`grip`](crate::grip)): a
-//! second finger doesn't move it, and presses nothing once it scrolls;
-//! the first finger lifting, the second carries the drag on.
+//! A scroll follows one finger at a time (the decision record
+//! `follow-one-finger-per-drag-area` says how): a second finger doesn't
+//! move it, and once it scrolls, the control under that finger is held
+//! off and doesn't activate; the first finger lifting, the second carries
+//! the drag on.
 
 use bevy::{
     input::touch::{TouchInput, TouchPhase},
@@ -104,7 +106,7 @@ impl Scroll {
 #[reflect(Component, Clone, Default)]
 pub struct ScrollDrag {
     /// Who is on the drag: the finger it follows, and the controls held
-    /// off under each finger (see [`grip`](crate::grip)).
+    /// off under each finger.
     grip: Grip,
     /// How far the drag went, in dp, until it picks its way.
     travelled: Vec2,

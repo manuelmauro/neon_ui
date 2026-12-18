@@ -177,10 +177,13 @@ impl Default for SwipeThreshold {
 /// finger went since the swipe took the drag (a carousel's: by how far
 /// its pan was pulled, the same).
 ///
-/// An area follows one finger at a time (see [`grip`](crate::grip)): a
-/// second finger doesn't move the swipe, and presses nothing once it is
-/// the swipe's; the first finger lifting, the second carries it on. Inside
-/// a list or area that has the gesture, an area that hasn't takes none.
+/// An area follows one finger at a time (the decision record
+/// `follow-one-finger-per-drag-area` says how): a second finger doesn't
+/// move the swipe, and once the drag is the swipe's, the control under
+/// that finger is held off and doesn't activate on its lift (one given
+/// `ActivateOnPress` activates as the finger lands, before anything can
+/// hold it); the first finger lifting, the second carries it on. Inside a
+/// list or area that has the gesture, an area that hasn't takes none.
 ///
 /// Areas nest, as a paged table in a paged screen: an inner area with
 /// nothing to turn (no pager, or a single page) leaves its sideways drags
@@ -192,7 +195,7 @@ impl Default for SwipeThreshold {
 #[require(Overscroll)]
 pub struct PageSwipe {
     /// Who is on the drag: the finger it follows, and the controls held
-    /// off under each finger (see [`grip`](crate::grip)).
+    /// off under each finger.
     grip: Grip,
     /// How far the current drag has gone, in dp.
     travelled: Vec2,
