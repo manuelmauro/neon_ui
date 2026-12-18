@@ -23,10 +23,12 @@ use crate::schedule::UiPhase;
 /// The ring is the entity's [`Outline`]. An outline of the game's own is
 /// held back while the ring shows, and whatever the game writes to it
 /// meanwhile, put on, changed or taken off, is recorded: the latest is the
-/// entity's again once the ring goes. One written after the kit holds the
-/// rings back in `PostUpdate` and before layout is laid out for that frame,
-/// and held back before it is drawn. Taking the marker off while the ring
-/// shows takes the ring off.
+/// entity's again once the ring goes. A write is held back before the
+/// ring is laid out if it is made before Bevy's layout
+/// (`UiSystems::Layout`), and before it is drawn if made after but before
+/// [`UiPhase::FinalPaint`]; one made later is drawn in that frame, in its
+/// own colour around the ring, and held back in the next. Taking the
+/// marker off while the ring shows takes the ring off.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct FocusIndicator;
@@ -111,14 +113,14 @@ impl Plugin for FocusPlugin {
             .register_type::<FocusWithinIndicator>()
             .add_systems(
                 PostUpdate,
-                // Before layout, which reads the outline: the game's writes
-                // held back, and the ring restyled, then the rings that
-                // come and go. A ring let go of puts back the game's
-                // latest outline only once its writes are recorded.
-                (hold_rings_back, update_focus_rings)
-                    .chain()
-                    .in_set(UiPhase::FocusRings)
-                    .after(LetGoOfFocus),
+                (
+                    update_focus_rings
+                        .in_set(UiPhase::FocusRings)
+                        .after(LetGoOfFocus),
+                    // Just before layout reads the outline, after any write
+                    // of the game's ordered before layout.
+                    hold_rings_back.in_set(UiPhase::BeforeLayout),
+                ),
             );
     }
 }
@@ -354,6 +356,37 @@ mod tests {
         app.world_mut().resource_mut::<Write>().0 = Some((w.ringed, blue));
         focus(&mut app, Some(w.bare));
         assert_eq!(outline(&app, w.ringed), Some(blue));
+    }
+
+    /// A game that writes a ringed widget's outline every frame, late in
+    /// `PostUpdate` but before layout, has the ring laid out and drawn all
+    /// the same: its width and offset as well as its colour.
+    ///
+    /// Wrong answer: the ring held back before such a write, and again
+    /// only in `Last`, which lays out the game's width and offset and
+    /// draws them in the ring's colour. Ruled out by: the laid-out width
+    /// and offset, the ring's (2 px and 3 px, at 2 pixels to the px),
+    /// not the game's 9 px and none.
+    #[test]
+    fn a_ring_written_each_frame_before_layout_is_laid_out_as_the_ring() {
+        let (mut app, w) = app();
+        let ringed = w.ringed;
+        app.add_systems(
+            PostUpdate,
+            (move |mut outlines: Query<&mut Outline>| {
+                *outlines.get_mut(ringed).unwrap() = Outline::new(px(9), Val::ZERO, BLUE);
+            })
+            .after(UiPhase::FocusRings)
+            .before(bevy::ui::UiSystems::Layout),
+        );
+        focus(&mut app, Some(ringed));
+        for frame in 0..3 {
+            let node = app.world().get::<ComputedNode>(ringed).unwrap();
+            let laid_out = (node.outline_width(), node.outline_offset());
+            assert_eq!(laid_out, (4.0, 6.0), "frame {frame}");
+            assert_eq!(outline(&app, ringed), Some(ring(&app)), "frame {frame}");
+            app.update();
+        }
     }
 
     /// A widget that stops being an indicator while its ring shows has its

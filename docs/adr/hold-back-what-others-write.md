@@ -122,8 +122,8 @@ as a public holder taken off by hand left the node locked for good.
     by change tick when `hold_back::<T>` runs, which its reader
     schedules before it reads the component (the fade's in `Last` before
     it dims, the cursor's in `PreUpdate` before picking, the ring's in
-    `UiPhase::FocusRings` before layout and in `UiPhase::FinalPaint`
-    before the fade), or a removal, seen by a `Remove` observer and put
+    `UiPhase::BeforeLayout` just before layout and in
+    `UiPhase::FinalPaint` before it is drawn), or a removal, seen by a `Remove` observer and put
     back at the next command flush.
 - The value is read from the world (`HeldAs::At(fn(&World) -> T)`) as
   the first holder takes a node over (`Held<T>`'s `Record::take_over`),
@@ -251,9 +251,11 @@ as a public holder taken off by hand left the node locked for good.
   ring comes, and takes it off where one goes, only as the focus, its
   visibility or the indicators change (an indicator's marker taken off
   lets go of its ring at once); a ring restyled is followed by its hold.
-  The holds run in `UiPhase::FocusRings` before the rings come and go,
-  so that a ring let go of puts back the game's latest outline, and
-  before layout, which reads it.
+  The hold runs in `UiPhase::BeforeLayout`, inside Bevy's
+  `UiSystems::Layout` just before `ui_layout_system`, so that a write of
+  the game's ordered before layout, as Bevy has every write layout
+  reads, is held back before it is laid out, wherever it runs against
+  the kit's phases.
 - A control inside a scroll that would activate on press is held by
   `scroll::TapsInScroll`: its `ActivateOnPress` off, and its
   `TapToActivate` on. Inside a scroll is under one by `ChildOf`, which a
@@ -364,9 +366,11 @@ What this does not cover, held by a rule of its own:
   its `hold_back`.
 - A game's outline on an interactive widget is the widget's whenever its
   ring doesn't show, whatever it wrote meanwhile; one it took away then
-  is gone after. One written in `PostUpdate` after the rings are held
-  back and before layout is laid out for that frame, and held back in
-  `Last` before it is drawn. A ring restyled while it shows is followed
+  is gone after. One written before layout is held back before it is
+  laid out; one written after, before `UiPhase::FinalPaint`, before it
+  is drawn. One written in `Last` after `FinalPaint` is drawn in that
+  frame, in its own colour around the ring as laid out, and held back
+  in the next. A ring restyled while it shows is followed
   at once. Each frame looks at the change tick of each lit ring's
   outline, twice; nothing else.
 - A control that activates on press taps inside a scroll, however it

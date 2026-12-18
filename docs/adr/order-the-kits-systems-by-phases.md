@@ -86,7 +86,8 @@ The phases, in the order they run:
 | `Looks` | `Update`, the kits' last | how widgets show what they now are: skins ease, content is painted, the palette's shared parts are lit, controls are named to screen readers |
 | `Structure` | `PostUpdate`, before `UiSystems::Prepare` and `VisibilityPropagate` | the tree and layout inputs: nodes spawned, despawned or reparented, skins dressed, pages and popups placed, the text scale and safe area applied |
 | `FocusRings` | `PostUpdate`, after `MenuFocusSystem`, before `InputFocusSystems::FocusChangeEvents` and `UiSystems::Layout` | focus that can't stay (under a fade, on a page off the keys) is let go, then focus rings are drawn |
-| *Layout* | Bevy's `UiSystems::Layout` | |
+| `BeforeLayout` | `PostUpdate`, in `UiSystems::Layout`, before `ui_layout_system` | the last word over what layout reads that the kit holds at a value: a game's writes to a focus ring's outline are held back, and the rings restyled |
+| *Layout* | Bevy's `ui_layout_system`, in `UiSystems::Layout` | |
 | `AfterLayout` | `PostUpdate`, after `UiSystems::Layout` and `UiSystems::PostLayout`, before `AccessibilitySystems::Update` | writes only for drawing or the accessibility tree, past layout's change detection: pattern layers cut and fitted to their laid-out nodes, a node held hidden from screen readers (`a11y::hide_again`) hidden again |
 | `FinalPaint` | `Last` | the fades: what a frame draws under a fade is dimmed, however late it came |
 | *Extraction* | Bevy's render extraction | |
@@ -94,7 +95,8 @@ The phases, in the order they run:
 The rules every phase keeps:
 
 - Nothing layout or visibility propagation reads is written after
-  `FocusRings`, except past change detection (as `ImageRedraw` does).
+  `FocusRings`, except past change detection (as `ImageRedraw` does),
+  or to hold back what others wrote, in `BeforeLayout`.
   After layout, write only what is drawn or read by the accessibility
   tree.
 - Order phases, not pairs of systems.
@@ -109,10 +111,11 @@ The rules every phase keeps:
   before `Parts`, where the kits' widgets and parts take it up. One that
   reads what the kits did in the frame (a look, a label, a `ContentInk`)
   goes after `Looks`: `Looks` is the kits' last phase in `Update`, not
-  the schedule's. One that colours nodes in `Last` goes before
-  `FinalPaint`.
+  the schedule's. One that writes what layout reads in `PostUpdate`, a
+  widget's `Outline` among it, goes before `UiSystems::Layout`, as Bevy
+  has it. One that colours nodes in `Last` goes before `FinalPaint`.
 
-Three phases were added to the design first agreed (Input, State,
+Four phases were added to the design first agreed (Input, State,
 Behaviour, Looks, Structure, Placement, the fades), and three systems
 refiled. Each change is there because a placement the tests pin didn't
 fit:
@@ -142,6 +145,18 @@ fit:
   after visibility propagation, which `Structure` must precede (a
   carousel's pages hide there), so they can't be in `Structure`. A ring is
   an `Outline`, which layout reads, so they can't follow layout either.
+- **`BeforeLayout` inside Bevy's layout set.** A focus ring holds back
+  the game's own writes to its outline (#55). Held back in `FocusRings`,
+  a write from a game system ordered before layout but not against the
+  phases could land after the hold, and be laid out: a ring of the
+  game's width and offset, drawn in the ring's colour once `Last` held
+  it back, on every frame for a game that writes its outline every
+  frame. No phase placed before `UiSystems::Layout` closes that, since
+  a game system ordered only before the set may still run after it.
+  Inside the set, before `ui_layout_system`, every system ordered before
+  layout has run, as Bevy has it for anything layout reads, and nothing
+  else writes the outline before layout does. It is a phase of its own,
+  so that the hold, too, is in exactly one.
 - **`place_popups`, `scroll_into_view` and `glow_edges` in `Structure`.**
   They read the last frame's layout and write layout inputs before this
   frame's. A popup still shows first in the same frame as before, laid
