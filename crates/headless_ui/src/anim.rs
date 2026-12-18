@@ -10,7 +10,9 @@ pub enum AfterFade {
     /// It stays, transparent.
     #[default]
     Stay,
-    /// It is despawned, with everything under it.
+    /// It is despawned, with everything under it, in the frame the fade
+    /// ends and before the UI is laid out, so what lies beside it closes
+    /// up in that frame.
     Despawn,
 }
 
@@ -149,6 +151,7 @@ impl Plugin for AnimPlugin {
         app.register_type::<FadeOut>()
             .add_observer(start_fade)
             .add_observer(stop_fade)
+            .add_systems(Update, tick_fades)
             .add_systems(Last, (adopt_newcomers, fade).chain().in_set(FadeSystems));
     }
 
@@ -221,25 +224,40 @@ type Painted<'a> = (
     Option<ImageRedraw>,
 );
 
-fn fade(
+/// Moves the fades' clocks on, and despawns the nodes whose fade is over
+/// and asked for it. In `Update`, before the UI is laid out, so what lies
+/// beside such a node closes up in the frame its fade ends, which is the
+/// frame it would have been drawn clear.
+fn tick_fades(
     time: Res<Time>,
     mut roots: Query<(Entity, &FadeOut, &mut Fading)>,
-    mut painted: Query<Painted>,
-    parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
-    for (_, fade, mut fading) in &mut roots {
+    for (root, fade, mut fading) in &mut roots {
         // A fade that is over leaves its clock alone.
         if fade.progress(fading.elapsed) < 1.0 {
             fading.elapsed += time.delta_secs();
         }
+        if fade.progress(fading.elapsed) >= 1.0 && fade.then == AfterFade::Despawn {
+            commands.entity(root).try_despawn();
+        }
     }
+}
+
+/// Dims every node under a fade by as much as its fades have gone, and
+/// puts back the nodes no fade covers any more.
+fn fade(
+    roots: Query<(&FadeOut, &Fading)>,
+    mut painted: Query<Painted>,
+    parents: Query<&ChildOf>,
+    mut commands: Commands,
+) {
     for (entity, mut faded, background, gradient, border, text, shadow, image) in &mut painted {
         // Every fade around the node, its own included, takes its share.
         let left = std::iter::once(entity)
             .chain(parents.iter_ancestors(entity))
             .filter_map(|e| roots.get(e).ok())
-            .map(|(_, fade, fading)| fade.left(fading.elapsed))
+            .map(|(fade, fading)| fade.left(fading.elapsed))
             .reduce(|a, b| a * b);
         let Some(left) = left else {
             // The fade has been taken away: put the node back.
@@ -328,11 +346,6 @@ fn fade(
             && let Some(c) = Track::fade(&mut faded.image, &to.color, dim)
         {
             to.tint(c);
-        }
-    }
-    for (root, fade, fading) in &roots {
-        if fade.progress(fading.elapsed) >= 1.0 && fade.then == AfterFade::Despawn {
-            commands.entity(root).try_despawn();
         }
     }
 }
@@ -821,6 +834,39 @@ mod tests {
             assert!(faint < 1.0, "still fading: {faint}");
             assert_eq!(alpha(&app, child), faint);
         }
+    }
+
+    /// What lies beside a node despawned by its fade closes up in the frame
+    /// the fade ends, as if the node had been despawned in `Update`.
+    ///
+    /// Wrong answer: despawning where the fade dims, in `Last`, after the
+    /// UI is laid out, which leaves the gap for a frame more. Ruled out by:
+    /// the node below it checked in that very frame, at the top.
+    #[test]
+    fn what_a_faded_node_leaves_closes_up_in_the_frame_it_ends() {
+        let mut app = ui_testkit::layout_app(400, 800, AnimPlugin);
+        let column = Node {
+            flex_direction: FlexDirection::Column,
+            ..default()
+        };
+        let tall = Node {
+            height: Val::Px(100.0),
+            ..default()
+        };
+        let column = app.world_mut().spawn(column).id();
+        let going = app
+            .world_mut()
+            .spawn((tall.clone(), BackgroundColor(Color::WHITE), ChildOf(column)))
+            .id();
+        let below = app.world_mut().spawn((tall, ChildOf(column))).id();
+        ui_testkit::frames(&mut app, 2);
+        assert_eq!(ui_testkit::rect(&app, below).min.y, 100.0);
+        app.world_mut()
+            .entity_mut(going)
+            .insert(FadeOut::new(0.0, AfterFade::Despawn));
+        app.update();
+        assert!(app.world().get_entity(going).is_err(), "gone");
+        assert_eq!(ui_testkit::rect(&app, below).min.y, 0.0, "closed up");
     }
 
     #[derive(Component)]
