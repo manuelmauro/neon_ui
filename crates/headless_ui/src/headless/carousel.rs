@@ -1054,6 +1054,27 @@ mod tests {
 
     /// Let go, a swipe commits to the page nearest the pan, or flicked,
     /// to the next one the flick's way; flicked back, to none.
+    /// The keys stay with the page they are on until the pan is half way
+    /// to the next on the way to the committed page, and go to the
+    /// committed page from exactly half way to it, from either side.
+    ///
+    /// Wrong answer: half way counted to the page nearest the pan alone,
+    /// which, rounding a half up, keeps the keys on a page the pan has come
+    /// half way back from. Ruled out by: 1.5 on the way back to page 1.
+    #[test]
+    fn the_keys_go_on_half_way_to_each_page_on_the_way() {
+        assert_eq!(keys_on_the_way(0, 1, 0.4), 0, "short of half way");
+        assert_eq!(keys_on_the_way(0, 1, 0.5), 1, "half way");
+        assert_eq!(keys_on_the_way(1, 0, 0.5), 0, "half way back");
+        assert_eq!(keys_on_the_way(2, 1, 1.5), 1, "half way back to 1");
+        assert_eq!(keys_on_the_way(1, 0, 0.6), 1, "short of half way back");
+        assert_eq!(keys_on_the_way(0, 2, 0.6), 1, "a page on the way");
+        assert_eq!(keys_on_the_way(0, 2, 1.4), 1, "still the page between");
+        assert_eq!(keys_on_the_way(1, 0, 1.2), 1, "turned back: not past it");
+        assert_eq!(keys_on_the_way(0, 2, -0.2), 0, "the pan behind the first");
+        assert_eq!(keys_on_the_way(2, 0, 2.3), 2, "past the last");
+    }
+
     #[test]
     fn a_swipe_commits_half_way_or_flicked() {
         let slow = FLICK_VELOCITY - 1.0;
