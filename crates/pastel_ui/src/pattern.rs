@@ -291,9 +291,9 @@ pub(crate) fn layer(pattern: Pattern, scale: f32, ink: Color, radius: BorderRadi
             image: pattern.handle(),
             color: ink,
             // Its node gives it its size; the part of the texture it shows
-            // is fitted to that size once it is laid out.
+            // is fitted to that size once it is laid out, before it is
+            // first drawn.
             image_mode: NodeImageMode::Stretch,
-            rect: Some(Rect::new(0.0, 0.0, TILE_PX as f32, TILE_PX as f32)),
             ..default()
         },
         Pickable::IGNORE,
