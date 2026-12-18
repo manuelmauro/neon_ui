@@ -92,7 +92,7 @@ impl Scroll {
 
 /// How far the current drag on a [`Scroll`] has gone, and whether it
 /// has become a scroll.
-#[derive(Component, Clone, Default, Reflect)]
+#[derive(Component, Clone, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct ScrollDrag {
     /// How far the drag went, in dp, until it picks its way.
@@ -142,12 +142,6 @@ impl ScrollDrag {
     /// Whether a fling is under way.
     pub fn flinging(&self) -> bool {
         self.fling != 0.0
-    }
-
-    /// Whether a drag is under way: it moved, picked its way, or holds a
-    /// control.
-    fn mid_drag(&self) -> bool {
-        self.travelled != Vec2::ZERO || self.scrolling || self.sideways || self.held.is_some()
     }
 }
 
@@ -395,17 +389,20 @@ pub(crate) fn forget_lost_drags(
         return;
     }
     for (mut state, mut overscroll) in &mut scrolls {
-        if !state.mid_drag() {
+        let forgotten = ScrollDrag {
+            fling: state.fling,
+            ..default()
+        };
+        // Any trace of a drag is one, down to the speed of moves that
+        // cancelled out; a scroll with none is left unchanged.
+        if *state == forgotten {
             continue;
         }
         overscroll.release();
         if let Some(control) = state.held.take() {
             commands.entity(control).queue_silenced(release);
         }
-        *state = ScrollDrag {
-            fling: state.fling,
-            ..default()
-        };
+        *state = forgotten;
     }
 }
 
@@ -1804,6 +1801,41 @@ mod tests {
         assert!(app.world().entity(button).contains::<HeldByScroll>());
         start_touch(&mut app, 2);
         assert!(!app.world().entity(button).contains::<HeldByScroll>());
+    }
+
+    /// A lost drag's speed goes with it: the next flick flings as fast as
+    /// it went, as if the lost drag had never been, even when it ends
+    /// soon after.
+    ///
+    /// Wrong-answer: a drag is under way only while it is away from where
+    /// it began, picked its way or holds a control, so a lost one whose
+    /// moves cancel out is kept, its samples too.
+    /// Ruled-out-by: the 3 dp down and back up, within the slop, whose
+    /// samples are within the speed's window of the flick's end: kept,
+    /// they slow its fling to 731 dp a second, not 1161.
+    #[test]
+    fn a_new_touch_forgets_a_lost_drags_samples() {
+        let flick = |lose_a_drag: bool| {
+            let mut app = app();
+            let (scroll, button) = scroll(&mut app);
+            paced(&mut app);
+            if lose_a_drag {
+                drag(&mut app, button, 3.0);
+                drag(&mut app, button, -3.0);
+            } else {
+                app.update();
+                app.update();
+            }
+            start_touch(&mut app, 2);
+            for _ in 0..3 {
+                drag(&mut app, button, -20.0);
+            }
+            end_drag_on(&mut app, button);
+            fling_speed(&app, scroll)
+        };
+        let fresh = flick(false);
+        assert!(fresh > 1000.0, "a flick: {fresh}");
+        assert_eq!(flick(true), fresh);
     }
 
     /// A drag lost while the scroll flings (one left dragging on as another
