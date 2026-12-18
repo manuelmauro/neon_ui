@@ -430,13 +430,7 @@ pub(crate) fn follow_fingers(
         mine.extend(fingers.gone(&state.grip));
         for lift in mine {
             let next = || fingers.next_inside(area, |f| taken_elsewhere(&taken, area, f));
-            lift_off(
-                (&mut state, &mut overscroll),
-                lift,
-                next,
-                now,
-                &mut commands,
-            );
+            lift_off((&mut state, &mut overscroll), lift, next, now);
             taken.retain(|&(other, _)| other != area);
             taken.extend(state.gesture().map(|finger| (area, finger)));
         }
@@ -449,18 +443,17 @@ fn lift_off(
     lift: Lift,
     next: impl FnOnce() -> Option<Finger>,
     now: f64,
-    commands: &mut Commands,
 ) {
     let finger = lift.finger;
     if !state.grip.has(finger) {
         return;
     }
     if state.grip.driver() != Some(finger) {
-        state.grip.let_go(finger, commands);
+        state.grip.let_go(finger);
         return;
     }
     if let Some(next) = next() {
-        state.grip.let_go(finger, commands);
+        state.grip.let_go(finger);
         state.grip.take(next);
         state.track.clear();
         // Before the drag picks its way, the new finger's own drag picks it.
@@ -477,8 +470,34 @@ fn lift_off(
         0.0
     };
     overscroll.release();
-    state.grip.let_go_all(commands);
     *state = ScrollDrag { fling, ..default() };
+}
+
+/// Lets go of each control no scroll or swipe on its path holds off any
+/// more: every area that held it has let it go. Areas hold controls
+/// alone, and two can hold one (a list scrolling around a swipe, a finger
+/// on a control in both); only this lets go, so a control is let go once
+/// the last area holding it does. It also lets go of a control moved out
+/// from under the area holding it, whose drag's end would never reach
+/// that area.
+pub(crate) fn let_go_of_strays(
+    held: Query<Entity, With<HeldByScroll>>,
+    parents: Query<&ChildOf>,
+    scrolls: Query<&ScrollDrag>,
+    swipes: Query<&PageSwipe>,
+    mut commands: Commands,
+) {
+    for control in &held {
+        let holds = path(control, &parents).any(|area| {
+            scrolls
+                .get(area)
+                .is_ok_and(|state| state.grip.claims(control))
+                || swipes.get(area).is_ok_and(|swipe| swipe.claims(control))
+        });
+        if !holds {
+            commands.entity(control).queue_silenced(release);
+        }
+    }
 }
 
 /// Forgets the drags whose end never came: those of a touch the platform
@@ -497,7 +516,6 @@ fn lift_off(
 pub(crate) fn forget_lost_drags(
     touches: Option<Res<Touches>>,
     mut scrolls: Query<(&mut ScrollDrag, &mut Overscroll)>,
-    mut commands: Commands,
 ) {
     let Some(touches) = touches else {
         return;
@@ -511,7 +529,6 @@ pub(crate) fn forget_lost_drags(
             continue;
         }
         overscroll.release();
-        state.grip.let_go_all(&mut commands);
         *state = ScrollDrag {
             fling: state.fling,
             ..default()
@@ -694,6 +711,14 @@ impl Plugin for ScrollPlugin {
                     .before(PickingSystems::ProcessInput),
             )
             .add_systems(PreUpdate, follow_fingers.after(PickingSystems::Last))
+            // After every area has taken its holds and let them go this
+            // frame, the forgotten drags' too.
+            .add_systems(
+                PreUpdate,
+                let_go_of_strays
+                    .after(follow_fingers)
+                    .after(crate::headless::pager::end_swipes),
+            )
             .add_systems(Update, fling)
             .add_observer(lock_held)
             .add_observer(unlock_held);
@@ -2074,12 +2099,12 @@ mod tests {
         use crate::interaction::VisualState;
 
         let mut app = app();
-        let button = button(&mut app);
+        let (_, button) = scroll(&mut app);
         app.world_mut()
             .entity_mut(button)
             .insert(VisualState::default());
-        hold(app.world_mut().entity_mut(button));
-        app.update();
+        drag(&mut app, button, -20.0);
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
         let state = |app: &App| *app.world().get::<VisualState>(button).unwrap();
         assert_eq!(state(&app), VisualState::Idle);
         app.world_mut().entity_mut(button).remove::<HeldByScroll>();
@@ -3398,6 +3423,77 @@ mod tests {
             assert_eq!(page(&app, pager), 2, "turned as its finger lifts");
             fingers.frame(&mut app, &[(f2, dy(-10.0))]);
             assert_eq!(scrolled(&app, list), 40.0, "the list scrolls on");
+        }
+
+        /// A control two areas hold off is let go once neither does: one
+        /// area's drag ending doesn't let go of a control another still
+        /// holds, its finger still on it.
+        ///
+        /// Wrong-answer: each area lets go of what it held as its drag
+        /// ends, whoever else holds it.
+        /// Ruled-out-by: the list's drag ending as its finger lifts leaves
+        /// the row the swipe inside it holds still held (and disabled),
+        /// until the finger on the row lifts, which then doesn't tap it.
+        #[test]
+        fn a_control_two_areas_hold_is_let_go_once_neither_does() {
+            let mut app = app();
+            app.world_mut().commands().spawn_scene(bsn! {
+                @Scroll
+                Children [
+                    PageSwipe
+                    Node
+                    Children [
+                        Pager { page: 1, pages: 3 }
+                        --
+                        @plain_button("HEADER")
+                        --
+                        @plain_button("ROW")
+                    ]
+                    --
+                    @plain_button("BELOW")
+                ]
+            });
+            app.update();
+            app.update();
+            let world = app.world_mut();
+            let list = world
+                .query_filtered::<Entity, With<Scroll>>()
+                .single(world)
+                .unwrap();
+            let area = world
+                .query_filtered::<Entity, With<PageSwipe>>()
+                .single(world)
+                .unwrap();
+            let (header, row) = {
+                let children = world.get::<Children>(area).unwrap();
+                (children[1], children[2])
+            };
+            let below = world.get::<Children>(list).unwrap()[1];
+            let mut node = world.get_mut::<ComputedNode>(list).unwrap();
+            node.size = Vec2::new(200.0, 200.0);
+            node.content_size = Vec2::new(200.0, 400.0);
+            node.inverse_scale_factor = 1.0;
+            let (f1, f2, f3) = (finger(1), finger(2), finger(3));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2, f3]);
+            // The swipe takes f1, then the list f3, beside it.
+            fingers.frame(&mut app, &[(f1, Down(header))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            fingers.frame(&mut app, &[(f3, Down(below))]);
+            fingers.frame(&mut app, &[(f3, dy(-30.0))]);
+            assert_eq!(scrolled(&app, list), 30.0);
+            // f2 lands on the row: both areas have the gesture over it.
+            fingers.frame(&mut app, &[(f2, Down(row))]);
+            assert!(held(&app, row));
+            // The swipe goes to f2; the list's drag ends, f2 being the
+            // swipe's.
+            fingers.frame(&mut app, &[(f1, Up)]);
+            fingers.frame(&mut app, &[(f3, Up)]);
+            assert_eq!(swipe(&app, area).sideways(), Some(true));
+            assert!(held(&app, row), "the swipe still holds it");
+            assert!(app.world().entity(row).contains::<InteractionDisabled>());
+            fingers.frame(&mut app, &[(f2, Up)]);
+            assert!(!held(&app, row), "let go");
+            assert_eq!(activated(&app), 0, "not tapped");
         }
     }
 }

@@ -232,6 +232,11 @@ impl PageSwipe {
         self.velocity
     }
 
+    /// Whether a finger on the area's drag holds `control` off.
+    pub(crate) fn claims(&self, control: Entity) -> bool {
+        self.grip.claims(control)
+    }
+
     /// The finger the area has the gesture under: the one it follows,
     /// once the drag is its swipe.
     pub(crate) fn gesture(&self) -> Option<Finger> {
@@ -437,7 +442,6 @@ pub(super) fn swipe_pages(
 pub(crate) fn forget_lost_swipes(
     touches: Option<Res<Touches>>,
     mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
-    mut commands: Commands,
 ) {
     let Some(touches) = touches else {
         return;
@@ -451,7 +455,7 @@ pub(crate) fn forget_lost_swipes(
             continue;
         }
         overscroll.release();
-        std::mem::take(&mut *swipe).grip.let_go_all(&mut commands);
+        *swipe = PageSwipe::default();
     }
 }
 
@@ -466,7 +470,7 @@ pub(crate) fn forget_lost_swipes(
 /// and turns the page if it went far enough, or commits a carousel to a
 /// page; a cancelled one turns nothing. Another finger's lift lets go of
 /// the control under it.
-pub(super) fn end_swipes(
+pub(crate) fn end_swipes(
     mut fingers: Fingers,
     mut swipes: Query<(
         Entity,
@@ -518,8 +522,7 @@ pub(super) fn end_swipes(
         mine.extend(fingers.gone(&swipe.grip));
         for lift in mine {
             let next = || fingers.next_inside(area, |f| taken_elsewhere(&taken, area, f));
-            if let Some(swiped) = lift_off((&mut swipe, &mut overscroll), lift, next, &mut commands)
-            {
+            if let Some(swiped) = lift_off((&mut swipe, &mut overscroll), lift, next) {
                 ended.push((area, swiped, lift.lifted, threshold.copied()));
             }
             taken.retain(|&(other, _)| other != area);
@@ -561,18 +564,17 @@ fn lift_off(
     (swipe, overscroll): (&mut PageSwipe, &mut Overscroll),
     lift: Lift,
     next: impl FnOnce() -> Option<Finger>,
-    commands: &mut Commands,
 ) -> Option<PageSwipe> {
     let finger = lift.finger;
     if !swipe.grip.has(finger) {
         return None;
     }
     if swipe.grip.driver() != Some(finger) {
-        swipe.grip.let_go(finger, commands);
+        swipe.grip.let_go(finger);
         return None;
     }
     if let Some(next) = next() {
-        swipe.grip.let_go(finger, commands);
+        swipe.grip.let_go(finger);
         swipe.grip.take(next);
         swipe.velocity = Vec2::ZERO;
         swipe.moved = None;
@@ -583,9 +585,7 @@ fn lift_off(
         return None;
     }
     overscroll.release();
-    let mut ended = std::mem::take(swipe);
-    ended.grip.let_go_all(commands);
-    Some(ended)
+    Some(std::mem::take(swipe))
 }
 
 /// Forgets the speed of each swipe whose finger holds still: one let go

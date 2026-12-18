@@ -26,7 +26,7 @@ use bevy::{
     prelude::*,
 };
 
-use crate::scroll::{Controls, control_of, hold, path, release};
+use crate::scroll::{Controls, control_of, hold, path};
 
 /// A pointer's button held down: a finger, or a mouse button. Two buttons
 /// of a mouse are two fingers.
@@ -86,14 +86,18 @@ impl Grip {
             .chain(self.held.iter().map(|&(finger, _)| finger))
     }
 
+    /// Whether a finger on the drag holds `control` off.
+    pub fn claims(&self, control: Entity) -> bool {
+        self.held.iter().any(|&(_, held)| held == control)
+    }
+
     /// Holds off `control`, under `finger`: its release must not activate
-    /// it.
+    /// it. Held already, by this area or another, it stays held; it is
+    /// let go once no area holds it (see `let_go_of_strays`).
     pub fn hold(&mut self, finger: Finger, control: Entity, commands: &mut Commands) {
         if self.held.contains(&(finger, control)) {
             return;
         }
-        // Held already under another finger, the hold finds it disabled
-        // and leaves it be; it is let go once neither is on it.
         commands.entity(control).queue_silenced(hold);
         self.held.push((finger, control));
     }
@@ -115,30 +119,13 @@ impl Grip {
         }
     }
 
-    /// Lets go of the controls held under `finger`, but for any another
-    /// finger on the drag still has under it; and of the drag, if it followed
-    /// `finger`.
-    pub fn let_go(&mut self, finger: Finger, commands: &mut Commands) {
+    /// Stops holding the controls under `finger`; and lets go of the drag,
+    /// if it followed `finger`.
+    pub fn let_go(&mut self, finger: Finger) {
         if self.driver == Some(finger) {
             self.driver = None;
         }
-        let (gone, kept): (Vec<_>, Vec<_>) = self.held.iter().partition(|&&(on, _)| on == finger);
-        self.held = kept;
-        for (_, control) in gone {
-            if !self.held.iter().any(|&(_, held)| held == control) {
-                commands.entity(control).queue_silenced(release);
-            }
-        }
-    }
-
-    /// Lets go of every control held and of the drag.
-    pub fn let_go_all(&mut self, commands: &mut Commands) {
-        // A control under two fingers is let go twice: the second finds it
-        // let go already.
-        for (_, control) in std::mem::take(&mut self.held) {
-            commands.entity(control).queue_silenced(release);
-        }
-        self.driver = None;
+        self.held.retain(|&(on, _)| on != finger);
     }
 }
 
