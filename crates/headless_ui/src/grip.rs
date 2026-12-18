@@ -22,7 +22,10 @@
 //!   hovered last frame. So each area hears every release and drag end,
 //!   and keeps its own fingers'; and a finger picking no longer has down,
 //!   with neither heard, was cancelled (picking forgets a finger it
-//!   cancels, whether or not the cancel reached anything).
+//!   cancels, whether or not the cancel reached anything). A touch the
+//!   platform lost is cancelled too, as soon as a touch event shows it
+//!   lost (see [`touch_lost`](crate::scroll::touch_lost)): a cancel, in
+//!   every way, the same lift path.
 //!
 //! A grip only records what its area holds: the area puts the hold on a
 //! control as it claims it, and one sweep over every area lets a control

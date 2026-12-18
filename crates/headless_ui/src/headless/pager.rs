@@ -434,29 +434,58 @@ pub(super) fn swipe_pages(
     }
 }
 
-/// Forgets the swipes whose drag never ended, its touch lost (see
-/// [`touch_lost`](crate::scroll::touch_lost)): the cancel of a touch the
-/// platform took over can miss the area (see
-/// [`forget_lost_drags`](crate::scroll::forget_lost_drags)), and a swipe
-/// left mid-way would keep later drags as its own. It turns nothing. A
-/// mouse's swipe, or a touch's still down, is left alone.
+/// The swipes [`forget_lost_swipes`] ended, for [`end_swipes`] to end as
+/// a cancel ends one.
+#[derive(Resource, Default)]
+pub(crate) struct LostSwipes(Vec<(Entity, PageSwipe)>);
+
+/// Lets go of each lost touch on a swipe area (see
+/// [`touch_lost`](crate::scroll::touch_lost)) as a cancel, through the
+/// area's one lift path: a lost touch the swipe follows hands it to a
+/// finger still down inside the area, or ends it, turning nothing (and
+/// [`end_swipes`] lets a carousel's pan go, as for a cancel); another's
+/// drops what it held. Ordered as
+/// [`forget_lost_drags`](crate::scroll::forget_lost_drags), for the same
+/// reasons.
 pub(crate) fn forget_lost_swipes(
     touches: Option<Res<Touches>>,
-    mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
+    mut swipes: Query<(Entity, &mut PageSwipe, &mut Overscroll)>,
+    scrolls: Query<(Entity, &ScrollDrag)>,
+    down: FingersDown,
+    mut lost_swipes: ResMut<LostSwipes>,
 ) {
     let Some(touches) = touches else {
         return;
     };
-    for (mut swipe, mut overscroll) in &mut swipes {
-        if !swipe
+    let lost = |finger: Finger| crate::scroll::touch_lost(finger.pointer, &touches);
+    let mut taken: Vec<_> = swipes
+        .iter()
+        .filter_map(|(area, swipe, _)| Some((area, swipe.gesture()?)))
+        .chain(
+            scrolls
+                .iter()
+                .filter_map(|(area, state)| Some((area, state.gesture()?))),
+        )
+        .collect();
+    for (area, mut swipe, mut overscroll) in &mut swipes {
+        let gone: Vec<_> = swipe
             .grip
-            .followed()
-            .is_some_and(|finger| crate::scroll::touch_lost(finger.pointer, &touches))
-        {
-            continue;
+            .fingers()
+            .into_iter()
+            .filter(|&f| lost(f))
+            .collect();
+        for finger in gone {
+            let next = || down.next_inside(area, |f| lost(f) || taken_elsewhere(&taken, area, f));
+            let lift = Lift {
+                finger,
+                end: End::Cancelled,
+            };
+            if let Some(ended) = lift_off((&mut swipe, &mut overscroll), lift, next) {
+                lost_swipes.0.push((area, ended));
+            }
+            taken.retain(|&(other, _)| other != area);
+            taken.extend(swipe.gesture().map(|finger| (area, finger)));
         }
-        overscroll.release();
-        *swipe = PageSwipe::default();
     }
 }
 
@@ -485,6 +514,7 @@ pub(crate) fn end_swipes(
         Query<(&mut Carousel, Option<&ComputedNode>)>,
     ),
     (time, reduced, scrolls): (Res<Time>, Res<ReducedMotion>, Query<(Entity, &ScrollDrag)>),
+    mut lost: ResMut<LostSwipes>,
     mut commands: Commands,
 ) {
     for (finger, target) in fingers.presses() {
@@ -512,7 +542,18 @@ pub(crate) fn end_swipes(
                 .filter_map(|(area, state)| Some((area, state.gesture()?))),
         )
         .collect();
-    let mut ended = Vec::new();
+    // Those lost this frame end as cancelled ones.
+    let mut ended: Vec<_> = lost
+        .0
+        .drain(..)
+        .map(|(area, swiped)| {
+            let threshold = swipes
+                .get(area)
+                .ok()
+                .and_then(|(.., threshold)| threshold.copied());
+            (area, swiped, false, threshold)
+        })
+        .collect();
     for (area, mut swipe, mut overscroll, threshold) in &mut swipes {
         // Only an area a lift concerns is written.
         for lift in fingers.off(&swipe.grip, &lifts) {

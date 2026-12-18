@@ -445,10 +445,11 @@ fn lift_off(
             // fling.
             let pulled =
                 overscroll.pulled(Edge::Top) > 0.0 || overscroll.pulled(Edge::Bottom) > 0.0;
-            let fling = if lift.end == End::Lifted && state.scrolling && !pulled {
-                state.fling_speed(now)
-            } else {
-                0.0
+            let fling = match lift.end {
+                End::Lifted if state.scrolling && !pulled => state.fling_speed(now),
+                End::Lifted => 0.0,
+                // Nothing new; a fling under way goes on.
+                End::Cancelled => state.fling,
             };
             overscroll.release();
             *state = ScrollDrag { fling, ..default() };
@@ -483,39 +484,55 @@ pub(crate) fn let_go_of_strays(
     }
 }
 
-/// Forgets the drags whose end never came: those of a touch the platform
-/// cancelled, or that is gone as a new touch starts.
+/// Lets go of each lost touch on a scroll (see [`touch_lost`]) as a
+/// cancel, through the scroll's one lift path: a lost touch the drag
+/// follows hands it to a finger still down inside the scroll, or ends it
+/// with no fling (a fling under way goes on, for the new touch to catch);
+/// another's drops what it held.
 ///
-/// A drag ends with a drag end or a cancel, which picking sends only to
-/// what the pointer hovers. When the platform takes a touch over (an
-/// Android edge gesture, Back or Home, cancels it), the cancel can miss
-/// the scroll: its drag would never end, and having gone sideways, it
-/// would leave every later drag to a swipe around it, so the scroll would
-/// stop scrolling and a drag would land as a tap. So as a touch is
-/// cancelled or starts, a drag whose own touch is lost (see
-/// [`touch_lost`]) is let go, as a cancel would, keeping a fling the new
-/// touch then catches.
-/// A mouse's drag, or a touch's still down, is left alone.
+/// This runs with this frame's touches, before picking sends this
+/// frame's drags: a lost touch's id may come back for a new gesture this
+/// very frame (platforms reuse ids), whose drags must not carry the lost
+/// one's on. Picking may never hear of the lost touch: a touch whose
+/// cancel never came, its id reused, is still down as far as picking
+/// knows, so it hands nothing to one.
 pub(crate) fn forget_lost_drags(
     touches: Option<Res<Touches>>,
-    mut scrolls: Query<(&mut ScrollDrag, &mut Overscroll)>,
+    mut scrolls: Query<(Entity, &mut ScrollDrag, &mut Overscroll)>,
+    swipes: Query<(Entity, &PageSwipe)>,
+    (down, time): (FingersDown, Res<Time<Real>>),
 ) {
     let Some(touches) = touches else {
         return;
     };
-    for (mut state, mut overscroll) in &mut scrolls {
-        if !state
+    let lost = |finger: Finger| touch_lost(finger.pointer, &touches);
+    let mut taken: Vec<_> = scrolls
+        .iter()
+        .filter_map(|(area, state, _)| Some((area, state.gesture()?)))
+        .chain(
+            swipes
+                .iter()
+                .filter_map(|(area, swipe)| Some((area, swipe.gesture()?))),
+        )
+        .collect();
+    let now = time.elapsed_secs_f64();
+    for (area, mut state, mut overscroll) in &mut scrolls {
+        let gone: Vec<_> = state
             .grip
-            .followed()
-            .is_some_and(|finger| touch_lost(finger.pointer, &touches))
-        {
-            continue;
+            .fingers()
+            .into_iter()
+            .filter(|&f| lost(f))
+            .collect();
+        for finger in gone {
+            let next = || down.next_inside(area, |f| lost(f) || taken_elsewhere(&taken, area, f));
+            let lift = Lift {
+                finger,
+                end: End::Cancelled,
+            };
+            lift_off((&mut state, &mut overscroll), lift, next, now);
+            taken.retain(|&(other, _)| other != area);
+            taken.extend(state.gesture().map(|finger| (area, finger)));
         }
-        overscroll.release();
-        *state = ScrollDrag {
-            fling: state.fling,
-            ..default()
-        };
     }
 }
 
@@ -3122,6 +3139,8 @@ mod tests {
             /// Moves by this many pixels.
             Move(Vec2),
             Up,
+            /// The platform cancels it.
+            Cancel,
         }
         use Act::*;
 
@@ -3171,8 +3190,26 @@ mod tests {
                             PointerAction::Move { delta }
                         }
                         Up => PointerAction::Release(PointerButton::Primary),
+                        Cancel => PointerAction::Cancel,
                     };
                     inputs.push(PointerInput::new(id, location(self.0[&id].0), action));
+                    // A touch is in bevy's `Touches` too, from the same
+                    // input.
+                    if let PointerId::Touch(touch) = id {
+                        let phase = match act {
+                            Down(_) => TouchPhase::Started,
+                            Move(_) => TouchPhase::Moved,
+                            Up => TouchPhase::Ended,
+                            Cancel => TouchPhase::Canceled,
+                        };
+                        app.world_mut().write_message(TouchInput {
+                            phase,
+                            position: self.0[&id].0,
+                            window: Entity::PLACEHOLDER,
+                            force: None,
+                            id: touch,
+                        });
+                    }
                 }
                 for (&id, &(_, on)) in &self.0 {
                     let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
@@ -3184,7 +3221,7 @@ mod tests {
                 }
                 app.update();
                 for &(id, act) in acts {
-                    if matches!(act, Up) {
+                    if matches!(act, Up | Cancel) {
                         self.0.remove(&id);
                     }
                 }
@@ -3482,6 +3519,61 @@ mod tests {
             fingers.frame(&mut app, &[(f2, Up)]);
             assert!(!held(&app, row), "let go");
             assert_eq!(activated(&app), 0, "not tapped");
+        }
+
+        /// The touch a drag follows cancelled while another is down on
+        /// the list: the other carries the drag on, as a lift would hand
+        /// it, and the control under it stays held off.
+        ///
+        /// Wrong-answer: a touch cancelled, its drag is forgotten whole,
+        /// letting go of every finger's control.
+        /// Ruled-out-by: the second touch's 5 dp scrolling at once (not
+        /// held back by the slop again), and B still held while it is down,
+        /// then let go untapped as it lifts.
+        #[test]
+        fn a_cancelled_touch_hands_its_drag_over() {
+            let mut app = app();
+            let (scroll, a, b) = two_buttons(&mut app);
+            let (t1, t2) = (PointerId::Touch(1), PointerId::Touch(2));
+            let mut fingers = Fingers::new(&mut app, &[t1, t2]);
+            fingers.frame(&mut app, &[(t1, Down(a))]);
+            fingers.frame(&mut app, &[(t1, dy(-20.0))]);
+            fingers.frame(&mut app, &[(t2, Down(b))]);
+            assert!(held(&app, b));
+            fingers.frame(&mut app, &[(t1, Cancel)]);
+            assert!(held(&app, b), "the second touch's control");
+            assert!(!held(&app, a), "the cancelled one's");
+            fingers.frame(&mut app, &[(t2, dy(-5.0))]);
+            assert_eq!(scrolled(&app, scroll), 25.0, "carried on");
+            fingers.frame(&mut app, &[(t2, Up)]);
+            assert!(!held(&app, b));
+            assert_eq!(activated(&app), 0);
+        }
+
+        /// The same for a swipe: the touch left carries it on, and it
+        /// turns the page as that touch lifts.
+        ///
+        /// Wrong-answer: the swipe forgotten as the touch is cancelled.
+        /// Ruled-out-by: the second touch's 60 dp more to the left moving
+        /// the swipe on from -60 to -120, and turning the page.
+        #[test]
+        fn a_cancelled_touch_hands_its_swipe_over() {
+            let mut app = app();
+            let (area, pager, header, _, row) = paged_list(&mut app);
+            let (t1, t2) = (PointerId::Touch(1), PointerId::Touch(2));
+            let mut fingers = Fingers::new(&mut app, &[t1, t2]);
+            fingers.frame(&mut app, &[(t1, Down(header))]);
+            fingers.frame(&mut app, &[(t1, dx(-30.0))]);
+            fingers.frame(&mut app, &[(t1, dx(-30.0))]);
+            fingers.frame(&mut app, &[(t2, Down(row))]);
+            fingers.frame(&mut app, &[(t1, Cancel)]);
+            assert_eq!(page(&app, pager), 1, "nothing turned");
+            fingers.frame(&mut app, &[(t2, dx(-30.0))]);
+            fingers.frame(&mut app, &[(t2, dx(-30.0))]);
+            assert_eq!(swipe(&app, area).travelled().x, -120.0, "swiped on");
+            fingers.frame(&mut app, &[(t2, Up)]);
+            assert_eq!(page(&app, pager), 2);
+            assert_eq!(activated(&app), 0);
         }
     }
 }

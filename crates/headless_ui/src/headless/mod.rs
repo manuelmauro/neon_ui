@@ -84,6 +84,7 @@ impl Plugin for HeadlessPlugin {
             .add_message::<bevy::picking::events::PointerRelease>()
             .add_message::<bevy::picking::events::PointerDragEnd>()
             .init_resource::<bevy::picking::events::PointerState>()
+            .init_resource::<pager::LostSwipes>()
             // Ordered as `forget_lost_drags`, for the same reasons.
             .add_systems(
                 PreUpdate,
