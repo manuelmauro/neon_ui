@@ -5,6 +5,7 @@
 use bevy::reflect::tuple_struct::GetTupleStructField;
 use bevy::{
     input_focus::{InputFocus, InputFocusVisible},
+    picking::Pickable,
     prelude::*,
     ui::{Checked, InteractionDisabled},
     ui_widgets::{Activate, Button, ModalDialog, RadioButton},
@@ -654,6 +655,56 @@ fn a_layer_printed_under_a_fade_fades_with_it() {
     *app.world_mut().get_mut::<Skin>(quiet).unwrap() = skin::BUTTON_FORWARD;
     app.update();
     assert_eq!(ink(&app, quiet).alpha(), 0.0, "changed under the fade");
+}
+
+/// What the kit spawns off the pointer, under a fading node, is off it
+/// still once the fade is taken away: a printed layer, washi tape (and the
+/// layer printed on it) and a swash, put there as the node fades. The
+/// widget the layer is printed on takes the pointer again.
+///
+/// Wrong answers: a fade that, taken away, puts every node back on the
+/// pointer, as if nothing had been off it before: ruled out by the
+/// layers, the tape and the swash; and one that leaves everything as it
+/// made it: ruled out by the widget.
+#[test]
+fn what_the_kit_keeps_off_the_pointer_stays_off_it_after_a_fade() {
+    let mut app = app();
+    let faded = app
+        .world_mut()
+        .spawn((Node::default(), FadeOut::new(1.0, AfterFade::Stay)))
+        .id();
+    app.update();
+    let widget = skinned(&mut app, skin::BUTTON_FORWARD, ChildOf(faded));
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node
+        ChildOf({faded})
+        Children [
+            @pastel_ui::containers::tape(Tint::FORWARD, Pattern::Gingham, Tint::FORWARD)
+            --
+            @pastel_ui::calligraphy::swash(pastel_ui::calligraphy::Swash::Curl, Tint::FORWARD)
+        ]
+    });
+    frames(&mut app, 3);
+    let layer = app.world().get::<Children>(widget).unwrap()[0];
+    assert!(app.world().entity(layer).contains::<PatternLayer>());
+    app.world_mut().entity_mut(faded).remove::<FadeOut>();
+    app.update();
+    let still = all::<With<Pickable>>(&mut app);
+    assert_eq!(
+        app.world().get::<Pickable>(widget),
+        None,
+        "back on the pointer"
+    );
+    // The layer on the widget, the tape and its layer, and the swash.
+    assert_eq!(still.len(), 4, "{still:?}");
+    assert!(still.contains(&layer));
+    for e in still {
+        assert_eq!(
+            app.world().get::<Pickable>(e),
+            Some(&Pickable::IGNORE),
+            "{e}"
+        );
+    }
 }
 
 /// A printed widget whose children are replaced is printed again in the

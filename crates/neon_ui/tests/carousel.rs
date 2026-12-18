@@ -4,7 +4,6 @@
 
 use bevy::{
     input_focus::{InputFocus, tab_navigation::TabGroup},
-    picking::Pickable,
     prelude::*,
     ui_widgets::{Activate, Button},
 };
@@ -162,12 +161,12 @@ fn takes_input(app: &mut App, carousel: Entity, index: usize) -> bool {
         .get::<TabGroup>(entity)
         .is_some_and(|group| !group.modal);
     let shield = world
-        .query_filtered::<(&ChildOf, &Pickable), With<CarouselShield>>()
+        .query_filtered::<(&ChildOf, &Visibility), With<CarouselShield>>()
         .iter(world)
         .find(|(parent, _)| parent.parent() == entity)
-        .map(|(_, pickable)| *pickable)
+        .map(|(_, visibility)| *visibility)
         .unwrap();
-    tabbed && shield == Pickable::IGNORE
+    tabbed && shield == Visibility::Hidden
 }
 
 fn focused(app: &App) -> Option<Entity> {

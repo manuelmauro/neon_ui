@@ -62,6 +62,12 @@ pub enum AfterFade {
 /// - The node and everything under it take no pointer from the moment the
 ///   fade begins ([`Pickable::IGNORE`]), so nothing hovers or presses a
 ///   node on its way out, nor one left faded with [`AfterFade::Stay`].
+///   Bevy's UI picking reads only each node's own `Pickable` (and whether
+///   it is visible), so the fade writes it, and while it covers a node
+///   that `Pickable` is the fade's alone: the kit's widgets switch their
+///   own pointer blocking some other way (a carousel shows or hides its
+///   shields), and a game should leave it too, and set the one it wants
+///   once the fade is gone.
 /// - Inserting it again on a node already fading keeps the time it has
 ///   faded for, not how far it got: the new `seconds` and `then` apply to
 ///   that time, so the fade never starts over, but a longer `seconds`
