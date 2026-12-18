@@ -73,9 +73,10 @@ pub struct NeonDropdown {
     pub selected: usize,
     /// Whether the dropdown is locked: it doesn't open, and shows dimmed,
     /// its option still shown. Locking an open dropdown closes it. It is
-    /// the headless [`Dropdown::disabled`], which holds `InteractionDisabled`
-    /// on the dropdown: a lock the game puts on the dropdown itself, or
-    /// takes off, is the dropdown's whenever this is clear.
+    /// kept in step with the headless [`Dropdown::disabled`], as `selected`
+    /// and `open` are, whichever side was set last leading; that holds
+    /// `InteractionDisabled` on the dropdown, alongside a lock of the
+    /// game's own (see [`crate::headless::Dropdown`]).
     pub disabled: bool,
     /// Whether its popup is open.
     pub open: bool,
@@ -105,13 +106,14 @@ pub struct DropdownLabel;
 #[reflect(Component, Clone, Default)]
 pub struct DropdownChevron;
 
-/// The chosen option and openness a [`NeonDropdown`] and its [`Dropdown`]
-/// last agreed on: whichever differs from it since was changed, and the
-/// other follows.
+/// The chosen option, openness and lock a [`NeonDropdown`] and its
+/// [`Dropdown`] last agreed on: whichever differs from it since was
+/// changed, and the other follows.
 #[derive(Component, Clone, Copy, Debug, Default)]
 struct Agreed {
     selected: usize,
     open: bool,
+    disabled: bool,
 }
 
 /// An option row of a [`NeonDropdown`]'s popup, lit by its
@@ -404,17 +406,27 @@ fn sync_dropdowns(
             .len()
             .checked_sub(1)
             .map_or(wanted, |last| wanted.min(last));
+        let disabled = if dropdown.disabled != agreed.disabled {
+            dropdown.disabled
+        } else {
+            headless.disabled
+        };
         let open = if dropdown.open != agreed.open {
             dropdown.open
         } else {
             headless.open
-        } && !dropdown.disabled;
+        } && !disabled;
         set(&mut dropdown.selected, selected);
         set(&mut dropdown.open, open);
+        set(&mut dropdown.disabled, disabled);
         set(&mut headless.selected, selected);
         set(&mut headless.open, open);
-        set(&mut headless.disabled, dropdown.disabled);
-        (agreed.selected, agreed.open) = (selected, open);
+        set(&mut headless.disabled, disabled);
+        *agreed = Agreed {
+            selected,
+            open,
+            disabled,
+        };
         if selected != wanted {
             commands.trigger(ChoiceChanged {
                 entity,

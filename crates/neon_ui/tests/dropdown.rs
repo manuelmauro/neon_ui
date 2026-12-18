@@ -1172,3 +1172,39 @@ fn a_dropdown_is_a_combo_box_to_assistive_technology() {
         assert_eq!(selected, Some(row.0 == 2));
     }
 }
+
+/// A lock set on either side of a neon dropdown, its own `disabled` or
+/// the headless `Dropdown`'s, is the dropdown's, and the other side
+/// follows, as for its choice and its openness.
+///
+/// Wrong answer: the neon side always leading. Ruled out by the headless
+/// side's lock, kept, and shown on the neon side.
+#[test]
+fn a_dropdowns_lock_follows_whichever_side_set_it() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    app.world_mut()
+        .get_mut::<Dropdown>(dropdown)
+        .unwrap()
+        .disabled = true;
+    app.update();
+    app.update();
+    assert!(state(&app, dropdown).disabled, "the neon side follows");
+    assert!(
+        app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>(),
+        "locked"
+    );
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .disabled = false;
+    app.update();
+    assert!(!app.world().get::<Dropdown>(dropdown).unwrap().disabled);
+    assert!(
+        !app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>()
+    );
+}
