@@ -13,7 +13,7 @@ use bevy::{
 };
 
 use crate::{
-    popup::{PopupOf, Popups},
+    popup::{PopupOf, Popups, UiTree},
     safe_area::SafeAreaRoot,
 };
 
@@ -273,14 +273,13 @@ fn open_with_arrows(
     }
 }
 
-/// The dropdown whose popup `entity` is in.
+/// The dropdown whose popup `entity` is in, the nearest round it.
 fn dropdown_of(
     entity: Entity,
-    parents: &Query<&ChildOf>,
+    tree: &UiTree,
     popups: &Query<&PopupOf, With<DropdownLayer>>,
 ) -> Option<Entity> {
-    std::iter::once(entity)
-        .chain(parents.iter_ancestors(entity))
+    tree.up(entity)
         .find_map(|e| popups.get(e).ok())
         .map(|popup| popup.0)
 }
@@ -291,7 +290,7 @@ fn dropdown_of(
 fn pick_option(
     activate: On<Activate>,
     options: Query<&DropdownOption>,
-    parents: Query<&ChildOf>,
+    tree: UiTree,
     popups: Query<&PopupOf, With<DropdownLayer>>,
     mut dropdowns: Query<&mut Dropdown, Without<InteractionDisabled>>,
     mut focus: ResMut<InputFocus>,
@@ -300,7 +299,7 @@ fn pick_option(
     let Ok(option) = options.get(activate.entity) else {
         return;
     };
-    let Some(source) = dropdown_of(activate.entity, &parents, &popups) else {
+    let Some(source) = dropdown_of(activate.entity, &tree, &popups) else {
         return;
     };
     let Ok(mut dropdown) = dropdowns.get_mut(source) else {
@@ -353,7 +352,7 @@ fn keep_focus_in_popup(
     mut acquire: On<AcquireFocus>,
     popups: Query<&PopupOf>,
     dropdowns: Query<&Dropdown>,
-    parents: Query<&ChildOf>,
+    (parents, tree): (Query<&ChildOf>, UiTree),
     children: Query<&Children>,
     options: Query<&DropdownOption>,
     mut focus: ResMut<InputFocus>,
@@ -371,7 +370,7 @@ fn keep_focus_in_popup(
         .chain(parents.iter_ancestors(target))
         .take_while(|&e| e != layer)
         .find(|&e| options.contains(e));
-    let inside = |e: Entity| e == layer || children.iter_descendants(layer).any(|d| d == e);
+    let inside = |e: Entity| tree.up(e).any(|e| e == layer);
     let to = if target == layer {
         entity
     } else if let Some(row) = row {
@@ -547,7 +546,12 @@ type PopupParts<'w, 's> = (
 /// its selected option, and focus, if it was on an option that went.
 fn sync_popups(
     mut dropdowns: DropdownsWithPopups,
-    (nodes, parents, layers): (Shown, Query<&ChildOf>, Query<(), With<DropdownLayer>>),
+    (nodes, parents, layers, tree): (
+        Shown,
+        Query<&ChildOf>,
+        Query<(), With<DropdownLayer>>,
+        UiTree,
+    ),
     (cameras, children, options, alive): PopupParts,
     mut focus: ResMut<InputFocus>,
     mut commands: Commands,
@@ -561,11 +565,9 @@ fn sync_popups(
             if shown().next().is_none() {
                 continue;
             }
-            let refocus = focus.get().is_some_and(|focused| {
-                shown().any(|popup| {
-                    focused == popup || children.iter_descendants(popup).any(|e| e == focused)
-                })
-            });
+            let refocus = focus
+                .get()
+                .is_some_and(|focused| tree.up(focused).any(|e| shown().any(|popup| e == popup)));
             for popup in shown() {
                 commands.entity(popup).despawn();
             }

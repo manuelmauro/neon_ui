@@ -7,7 +7,7 @@ use bevy::{
         ButtonState, InputPlugin,
         keyboard::{Key, KeyboardInput},
     },
-    input_focus::{FocusedInput, InputFocus, InputFocusPlugin},
+    input_focus::{FocusCause, FocusedInput, InputFocus, InputFocusPlugin},
     picking::{
         backend::HitData,
         events::{Pointer, PointerPress},
@@ -511,6 +511,34 @@ fn a_dropdown_leaves_other_popups_alone() {
         app.world().get_entity(tip).is_ok(),
         "kept as the dropdown goes"
     );
+}
+
+/// Focus in a popup of something in the list (a game's tooltip on an
+/// option, say) is in the dropdown's popup: as the dropdown closes, it
+/// goes back to the dropdown, as from an option.
+///
+/// Wrong answer: only what is in the list's own hierarchy counts as in
+/// it, so focus is left on the tooltip, which goes with the list.
+#[test]
+fn focus_in_a_popup_of_the_list_goes_back_as_it_closes() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    activate(&mut app, dropdown);
+    let row = shown(&mut app)[0].1;
+    let tip = app.world_mut().spawn((Node::default(), PopupOf(row))).id();
+    let link = app.world_mut().spawn((Node::default(), ChildOf(tip))).id();
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(link, FocusCause::Navigated);
+    app.update();
+    assert_eq!(focused(&app), Some(link));
+    activate(&mut app, dropdown);
+    assert!(!state(&app, dropdown).open);
+    assert!(
+        app.world().get_entity(tip).is_err(),
+        "it goes with the list"
+    );
+    assert_eq!(focused(&app), Some(dropdown));
 }
 
 /// The dropdown's text is in the game's fonts, so the fallbacks a game
