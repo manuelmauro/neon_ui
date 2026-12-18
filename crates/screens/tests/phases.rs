@@ -1,9 +1,12 @@
-//! Every system of every kit runs in exactly one of headless_ui's
-//! [`UiPhase`]s (see the ADR *Order the kits' systems by phases*), so the
-//! phases' order is the only order between kits' systems that needs
-//! stating.
+//! Every system of every kit runs, in each schedule it is in, in exactly
+//! one of headless_ui's [`UiPhase`]s, one of that schedule's (see the ADR
+//! *Order the kits' systems by phases*), so the phases' order is the only
+//! order between kits' systems that needs stating.
 
-use bevy::{ecs::schedule::ScheduleLabel, prelude::*};
+use bevy::{
+    ecs::schedule::{InternedScheduleLabel, ScheduleLabel},
+    prelude::*,
+};
 use headless_ui::schedule::UiPhase;
 
 const PHASES: [UiPhase; 10] = [
@@ -19,12 +22,26 @@ const PHASES: [UiPhase; 10] = [
     UiPhase::FinalPaint,
 ];
 
+/// The schedule `phase` is configured in: in any other it orders nothing.
+fn schedule_of(phase: UiPhase) -> InternedScheduleLabel {
+    use UiPhase::*;
+    match phase {
+        Ready | Input => PreUpdate.intern(),
+        Parts | VisualStates | Behaviour | Looks => Update.intern(),
+        Structure | FocusRings | AfterLayout => PostUpdate.intern(),
+        FinalPaint => Last.intern(),
+    }
+}
+
 /// The crates whose systems must each be in one phase.
 const KITS: [&str; 3] = ["headless_ui::", "neon_ui::", "pastel_ui::"];
 
-/// Each system of the crates `kits` in `app`'s schedules that is in no
-/// phase, or in more than one, with the phases it is in. (Bevy itself
-/// refuses a system in two phases of one schedule, which are chained.)
+/// Each system of the crates `kits` in `app`'s schedules that isn't in
+/// exactly one phase, and that one of its own schedule, with the phases
+/// it is in. (Bevy itself refuses a system in two phases of one schedule,
+/// which are chained.) A system is the crate's if its name has the
+/// crate's path anywhere in it: one defined in a plugin's `build` is
+/// named after the plugin's impl, and a piped one after both halves.
 /// Startup isn't a frame: a kit makes its assets there (pastel's tiles and
 /// swashes), in no phase. Also the names of the crates' systems it looked
 /// at.
@@ -52,7 +69,7 @@ fn misfiled(mut app: App, kits: &[&str]) -> (Vec<String>, Vec<String>) {
         let systems = schedule.systems().expect("the schedule has run");
         for (key, system) in systems {
             let name = system.name().to_string();
-            if !kits.iter().any(|kit| name.starts_with(kit)) {
+            if !kits.iter().any(|kit| name.contains(kit)) {
                 continue;
             }
             let phases: Vec<UiPhase> = PHASES
@@ -63,7 +80,7 @@ fn misfiled(mut app: App, kits: &[&str]) -> (Vec<String>, Vec<String>) {
                         .is_ok_and(|systems| systems.contains(&key))
                 })
                 .collect();
-            if phases.len() != 1 {
+            if phases.len() != 1 || schedule_of(phases[0]) != schedule.label() {
                 misfiled.push(format!("{label:?}: {name} in {phases:?}"));
             }
             seen.push(name);
@@ -103,16 +120,50 @@ fn every_kit_system_is_in_one_phase() {
     }
 }
 
-/// A system added in no phase is found, and one in a phase isn't. They
-/// are this test's own, named as the kits' are by their crate.
+/// What the control below adds from inside a plugin, as a kit does.
+struct Control;
+
+impl Plugin for Control {
+    fn build(&self, app: &mut App) {
+        fn local() {}
+        fn piped_in() -> u32 {
+            1
+        }
+        fn piped_out(_: In<u32>) {}
+        fn misplaced() {}
+        app.add_systems(
+            Update,
+            (
+                local,
+                piped_in.pipe(piped_out),
+                misplaced.in_set(UiPhase::Structure),
+            ),
+        );
+    }
+}
+
+/// A system added in no phase is found, and so is one in a phase of
+/// another schedule, which orders it against nothing; one in a phase of
+/// its own schedule isn't. They are this test's own, named as the kits'
+/// are, by their crate: a free function, one defined in a plugin's
+/// `build` and a piped pair, whose names don't start with it.
 #[test]
 fn a_system_in_no_phase_is_found() {
     fn filed() {}
     fn unfiled() {}
     let mut app = ui_testkit::layout_app(412, 800, neon_ui::NeonUiPlugins);
-    app.add_systems(Update, (filed.in_set(UiPhase::Behaviour), unfiled));
-    let (found, seen) = misfiled(app, &["phases::"]);
-    assert_eq!(seen.len(), 2, "{seen:?}");
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].ends_with("unfiled in []"), "{found:?}");
+    app.add_systems(Update, (filed.in_set(UiPhase::Behaviour), unfiled))
+        .add_plugins(Control);
+    let (mut found, seen) = misfiled(app, &["phases::"]);
+    found.sort();
+    assert_eq!(seen.len(), 5, "{seen:?}");
+    assert_eq!(found.len(), 4, "{found:?}");
+    for (found, system) in found.iter().zip([
+        "local in []",
+        "misplaced in [Structure]",
+        "piped_out",
+        "unfiled in []",
+    ]) {
+        assert!(found.contains(system), "{found}, not {system}");
+    }
 }
