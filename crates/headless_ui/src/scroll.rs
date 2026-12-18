@@ -1807,7 +1807,8 @@ mod tests {
 
     /// A lost drag's speed goes with it: the next flick flings as fast as
     /// it went, as if the lost drag had never been, even when it ends
-    /// soon after.
+    /// soon after: whether a new touch or the platform's cancel of the last
+    /// finger proved it lost.
     ///
     /// Wrong-answer: a drag is under way only while it is away from where
     /// it began, picked its way or holds a control, so a lost one whose
@@ -1816,28 +1817,38 @@ mod tests {
     /// samples are within the speed's window of the flick's end: kept,
     /// they slow its fling to 731 dp a second, not 1161.
     #[test]
-    fn a_new_touch_forgets_a_lost_drags_samples() {
-        let flick = |lose_a_drag: bool| {
+    fn a_lost_drags_samples_are_forgotten() {
+        // Three frames before the flick, in every arm.
+        fn idle(app: &mut App, _: Entity) {
+            app.update();
+            app.update();
+            start_touch(app, 2);
+        }
+        fn lost_to_a_new_touch(app: &mut App, button: Entity) {
+            drag(app, button, 3.0);
+            drag(app, button, -3.0);
+            start_touch(app, 2);
+        }
+        fn lost_to_a_cancel(app: &mut App, button: Entity) {
+            drag(app, button, 3.0);
+            drag(app, button, -3.0);
+            cancel_touch(app, 1);
+        }
+        let flick = |before: fn(&mut App, Entity)| {
             let mut app = app();
             let (scroll, button) = scroll(&mut app);
             paced(&mut app);
-            if lose_a_drag {
-                drag(&mut app, button, 3.0);
-                drag(&mut app, button, -3.0);
-            } else {
-                app.update();
-                app.update();
-            }
-            start_touch(&mut app, 2);
+            before(&mut app, button);
             for _ in 0..3 {
                 drag(&mut app, button, -20.0);
             }
             end_drag_on(&mut app, button);
             fling_speed(&app, scroll)
         };
-        let fresh = flick(false);
+        let fresh = flick(idle);
         assert!(fresh > 1000.0, "a flick: {fresh}");
-        assert_eq!(flick(true), fresh);
+        assert_eq!(flick(lost_to_a_new_touch), fresh, "a new touch");
+        assert_eq!(flick(lost_to_a_cancel), fresh, "a cancel");
     }
 
     /// A new touch leaves a scroll with no drag to forget untouched: it
