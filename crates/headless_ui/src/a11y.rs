@@ -1,4 +1,5 @@
-//! Naming controls to assistive technology by what they say.
+//! Naming controls to assistive technology by what they say, and keeping
+//! decoration from it.
 //!
 //! A kit marks the text of a control with [`Names`]: a button's caption, a
 //! check box's or an option's label names it, and a dropdown's chosen
@@ -24,6 +25,11 @@ use bevy::{
 /// whenever it is put in. A node that is hidden stays so as Bevy makes it
 /// an image again whenever its image changes, setting its role and label.
 /// The mark owns the node's hidden flag: taking it off shows the node.
+///
+/// Mark a leaf: a decoration holds nothing to read. Bevy hangs a node's
+/// accessible children under it, so a hidden decoration hides those too,
+/// but not what is under a plain node between them, nor anything in a
+/// decoration Bevy gives no node.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default, PartialEq)]
 #[component(immutable, on_insert = hide, on_remove = show)]
