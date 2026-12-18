@@ -22,6 +22,7 @@ use bevy::{
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     picking::Pickable,
     prelude::*,
+    scene::{ResolveContext, ResolvedScene, SceneFunction},
     ui::UiSystems,
 };
 
@@ -244,12 +245,6 @@ impl PatternFill {
     }
 }
 
-/// A layer's overflow: clipped. Its image is measured at its texture
-/// rect's size, which runs far past the node it fills; left visible, that
-/// overflow counts as its parent's content, and a scroll holding a printed
-/// card scrolls on past its end onto nothing.
-pub(crate) const LAYER_OVERFLOW: Overflow = Overflow::clip();
-
 /// The node a pattern is drawn on: an image filling its parent, under the
 /// parent's other children, that takes no pointer.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
@@ -268,20 +263,20 @@ impl Default for PatternLayer {
 /// A layer drawing `fill` over the whole of its parent, with the parent's
 /// `radius`. Put it first among the children, so it lies under the rest.
 pub fn pattern_layer(fill: PatternFill, radius: BorderRadius) -> impl Scene {
-    let ink = fill.ink;
-    let image = template(move |context| {
-        let palette = Palette::of(context.entity.world());
-        Ok(ImageNode {
-            image: fill.pattern.handle(),
-            color: ink.resolve(palette),
-            image_mode: NodeImageMode::Stretch,
-            // Fitted to the node once it is laid out.
-            rect: Some(Rect::new(0.0, 0.0, TILE_PX as f32, TILE_PX as f32)),
-            ..default()
-        })
+    let printed = template(move |context| {
+        let ink = fill.ink.resolve(Palette::of(context.entity.world()));
+        Ok(layer(fill.pattern, fill.scale, ink, radius))
     });
-    bsn! {
-        PatternLayer { scale: {fill.scale} }
+    SceneFunction(move |_: &mut ResolveContext, scene: &mut ResolvedScene| {
+        scene.push_bundle_template(printed);
+    })
+}
+
+/// The layer printing `pattern` in `ink`, a tile every `scale` dp, over the
+/// whole of a node with `radius`.
+pub(crate) fn layer(pattern: Pattern, scale: f32, ink: Color, radius: BorderRadius) -> impl Bundle {
+    (
+        PatternLayer { scale },
         Node {
             position_type: PositionType::Absolute,
             left: px(0),
@@ -289,12 +284,19 @@ pub fn pattern_layer(fill: PatternFill, radius: BorderRadius) -> impl Scene {
             top: px(0),
             bottom: px(0),
             border_radius: radius,
-            // See LAYER_OVERFLOW.
-            overflow: LAYER_OVERFLOW,
-        }
-        @{image}
-        Pickable::IGNORE
-    }
+            ..default()
+        },
+        ImageNode {
+            image: pattern.handle(),
+            color: ink,
+            // Its node gives it its size; the part of the texture it shows
+            // is fitted to that size once it is laid out.
+            image_mode: NodeImageMode::Stretch,
+            rect: Some(Rect::new(0.0, 0.0, TILE_PX as f32, TILE_PX as f32)),
+            ..default()
+        },
+        Pickable::IGNORE,
+    )
 }
 
 /// A node printed with `fill` all over: a pattern layer as its first child.

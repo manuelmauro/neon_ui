@@ -178,6 +178,55 @@ fn a_patterned_skin_prints_under_the_content() {
     );
 }
 
+/// A pattern is drawn over the whole of its node from the frame it
+/// spawns, and from the frame it resizes: stretched over the node, the
+/// part of the tiled texture it shows fitted to the node's size in that
+/// same frame. On a skinned widget and on a printed card alike.
+///
+/// Wrong answer: an image sized to its texture rect ([`NodeImageMode::Auto`]),
+/// which Bevy draws in the proportions it measured a frame earlier: a
+/// square in the middle of a wide button as it spawns, a narrow strip of
+/// a widened one.
+#[test]
+fn a_pattern_covers_its_node_from_the_frame_it_spawns_or_resizes() {
+    let mut app = app();
+    let fill = PatternFill::new(Pattern::Grain, Tint::TEXT).scaled(10.0);
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Start }
+        Children [
+            @PastelTextButton { @label: "Pour", @skin: skin::BUTTON_FORWARD }
+            Node { width: px(200), height: px(60) }
+            --
+            @patterned(fill, BorderRadius::all(px(12)))
+            Node { width: px(300), height: px(100) }
+        ]
+    });
+    let covered = |app: &mut App, when: &str| {
+        let layers = all::<With<PatternLayer>>(app);
+        assert_eq!(layers.len(), 2, "{when}");
+        for layer in layers {
+            let image = app.world().get::<ImageNode>(layer).unwrap();
+            assert_eq!(image.image_mode, NodeImageMode::Stretch, "{when}");
+            let scale = app.world().get::<PatternLayer>(layer).unwrap().scale;
+            let tiles = size(app, layer) / scale;
+            let rect = image.rect.unwrap();
+            assert!(
+                (rect.size() - tiles * TILE_PX as f32).abs().max_element() < 0.5,
+                "{when}: {rect:?} for {tiles} tiles"
+            );
+        }
+    };
+    app.update();
+    covered(&mut app, "spawned");
+    for node in all::<With<PatternLayer>>(&mut app) {
+        let parent = app.world().get::<ChildOf>(node).unwrap().parent();
+        let width = size(&app, parent).x;
+        app.world_mut().get_mut::<Node>(parent).unwrap().width = px(width + 90.0);
+    }
+    app.update();
+    covered(&mut app, "resized");
+}
+
 /// A printed card or button is as tall as its layout, not its texture: a
 /// column holding them has nothing past them to scroll to.
 #[test]

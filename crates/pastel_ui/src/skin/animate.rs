@@ -2,7 +2,7 @@
 //! and every frame each skinned widget eases ([`SkinEasing`]) towards the
 //! look of its [`VisualState`], its pattern, lift and tilt included.
 
-use bevy::{picking::Pickable, prelude::*, ui::widget::ImageNodeSize};
+use bevy::{prelude::*, ui::widget::ImageNodeSize};
 use headless_ui::{
     interaction::VisualState,
     paint::{ContentInk, ContentPainter, Ink},
@@ -11,7 +11,7 @@ use headless_ui::{
 
 use super::{EDGE_WIDTH, Shade, Skin, SkinIcon};
 use crate::{
-    pattern::{LAYER_OVERFLOW, PatternFill, PatternLayer, TILE_PX},
+    pattern::{PatternFill, PatternLayer, layer},
     theme::{Palette, themed},
 };
 
@@ -114,27 +114,9 @@ pub(super) fn print_patterns(
     let Some(fill) = skin.pattern().filter(|_| !printed) else {
         return;
     };
+    let ink = skin.idle.resolve(&palette).pattern;
     let layer = commands
-        .spawn((
-            PatternLayer { scale: fill.scale },
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0),
-                right: px(0),
-                top: px(0),
-                bottom: px(0),
-                border_radius: skin.border_radius(),
-                overflow: LAYER_OVERFLOW,
-                ..default()
-            },
-            ImageNode {
-                image: fill.pattern.handle(),
-                color: skin.idle.resolve(&palette).pattern,
-                rect: Some(Rect::new(0.0, 0.0, TILE_PX as f32, TILE_PX as f32)),
-                ..default()
-            },
-            Pickable::IGNORE,
-        ))
+        .spawn(layer(fill.pattern, fill.scale, ink, skin.border_radius()))
         .id();
     commands
         .entity(insert.entity)
