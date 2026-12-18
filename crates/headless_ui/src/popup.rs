@@ -144,7 +144,9 @@ impl<'a> IntoIterator for &'a Popups {
 }
 
 /// The UI as the kit sees what lies under a node: its children, and its
-/// popups, and theirs.
+/// popups, and theirs. It is Bevy's hierarchy, which layout, clipping and
+/// input follow, but at a popup that is a root: Bevy takes that as a root
+/// of its own, and this walk goes on to its owner.
 #[derive(SystemParam)]
 pub(crate) struct UiTree<'w, 's> {
     parents: Query<'w, 's, &'static ChildOf>,
