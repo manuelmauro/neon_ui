@@ -162,10 +162,14 @@ type Indicators<'w, 's> = Query<
     )>,
 >;
 
+/// Indicators marked since the rings were last worked out.
+type Marked<'w, 's> = Query<'w, 's, (), Or<(Added<FocusIndicator>, Added<FocusWithinIndicator>)>>;
+
 /// Rings the indicators around the focused entity while focus is visible,
 /// and lets go of the rest: of each that is no longer lit, or is no longer
 /// an indicator. Runs only as the focus, its visibility or the indicators
-/// change; a ring restyled is followed by its hold ([`hold_back`]).
+/// change (a marker put on or taken off); a ring restyled is followed by
+/// its hold ([`hold_rings_back`]).
 fn update_focus_rings(
     mut commands: Commands,
     (focus, focus_visible): (Res<InputFocus>, Res<InputFocusVisible>),
@@ -173,14 +177,16 @@ fn update_focus_rings(
     children: Query<&Children>,
     tree: UiTree,
     mut lit: Local<HashSet<Entity>>,
-    (mut unmarked, mut unmarked_within): (
+    (marked, mut unmarked, mut unmarked_within): (
+        Marked,
         RemovedComponents<FocusIndicator>,
         RemovedComponents<FocusWithinIndicator>,
     ),
 ) {
     // Both read, so that neither is left to be read next time.
     let unmarked = unmarked.read().count() + unmarked_within.read().count() > 0;
-    if !focus.is_changed() && !focus_visible.is_changed() && !unmarked {
+    let marked = !marked.is_empty();
+    if !focus.is_changed() && !focus_visible.is_changed() && !unmarked && !marked {
         return;
     }
     lit.clear();
@@ -394,6 +400,30 @@ pub(crate) mod tests {
             assert_eq!(outline(&app, ringed), Some(ring(&app)), "frame {frame}");
             app.update();
         }
+    }
+
+    /// A focused widget made an indicator, or given an indicator part,
+    /// shows its ring at once, focus staying where it is.
+    ///
+    /// Wrong answer: rings that come only as the focus moves, or as an
+    /// indicator's marker is taken off. Ruled out by: the ring on each
+    /// with the focus unmoved.
+    #[test]
+    fn a_widget_made_an_indicator_while_focused_shows_its_ring() {
+        let (mut app, _) = app();
+        let widget = app.world_mut().spawn(Node::default()).id();
+        focus(&mut app, Some(widget));
+        app.world_mut()
+            .entity_mut(widget)
+            .insert(FocusWithinIndicator);
+        app.update();
+        assert_eq!(outline(&app, widget), Some(ring(&app)), "made one");
+        let part = app
+            .world_mut()
+            .spawn((Node::default(), FocusIndicator, ChildOf(widget)))
+            .id();
+        app.update();
+        assert_eq!(outline(&app, part), Some(ring(&app)), "a part given");
     }
 
     /// A widget that stops being an indicator while its ring shows has its

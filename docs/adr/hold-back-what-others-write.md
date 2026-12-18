@@ -251,8 +251,8 @@ as a public holder taken off by hand left the node locked for good.
 - A focus ring is held by `focus::Ringed` on each lit indicator: its
   `Outline` at the ring. `update_focus_rings` puts the holder on where a
   ring comes, and takes it off where one goes, only as the focus, its
-  visibility or the indicators change (an indicator's marker taken off
-  lets go of its ring at once); a ring restyled is followed by its hold.
+  visibility or the indicators change (an indicator's marker put on
+  rings it at once, and taken off lets go of its ring at once); a ring restyled is followed by its hold.
   The hold runs in `UiPhase::BeforeLayout`, inside Bevy's
   `UiSystems::Layout` just before `ui_layout_system`, so that a write of
   the game's ordered before layout, as Bevy has every write layout
