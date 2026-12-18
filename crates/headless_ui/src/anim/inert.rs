@@ -3,18 +3,24 @@
 
 use bevy::{input_focus::InputFocus, prelude::*};
 
-use super::Faded;
+use super::FadeOut;
 
-/// Lets go of the focus on a node under a fade: before the focus rings are
-/// drawn, in `PostUpdate`, for focus put there or a fade begun before; and
-/// in `Last`, for a node the fade has just taken in, before the next key
-/// is sent to it.
+/// Lets go of the focus on a node under a fade, its own or one around it.
+/// In `PostUpdate`, after a menu has put focus on what it opens and before
+/// Bevy sends the frame's focus events and the focus rings are drawn, for
+/// focus put there or a fade begun before; and in `PreUpdate`, before keys
+/// are sent to what has focus, for a node moved under a fade or focused
+/// later in the frame before.
 pub(super) fn let_go_of_faded_focus(
     focus: Option<ResMut<InputFocus>>,
-    faded: Query<(), With<Faded>>,
+    parents: Query<&ChildOf>,
+    fades: Query<(), With<FadeOut>>,
 ) {
     if let Some(mut focus) = focus
-        && focus.get().is_some_and(|focused| faded.contains(focused))
+        && let Some(focused) = focus.get()
+        && std::iter::once(focused)
+            .chain(parents.iter_ancestors(focused))
+            .any(|e| fades.contains(e))
     {
         focus.clear();
     }
@@ -555,5 +561,112 @@ mod tests {
         app.update();
         assert!(!hidden(&app, outer), "outer");
         assert!(!hidden(&app, inner), "inner");
+    }
+
+    /// A node spawned under a fade is inert from the frame it comes:
+    /// focus it takes as it is spawned is let go before its ring is
+    /// drawn, and screen readers aren't shown it.
+    ///
+    /// Wrong answer: making a newcomer inert only as the fade takes it
+    /// in, in `Last`, after the rings are drawn and the accessibility tree
+    /// built. Ruled out by: a button spawned with `AutoFocus` under the
+    /// faded card, checked in that frame. The control: a button spawned
+    /// beside the card, not under it, read and in the tab order in that
+    /// frame.
+    #[test]
+    fn a_node_spawned_under_a_fade_is_inert_in_that_frame() {
+        let (mut app, Row { a, card, .. }) = app();
+        watch_read_out(&mut app);
+        fade(&mut app, card, 0.0);
+        app.update();
+        app.world_mut().resource_mut::<InputFocusVisible>().0 = true;
+        let newcomer = app
+            .world_mut()
+            .spawn((
+                Node {
+                    width: Val::Px(100.0),
+                    height: Val::Px(50.0),
+                    ..default()
+                },
+                Button,
+                TabIndex(0),
+                FocusIndicator,
+                bevy::input_focus::AutoFocus,
+                ChildOf(card),
+            ))
+            .id();
+        let row = app.world().get::<ChildOf>(a).unwrap().parent();
+        let beside = app
+            .world_mut()
+            .spawn((Node::default(), Button, TabIndex(0), ChildOf(row)))
+            .id();
+        app.update();
+        assert_eq!(focused(&app), None);
+        assert!(!ringed(&app, newcomer), "no ring");
+        assert!(!read_out(&app, newcomer), "not read");
+        assert!(read_out(&app, beside), "the one beside read");
+        assert!(app.world().get::<TabIndex>(beside).is_some());
+    }
+
+    /// Focus put on a node as its fade is taken away stays there: the
+    /// node is no longer under a fade.
+    ///
+    /// Wrong answer: letting go of focus on a node the fade has yet to
+    /// put back, in `Last`. Ruled out by: focus put on `b` in the frame
+    /// the card's fade is taken away.
+    #[test]
+    fn focus_put_on_a_node_as_its_fade_goes_stays() {
+        let (mut app, Row { card, b, .. }) = app();
+        fade(&mut app, card, 0.0);
+        ui_testkit::frames(&mut app, 2);
+        app.world_mut().entity_mut(card).remove::<FadeOut>();
+        focus(&mut app, b);
+        assert_eq!(focused(&app), Some(b));
+        assert!(ringed(&app, b));
+    }
+
+    /// Focus a menu puts on a faded node as it opens is let go before the
+    /// ring is drawn, and the node loses it in the frame it gained it.
+    ///
+    /// Wrong answer: letting go of focus at any point in `PostUpdate`
+    /// before the rings are drawn, which may come before a menu sets it,
+    /// or after Bevy sends the frame's focus events. Ruled out by: focus
+    /// set in `MenuFocusSystem`, and `FocusLost` counted in that frame.
+    #[test]
+    fn focus_a_menu_puts_on_a_faded_node_is_let_go_in_that_frame() {
+        use bevy::{
+            input_focus::{FocusGained, FocusLost},
+            ui_widgets::MenuFocusSystem,
+        };
+        #[derive(Resource, Default)]
+        struct Seen(Vec<&'static str>);
+        let (mut app, Row { b, .. }) = app();
+        fade(&mut app, b, 0.0);
+        ui_testkit::frames(&mut app, 2);
+        app.init_resource::<Seen>()
+            .add_observer(move |on: On<FocusGained>, mut seen: ResMut<Seen>| {
+                if on.event_target() == b {
+                    seen.0.push("gained");
+                }
+            })
+            .add_observer(move |on: On<FocusLost>, mut seen: ResMut<Seen>| {
+                if on.event_target() == b {
+                    seen.0.push("lost");
+                }
+            });
+        app.world_mut().resource_mut::<InputFocusVisible>().0 = true;
+        app.add_systems(
+            PostUpdate,
+            (move |mut focus: ResMut<InputFocus>, mut once: Local<bool>| {
+                if !std::mem::replace(&mut *once, true) {
+                    focus.set(b, FocusCause::Navigated);
+                }
+            })
+            .in_set(MenuFocusSystem),
+        );
+        app.update();
+        assert_eq!(focused(&app), None);
+        assert!(!ringed(&app, b));
+        assert_eq!(app.world().resource::<Seen>().0, ["gained", "lost"]);
     }
 }
