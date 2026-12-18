@@ -232,18 +232,22 @@ mod tests {
 
     /// Three holders hold the hidden flag in any order, and a node is
     /// shown only once all three have let go, in any order, as the
-    /// game's latest write while they held it left it: `shown`, shown
-    /// before, hidden by a new node the game gave it, stays hidden;
-    /// `shut`, hidden before, shown in place by the game, is hidden
-    /// again before the tree is built and shown after; `bare`, with no
-    /// node as they took it, given a shown one, is hidden as it comes and
-    /// shown after. A node beside them, held by the first to let go
-    /// alone, is shown as that one lets go.
+    /// game's latest write while they held it left it, whether it wrote
+    /// before the others joined or after: `shown`, shown before, hidden
+    /// by a new node the game gave it once the first held it, stays
+    /// hidden; `bare`, with no node as the first took it, given a shown
+    /// one then, is hidden as it comes and shown after; `shut`, hidden
+    /// before, shown in place by the game once all held it, is hidden
+    /// again before the tree is built and shown after; `quiet`, shown
+    /// before and never written, is shown after. A node beside them, held
+    /// by the first to let go alone, is shown as that one lets go.
     ///
     /// Wrong answers: one holder's let go showing a node another still
     /// holds (ruled out by each node hidden after every let go but the
-    /// last), and a hold that puts back what it found rather than the
-    /// latest write (ruled out by `shown` hidden after, and `shut`
+    /// last); a hold that puts back what it found rather than the latest
+    /// write (ruled out by `shown` hidden after, and `shut` shown after);
+    /// and a holder that records the node anew as it joins, taking the
+    /// hold's own hiding for the node's (ruled out by `bare` and `quiet`
     /// shown after).
     #[test]
     fn holders_of_the_hidden_flag_compose_in_any_order() {
@@ -260,23 +264,28 @@ mod tests {
                 node.set_hidden();
                 let shut = world.spawn(node).id();
                 let bare = world.spawn_empty().id();
+                let quiet = world.spawn(button()).id();
                 let beside = world.spawn(button()).id();
-                let nodes = [shown, shut, bare];
-                for which in seize {
+                let nodes = [shown, shut, bare, quiet];
+                let hold_all = |app: &mut App, which| {
                     for node in nodes {
-                        holding(&mut app, node, which, true);
+                        holding(app, node, which, true);
                     }
-                }
-                holding(&mut app, beside, release[0], true);
+                };
+                hold_all(&mut app, seize[0]);
                 let mut renewed = button();
                 renewed.set_hidden();
                 let world = app.world_mut();
                 world.entity_mut(shown).insert(renewed);
-                world
+                world.entity_mut(bare).insert(button());
+                app.update();
+                hold_all(&mut app, seize[1]);
+                hold_all(&mut app, seize[2]);
+                holding(&mut app, beside, release[0], true);
+                app.world_mut()
                     .get_mut::<AccessibilityNode>(shut)
                     .unwrap()
                     .clear_hidden();
-                world.entity_mut(bare).insert(button());
                 app.update();
                 assert!(nodes.iter().all(|&e| hidden(&app, e)), "held");
                 for (n, which) in release.into_iter().enumerate() {
@@ -285,7 +294,11 @@ mod tests {
                     }
                     let last = n == 2;
                     let found = nodes.map(|e| hidden(&app, e));
-                    assert_eq!(found, [true, !last, !last], "{seize:?} {release:?} {n}");
+                    assert_eq!(
+                        found,
+                        [true, !last, !last, !last],
+                        "{seize:?} {release:?} {n}"
+                    );
                     assert!(!hidden(&app, beside), "beside");
                 }
                 assert!(app.world().get::<HeldHidden>(shut).is_none());
