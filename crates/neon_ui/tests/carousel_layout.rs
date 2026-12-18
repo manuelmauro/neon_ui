@@ -1216,6 +1216,56 @@ fn screen_readers_meet_only_the_page_with_the_keys() {
     );
 }
 
+/// Which key screen readers met as the last frame's tree was built, of
+/// `k`'s three, checking on the way that it is the one key on the keys
+/// (in the tab order), and on show: the keys and the reader go together,
+/// with a page on show.
+fn the_one_read(app: &App, k: &Keyed) -> usize {
+    let read = read(app, k.keys);
+    let keyed = k.keys.map(|key| app.world().get::<TabIndex>(key).is_some());
+    assert_eq!(read, keyed, "read as keyed");
+    assert_eq!(read.iter().filter(|&&r| r).count(), 1, "one read: {read:?}");
+    let index = read.iter().position(|&r| r).unwrap();
+    assert!(shows(app, k.keys[index]), "page {index} read, on show");
+    index
+}
+
+/// A jump of two pages hands the keys, and screen readers, on to each
+/// page as it is the nearest the pan, from the page it leaves to the one
+/// it goes to: never a page off the carousel while one between is on
+/// show. The focus is let go as the page it is on hands the keys on, and
+/// the focus target of the page passed on the way is passed by: the one
+/// of the page gone to takes the focus.
+///
+/// Wrong answer: the keys kept by the page left until the pan is half
+/// way to the page gone to, which reads, and keeps the focus on, a page
+/// off the carousel, while the page between shows (ruled out by every
+/// frame: the page read on show). Another: handing the focus to each
+/// page passed on the way (ruled out by `keys[1]`'s target never
+/// focused).
+#[test]
+fn a_jump_past_a_page_reads_the_page_on_show() {
+    let mut app = read_app();
+    let k = read_keyed(&mut app);
+    for target in [k.keys[1], k.keys[2]] {
+        app.world_mut().entity_mut(target).insert(CarouselFocus);
+    }
+    focus(&mut app, k.keys[0]);
+    app.update();
+    let mut seen = vec![the_one_read(&app, &k)];
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 2;
+    for _ in 0..60 {
+        app.update();
+        seen.push(the_one_read(&app, &k));
+        let focused = focused(&app);
+        assert_ne!(focused, Some(k.keys[1]), "the target passed on the way");
+        assert!(focused.is_none_or(|f| shows(&app, f)), "focus on show");
+    }
+    seen.dedup();
+    assert_eq!(seen, [0, 1, 2]);
+    assert_eq!(focused(&app), Some(k.keys[2]));
+}
+
 /// The carousel puts back, as a page takes the keys, what each node on
 /// it would be to screen readers without the carousel: a node the game
 /// hid stays hidden, as does a decoration; one the game showed, or gave

@@ -202,8 +202,12 @@ as a public holder taken off by hand left the node locked for good.
   covers whatever comes there later, popups included, and a carousel on
   such a page. It never touches a `TabGroup`. The page with the keys is
   the committed page once the pan is half way to it, and until then the
-  page it is leaving: the keys go with the focus, so the focused node is
-  never off them. A node is held exactly while it, or anything it is
+  page nearest the pan on the way there, from the page it is leaving: on
+  a slide of one page, the page it is leaving; on a jump past pages,
+  each page passed as it is the nearest the pan, never a page gone off
+  the carousel while one on the way shows. The keys go with the focus,
+  so the focused node is never off them: the focus is let go as its page
+  hands them on, and only the committed page's `CarouselFocus` takes it. A node is held exactly while it, or anything it is
   under, is a page marked `Parked`. `hold_where_parked` applies that rule
   to a subtree whenever a page is parked or given the keys; whenever a
   node is spawned or moved onto or off a parked page, as a child or a

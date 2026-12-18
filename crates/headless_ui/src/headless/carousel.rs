@@ -62,12 +62,13 @@ const STILL_PAGES: f32 = 5e-2;
 ///   pans. A page fully off it is hidden; one sliding in or out, other
 ///   than the committed page, is shielded from taps (a drag on it still
 ///   pans). Only the page with the focus is on the keys and read by
-///   screen readers, the others out of the tab order, off the arrows and
-///   hidden from screen readers, whatever tab groups are on them or in
-///   them, though one sliding in or out shows: the committed page once
-///   the pan is half way to it, and until then the page it is leaving. The game spawns the pages,
-///   all at once or only those near the pan, and may rebuild them at any
-///   time.
+///   screen readers: the committed page once the pan is half way to it,
+///   and until then the page nearest the pan on the way there, from the
+///   page it is leaving. The others are out of the tab order, off the
+///   arrows and hidden from screen readers, whatever tab groups are on
+///   them or in them, even while one slides in or out on show. The game
+///   spawns the pages, all at once or only those near the pan, and may
+///   rebuild them at any time.
 ///   Clip the carousel (`overflow: Overflow::clip_x()`) if pages should
 ///   not show past its sides.
 /// - **The finger**: a [`PageSwipe`] on the carousel, or on an ancestor to
@@ -89,7 +90,9 @@ const STILL_PAGES: f32 = 5e-2;
 /// - **Focus**: the focus and the keys go with a page committed once the
 ///   pan is half way to it (more than half of it on show). A
 ///   [`CarouselFocus`] on it takes the focus then, and as it is spawned
-///   on a page with the keys. Until then the focus stays where it was.
+///   on a page with the keys. Until then the focus stays where it was,
+///   while its page is the nearest the pan: on a jump past pages, each
+///   takes the keys in turn as the pan passes it, but not the focus.
 ///   Focus on a page off the keys is let go: as the page hands the keys
 ///   on, and however the focus comes there (Bevy's `AutoFocus`, the
 ///   game), a carousel nested on the page included.
@@ -128,9 +131,9 @@ pub struct Carousel {
     /// Where the pan was when the finger took it, plus the drag that took
     /// it there: the pan is this, less the drag (before the edges resist).
     grabbed: Option<f32>,
-    /// The committed page the focus and the keys last went with, for
-    /// them to follow the next once the pan is half way to it.
-    committed: Option<usize>,
+    /// The page with the keys, for them to go on as the pan goes to the
+    /// committed page ([`keys_on_the_way`]).
+    keyed: Option<usize>,
 }
 
 impl Carousel {
@@ -283,7 +286,8 @@ pub(super) fn release_target(pan: f32, dx: f32, vx: f32, page: usize, last: usiz
 /// `UiTransform`'s translation and its `Visibility` to the carousel.
 ///
 /// While the page is off the keys (any page but the committed one, once
-/// the pan is half way to it, and until then the page it is leaving),
+/// the pan is half way to it, and until then the page nearest the pan on
+/// the way there),
 /// the carousel holds the [`TabIndex`] and the
 /// [`AutoDirectionalNavigation`] off each node on it, the page included,
 /// whenever it comes there, so that neither Tab nor the arrows reach it;
@@ -382,10 +386,11 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(release_orphan)
         .add_observer(release_disowned)
         .add_systems(PreUpdate, let_go_of_parked_focus.in_set(UiPhase::Ready))
-        // The focus goes to a page the pan has just committed to.
+        // The keys go on as the pan moves, and the focus to a page the
+        // pan has just come half way to.
         .add_systems(
             Update,
-            (move_carousels, focus_committed)
+            (move_carousels, hand_on_the_keys)
                 .chain()
                 .in_set(UiPhase::Behaviour),
         )
@@ -639,10 +644,10 @@ fn pages_of<'a>(
 }
 
 /// The page of `carousel` that has the keys and the focus: the
-/// committed page once the pan is half way to it, and until then the one
-/// before.
+/// committed page once the pan is half way to it, and until then the
+/// page nearest the pan on the way there ([`keys_on_the_way`]).
 fn keyed_page(carousel: &Carousel, pager: &Pager) -> usize {
-    carousel.committed.unwrap_or(pager.page)
+    carousel.keyed.unwrap_or(pager.page)
 }
 
 /// Whether every page `entity` is on is its carousel's keyed page.
@@ -660,11 +665,29 @@ fn on_keyed_pages(
     })
 }
 
-/// Hands the keys and the focus to a page committed once the pan is half
-/// way to it: the focus goes to the [`CarouselFocus`] on it, on keyed
-/// pages only, so that one on a carousel nested on the page is found
-/// too. One spawned on keyed pages takes the focus as it comes.
-fn focus_committed(
+/// The page the keys go with, on the way from `keyed`, the page that has
+/// them, to `page`, the committed one, with the pan at `pan`: the page
+/// nearest the pan, more than half on show, of those from one to the
+/// other. Short of half way from `keyed`, it keeps them, the pan behind
+/// it or past the edge included; from half way to `page`, that has them.
+fn keys_on_the_way(keyed: usize, page: usize, pan: f32) -> usize {
+    if (pan - page as f32).abs() <= 0.5 {
+        return page;
+    }
+    // Behind the first page, the pan rounds to it.
+    let nearest = pan.round() as usize;
+    nearest.clamp(keyed.min(page), keyed.max(page))
+}
+
+/// Hands the keys on as the pan goes to the committed page, each page on
+/// the way taking them as it is the nearest the pan
+/// ([`keys_on_the_way`]), and the focus to the committed page as it takes
+/// them, once the pan is half way to it: the focus goes to the
+/// [`CarouselFocus`] on it, on keyed pages only, so that one on a
+/// carousel nested on the page is found too. A page passed on the way
+/// takes the keys and not the focus. One spawned on keyed pages takes the
+/// focus as it comes.
+fn hand_on_the_keys(
     mut carousels: Query<(Entity, &mut Carousel, &Pager)>,
     (pages, parents, tree): (Query<&CarouselPage>, Query<&ChildOf>, UiTree),
     targets: Query<Entity, With<CarouselFocus>>,
@@ -673,20 +696,19 @@ fn focus_committed(
 ) {
     let mut handed = Vec::new();
     for (entity, mut carousel, pager) in &mut carousels {
-        if carousel.committed == Some(pager.page) {
+        let Some(keyed) = carousel.keyed else {
+            // Spawned, the pan is on the page already, and its targets
+            // are new too, focused below.
+            carousel.keyed = Some(pager.page);
+            continue;
+        };
+        let next = keys_on_the_way(keyed, pager.page, carousel.pan);
+        if next == keyed {
             continue;
         }
-        let first = carousel.committed.is_none();
-        // The keys and the focus go with a page once it is the nearest
-        // the pan, more than half on show: not while it is still mostly
-        // off the carousel. Cut, or spawned, the pan is on it already.
-        if !first && (carousel.pan - pager.page as f32).abs() > 0.5 {
-            continue;
-        }
-        carousel.committed = Some(pager.page);
-        // Spawned: its targets are new too, and focused below.
-        if !first {
-            handed.push((pager.page, entity));
+        carousel.keyed = Some(next);
+        if next == pager.page {
+            handed.push((next, entity));
         }
     }
     let Some(focus) = focus.as_mut() else {
@@ -710,8 +732,8 @@ fn focus_committed(
     }
 }
 
-/// Lets go of the focus on a node off the keys, on a page that isn't
-/// committed: as its page stops being committed, and however it is put
+/// Lets go of the focus on a node off the keys, on a page that doesn't
+/// have them: as its page hands them on, and however it is put
 /// there (Bevy's `AutoFocus`, the game). In `PostUpdate`, after the pages
 /// are placed and before Bevy sends the frame's focus events and the
 /// rings are drawn, and in `PreUpdate`, before keys are sent to what has
