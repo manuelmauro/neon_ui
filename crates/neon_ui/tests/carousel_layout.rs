@@ -874,3 +874,70 @@ fn focus_in_a_carousel_on_a_page_goes_with_the_outer_page() {
         assert_eq!(focused(&app), targeted.then_some(target), "{targeted}");
     }
 }
+
+/// A popup of a node on a page sliding out is on the page, as it is
+/// under a fade: what is in it is out of the tab order and off the
+/// arrows, though it is a UI root of its own, in a tab group the game
+/// gave it; and focus in it is let go.
+///
+/// Wrong answer: going by `ChildOf` alone, which stops at the popup.
+/// Ruled out by: the popup's key, in its group of order 30, passed by.
+#[test]
+fn a_popup_of_a_page_sliding_out_is_off_the_keys() {
+    use neon_ui::popup::PopupOf;
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    let world = app.world_mut();
+    let popup = world
+        .spawn((Node::default(), TabGroup::new(30), PopupOf(k.keys[0])))
+        .id();
+    let option = key(world, popup);
+    app.update();
+    assert_eq!(
+        tab_cycle(&mut app, k.after),
+        [option, k.before, k.keys[0]].map(Some),
+        "committed: its popup is in the tab order"
+    );
+    focus(&mut app, option);
+    app.update();
+    toward_page_1(&mut app, k.carousel);
+    assert_eq!(focused(&app), None, "let go");
+    let held = app.world().entity(option);
+    assert!(!held.contains::<TabIndex>() && !held.contains::<AutoDirectionalNavigation>());
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[1], k.after, k.before].map(Some)
+    );
+}
+
+/// A popup goes on and off a page off the keys as it goes under and out
+/// from under the page: given a parent elsewhere, it is under that
+/// parent and on the keys; losing it, it is under its owner, off them;
+/// no longer anyone's popup, it is on them again.
+///
+/// Wrong answers: going by where the popup was when the page went off
+/// the keys, and missing the moves that change what it is under without
+/// a `ChildOf` put on. Ruled out by: the popup's key after each move.
+#[test]
+fn a_popup_moved_onto_and_off_a_page_off_the_keys_follows_it() {
+    use neon_ui::popup::PopupOf;
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    toward_page_1(&mut app, k.carousel);
+    let world = app.world_mut();
+    let popup = world
+        .spawn((Node::default(), PopupOf(k.keys[0]), ChildOf(k.after_group)))
+        .id();
+    let option = key(world, popup);
+    let on_keys = |app: &mut App| {
+        app.world_mut().flush();
+        app.world().get::<TabIndex>(option) == Some(&TabIndex(0))
+    };
+    assert!(on_keys(&mut app), "under its parent, on the keys");
+    app.world_mut().entity_mut(popup).remove::<ChildOf>();
+    assert!(!on_keys(&mut app), "under its owner, off them");
+    app.world_mut().entity_mut(popup).remove::<PopupOf>();
+    assert!(on_keys(&mut app), "no one's, on them");
+    app.world_mut().entity_mut(popup).insert(PopupOf(k.keys[0]));
+    assert!(!on_keys(&mut app), "its owner's again, off them");
+}
