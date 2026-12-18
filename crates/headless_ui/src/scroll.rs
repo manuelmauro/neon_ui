@@ -30,7 +30,7 @@ use bevy::{
 };
 
 use crate::{
-    hold::{self, Holding, Kept},
+    hold::{self, Holder},
     interaction::TouchPress,
     overscroll::{Edge, Overscroll},
 };
@@ -171,35 +171,30 @@ pub struct TapToActivate;
 /// (`InteractionDisabled`) until the drag ends, so the release doesn't
 /// activate it, but still looking enabled.
 ///
-/// The kit's own, put on and taken off only by the scroll and the swipe.
-/// The lock is held by the rule of [`crate::hold`], shared with whoever
-/// else locks the control: the game, or a part of the kit (a stepper's
-/// key at its end, a locked choice). Its lock or unlock during the hold
-/// is the control's once the hold lets go, and the control looks disabled
-/// meanwhile only if it would be locked without the hold.
+/// The kit's own, put on only by the scroll and the swipe, and with no
+/// state. The lock is held by the rule of [`crate::hold`], shared with
+/// whoever else locks the control: the game, or a part of the kit (a
+/// stepper's key at its end, a locked choice). Its lock or unlock during
+/// the hold is the control's once the hold lets go, and the control looks
+/// disabled meanwhile only if it would be locked without the hold. Taken
+/// off by anyone, it lets go.
 #[derive(Component, Debug)]
+#[component(on_remove = hold::released::<Self>)]
 pub struct HeldByScroll(());
 
-impl Holding for HeldByScroll {
-    fn seize(node: &mut EntityWorldMut) -> Self {
-        Kept::<InteractionDisabled>::seize(node);
-        HeldByScroll(())
-    }
-
-    fn put_back(self, node: &mut EntityWorldMut) {
-        Kept::<InteractionDisabled>::put_back(node);
-    }
+impl Holder for HeldByScroll {
+    type Holds = InteractionDisabled;
 }
 
 /// Holds off `control`, the target of a gesture a scroll or swipe took:
 /// its release must not activate it.
-pub(crate) fn hold(mut control: EntityWorldMut) {
+pub(crate) fn hold_control(mut control: EntityWorldMut) {
     control.remove::<Pressed>();
-    hold::hold::<HeldByScroll>(&mut control);
+    hold::hold_with(&mut control, |_| HeldByScroll(()));
 }
 
 /// Lets go of a held control.
-pub(crate) fn release(mut control: EntityWorldMut) {
+pub(crate) fn release_control(mut control: EntityWorldMut) {
     hold::let_go::<HeldByScroll>(&mut control);
 }
 
@@ -279,7 +274,7 @@ fn drag_scroll(
         if state.held.is_none()
             && let Some(control) = control_of(drag.original_event_target(), &parents, &controls)
         {
-            commands.entity(control).queue_silenced(hold);
+            commands.entity(control).queue_silenced(hold_control);
             state.held = Some(control);
         }
     }
@@ -340,7 +335,7 @@ fn end_drags(
             };
             overscroll.release();
             if let Some(control) = state.held.take() {
-                commands.entity(control).queue_silenced(release);
+                commands.entity(control).queue_silenced(release_control);
             }
             *state = ScrollDrag { fling, ..default() };
         }
@@ -373,7 +368,7 @@ pub(crate) fn forget_lost_drags(
         }
         overscroll.release();
         if let Some(control) = state.held.take() {
-            commands.entity(control).queue_silenced(release);
+            commands.entity(control).queue_silenced(release_control);
         }
         *state = ScrollDrag {
             fling: state.fling,
@@ -421,7 +416,7 @@ fn catch_flings(
         if let Some(control) = control_of(press.entity, &parents, &controls)
             && let Ok(mut state) = scrolls.get_mut(scroll)
         {
-            commands.entity(control).queue_silenced(hold);
+            commands.entity(control).queue_silenced(hold_control);
             state.held = Some(control);
         }
     }
@@ -445,7 +440,7 @@ fn let_go_caught(
                 continue;
             }
             if let Some(control) = state.held.take() {
-                commands.entity(control).queue_silenced(release);
+                commands.entity(control).queue_silenced(release_control);
             }
         }
     }
@@ -600,7 +595,7 @@ impl Plugin for ScrollPlugin {
                 ),
             )
             .add_systems(Update, fling.in_set(UiPhase::Behaviour));
-        hold::keep_on::<InteractionDisabled>(app);
+        hold::register::<HeldByScroll>(app);
     }
 }
 
@@ -808,7 +803,7 @@ mod tests {
         end_touch(&mut app, 7);
         assert_eq!(app.world().resource::<Activated>().0, 1, "released");
 
-        hold(app.world_mut().entity_mut(button));
+        hold_control(app.world_mut().entity_mut(button));
         app.world_mut()
             .entity_mut(button)
             .insert((Pressed, TouchPress(8)));
@@ -1449,7 +1444,7 @@ mod tests {
             }
             app.update();
         };
-        hold(app.world_mut().entity_mut(button));
+        hold_control(app.world_mut().entity_mut(button));
         app.update();
         assert_eq!(state(&app), VisualState::Idle, "held");
         lock(&mut app, true);
@@ -1464,7 +1459,7 @@ mod tests {
         lock(&mut app, false);
         assert_eq!(state(&app), VisualState::Disabled, "still at its end");
 
-        super::release(app.world_mut().entity_mut(button));
+        release_control(app.world_mut().entity_mut(button));
         app.update();
         assert_eq!(state(&app), VisualState::Disabled, "let go of: at its end");
         app.world_mut().get_mut::<Stepper>(stepper).unwrap().value = 1;
@@ -1723,5 +1718,35 @@ mod tests {
         );
         assert!(!app.world().entity(button).contains::<HeldByScroll>());
         assert_eq!(fling_speed(&app, scroll), 0.0);
+    }
+
+    /// A scroll's hold taken off the control by anyone, not only by the
+    /// scroll as the drag ends, lets go of it: its lock goes with it, and
+    /// the game's own lock and unlock after are the control's.
+    ///
+    /// Wrong answers: a count of the holders that only a let go brings
+    /// down (ruled out by the lock gone with the holder), and one brought
+    /// down without the lock put back (ruled out by the game's unlock,
+    /// sticking after its lock).
+    #[test]
+    fn a_hold_taken_off_by_anyone_lets_go() {
+        let mut app = app();
+        let button = button(&mut app);
+        hold_control(app.world_mut().entity_mut(button));
+        app.update();
+        assert!(app.world().entity(button).contains::<InteractionDisabled>());
+        app.world_mut().entity_mut(button).remove::<HeldByScroll>();
+        app.update();
+        let locked = |app: &App| app.world().entity(button).contains::<InteractionDisabled>();
+        assert!(!locked(&app), "let go of with its holder");
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert!(!locked(&app), "the game's unlock sticks");
     }
 }

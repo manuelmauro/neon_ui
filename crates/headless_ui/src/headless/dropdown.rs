@@ -15,7 +15,7 @@ use bevy::{
 
 use crate::{
     anim::Faded,
-    hold::{self, Holding, Kept},
+    hold::{self, Holder},
     popup::{PopupOf, Popups, UiTree},
     safe_area::SafeAreaRoot,
 };
@@ -92,18 +92,12 @@ pub struct Dropdown {
 }
 
 /// A dropdown whose [`Dropdown::disabled`] is set: held locked.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Default)]
+#[component(on_remove = hold::released::<Self>)]
 pub(crate) struct LockedDropdown;
 
-impl Holding for LockedDropdown {
-    fn seize(node: &mut EntityWorldMut) -> Self {
-        Kept::<InteractionDisabled>::seize(node);
-        LockedDropdown
-    }
-
-    fn put_back(self, node: &mut EntityWorldMut) {
-        Kept::<InteractionDisabled>::put_back(node);
-    }
+impl Holder for LockedDropdown {
+    type Holds = InteractionDisabled;
 }
 
 /// Locks each new or changed dropdown that is `disabled`, and lets go of
@@ -1065,6 +1059,7 @@ fn scroll_into_view(
 /// placed, then focused options scrolled into view, before layout, from
 /// where the last layout put the dropdowns and their popups.
 pub(super) fn plugin(app: &mut App) {
+    hold::register::<LockedDropdown>(app);
     app.add_plugins(crate::popup::PopupPlugin)
         .register_type::<Dropdown>()
         .register_type::<DropdownLayer>()

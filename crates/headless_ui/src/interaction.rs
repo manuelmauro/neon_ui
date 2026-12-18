@@ -12,7 +12,10 @@
 //!   would otherwise leave a button pressed for good.
 
 use bevy::{
-    ecs::entity::{EntityHashMap, EntityHashSet},
+    ecs::{
+        component::ComponentIdFor,
+        entity::{EntityHashMap, EntityHashSet},
+    },
     input::touch::{TouchInput, TouchPhase},
     input_focus::{InputFocus, InputFocusVisible, tab_navigation::TabIndex},
     picking::{
@@ -28,7 +31,7 @@ use bevy::{
 
 use crate::{
     focus::FocusIndicator,
-    hold::{self, At, HeldAt, Holding, Kept},
+    hold::{self, Held, HeldAs, Holdable, Holder},
     scroll::HeldByScroll,
 };
 
@@ -164,8 +167,7 @@ type StateQuery<'w> = (
     Has<Pressed>,
     Option<&'w PressedBy>,
     Has<InteractionDisabled>,
-    Has<HeldByScroll>,
-    Option<&'w Kept<InteractionDisabled>>,
+    Option<&'w Held<InteractionDisabled>>,
 );
 
 /// Works out every widget's [`VisualState`].
@@ -173,12 +175,13 @@ pub(crate) fn update_visual_states(
     mut widgets: Query<StateQuery>,
     (focus, focus_visible): (Res<InputFocus>, Res<InputFocusVisible>),
     (hover_map, parents, mouse): Pointers,
+    scroll: ComponentIdFor<HeldByScroll>,
     mut commands: Commands,
 ) {
     let focused = focus.get().filter(|_| focus_visible.0);
     let touched = under_touches(hover_map.as_deref(), &parents);
     let mouse_down = mouse.is_some_and(|mouse| mouse.pressed(MouseButton::Left));
-    for (entity, mut state, hovered, pressed, pressed_by, disabled, held, kept) in &mut widgets {
+    for (entity, mut state, hovered, pressed, pressed_by, locked, held) in &mut widgets {
         let mouse_over = hovered.is_some_and(|h| h.get());
         let fingers = touched.get(&entity).map(Vec::as_slice).unwrap_or_default();
         let by = match (pressed, pressed_by) {
@@ -202,40 +205,38 @@ pub(crate) fn update_visual_states(
             by.is_some_and(|by| by.is_none_or(|pointer| on_widget(pointer, mouse_over, fingers)));
         // Keyboard focus looks like hover, so the keyboard user sees where they are.
         let hovered = mouse_over || focused == Some(entity);
-        // A control a scroll holds off is disabled only to refuse the
-        // release: it looks disabled only if it would be without the hold.
-        let disabled = disabled && (!held || kept.is_none_or(Kept::without_one));
+        let disabled = looks_disabled(locked, held, scroll.get());
         state.set_if_neq(VisualState::of(disabled, pressed, hovered));
     }
 }
 
-/// An interactive widget that looks disabled: its cursor, held at "not
+/// Whether a widget looks disabled: locked, unless only a scroll holds
+/// it locked (`scroll`, [`HeldByScroll`]'s id), which it does only to
+/// refuse the release: then only if it would be locked without the hold.
+fn looks_disabled(
+    locked: bool,
+    held: Option<&Held<InteractionDisabled>>,
+    scroll: bevy::ecs::component::ComponentId,
+) -> bool {
+    held.map_or(locked, |held| held.has_without(scroll))
+}
+
+/// An interactive widget that looks disabled: its cursor is held at "not
 /// allowed".
-#[derive(Component, Debug)]
-pub(crate) struct LooksDisabled {
-    cursor: At<EntityCursor>,
+#[derive(Component, Debug, Default)]
+#[component(on_remove = hold::released::<Self>)]
+pub(crate) struct LooksDisabled;
+
+impl Holder for LooksDisabled {
+    type Holds = EntityCursor;
 }
 
-impl Holding for LooksDisabled {
-    fn seize(node: &mut EntityWorldMut) -> Self {
-        LooksDisabled {
-            cursor: At::seize(node),
-        }
-    }
+/// The cursor on a widget: "not allowed" while it looks disabled.
+impl Holdable for EntityCursor {
+    const HELD: HeldAs<Self> = HeldAs::At(EntityCursor::System(SystemCursorIcon::NotAllowed));
 
-    fn put_back(self, node: &mut EntityWorldMut) {
-        self.cursor.put_back(node);
-    }
-}
-
-/// The cursor on a widget: "not allowed" while it looks disabled, held
-/// by that look alone.
-impl HeldAt for EntityCursor {
-    const HELD: Self = EntityCursor::System(SystemCursorIcon::NotAllowed);
-    type By = LooksDisabled;
-
-    fn record(by: &mut LooksDisabled) -> &mut At<Self> {
-        &mut by.cursor
+    fn same(&self, other: &Self) -> bool {
+        self == other
     }
 }
 

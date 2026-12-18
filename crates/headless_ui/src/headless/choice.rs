@@ -7,7 +7,7 @@ use bevy::{
     ui_widgets::{RadioGroup, ValueChange},
 };
 
-use crate::hold::{self, Holding, Kept};
+use crate::hold::{self, Holder};
 
 /// Which of its options a choice has chosen. Put it with a `RadioGroup`
 /// whose children are `RadioButton`s marked [`ChoiceOption`]s: the chosen
@@ -75,18 +75,12 @@ pub(super) fn choose(
 }
 
 /// An option of a locked choice: held locked.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Default)]
+#[component(on_remove = hold::released::<Self>)]
 pub(crate) struct OfALockedChoice;
 
-impl Holding for OfALockedChoice {
-    fn seize(node: &mut EntityWorldMut) -> Self {
-        Kept::<InteractionDisabled>::seize(node);
-        OfALockedChoice
-    }
-
-    fn put_back(self, node: &mut EntityWorldMut) {
-        Kept::<InteractionDisabled>::put_back(node);
-    }
+impl Holder for OfALockedChoice {
+    type Holds = InteractionDisabled;
 }
 
 /// Checks the chosen option of every new or changed choice, and locks or

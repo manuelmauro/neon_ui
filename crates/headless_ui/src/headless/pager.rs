@@ -10,9 +10,9 @@ use bevy::{
 
 use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
-    hold::{self, Holding, Kept},
+    hold::{self, Holder},
     overscroll::{Edge, Overscroll},
-    scroll::{Controls, DRAG_SLOP, control_of, hold, path, release},
+    scroll::{Controls, DRAG_SLOP, control_of, hold_control, path, release_control},
 };
 
 /// A page among `pages`, for a list too long for one screen, turned by the
@@ -81,18 +81,12 @@ fn turn(entity: Entity, step: PagerStep, pagers: &mut Query<&mut Pager>, command
 }
 
 /// A pager's step with nowhere to turn: held locked.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Default)]
+#[component(on_remove = hold::released::<Self>)]
 pub(crate) struct NowhereToTurn;
 
-impl Holding for NowhereToTurn {
-    fn seize(node: &mut EntityWorldMut) -> Self {
-        Kept::<InteractionDisabled>::seize(node);
-        NowhereToTurn
-    }
-
-    fn put_back(self, node: &mut EntityWorldMut) {
-        Kept::<InteractionDisabled>::put_back(node);
-    }
+impl Holder for NowhereToTurn {
+    type Holds = InteractionDisabled;
 }
 
 /// Locks each step of a new or changed pager that has nowhere to turn,
@@ -383,7 +377,7 @@ pub(super) fn swipe_pages(
         if swipe.sideways == Some(true) {
             swipe.taken = swipe.travelled.x;
             if let Some(control) = control_of(drag.original_event_target(), &parents, &controls) {
-                commands.entity(control).queue_silenced(hold);
+                commands.entity(control).queue_silenced(hold_control);
                 swipe.held = Some(control);
             }
         }
@@ -427,7 +421,7 @@ pub(super) fn forget_lost_swipes(
         }
         overscroll.release();
         if let Some(control) = std::mem::take(&mut *swipe).held {
-            commands.entity(control).queue_silenced(release);
+            commands.entity(control).queue_silenced(release_control);
         }
     }
 }
@@ -461,7 +455,7 @@ pub(super) fn end_swipes(
             overscroll.release();
             let ended = std::mem::take(&mut *swipe);
             if let Some(control) = ended.held {
-                commands.entity(control).queue_silenced(release);
+                commands.entity(control).queue_silenced(release_control);
             }
             if ended.sideways != Some(true) {
                 continue;

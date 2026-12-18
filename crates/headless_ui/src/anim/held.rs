@@ -7,21 +7,14 @@ use bevy::{a11y::AccessibilityNode, picking::Pickable, prelude::*};
 
 use super::Faded;
 use crate::a11y::Decoration;
-use crate::hold::{At, HeldAt, HoldsKeys, Keys};
+use crate::hold::{HeldAs, Holdable};
 
-/// How a node takes the pointer: off it, held by the fade alone.
-impl HeldAt for Pickable {
-    const HELD: Self = Pickable::IGNORE;
-    type By = Faded;
+/// How a node takes the pointer: off it, held by a fade.
+impl Holdable for Pickable {
+    const HELD: HeldAs<Self> = HeldAs::At(Pickable::IGNORE);
 
-    fn record(by: &mut Faded) -> &mut At<Self> {
-        &mut by.pickable
-    }
-}
-
-impl HoldsKeys for Faded {
-    fn keys(&mut self) -> &mut Keys {
-        &mut self.keys
+    fn same(&self, other: &Self) -> bool {
+        self == other
     }
 }
 

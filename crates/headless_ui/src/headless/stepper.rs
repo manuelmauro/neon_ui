@@ -7,7 +7,7 @@ use bevy::{
 };
 
 use super::ancestor_with;
-use crate::hold::{self, Holding, Kept};
+use crate::hold::{self, Holder};
 
 /// A whole number kept within `min..=max`, such as a level, stepped by the
 /// [`StepperKey`] buttons among its descendants.
@@ -98,18 +98,12 @@ pub(super) fn step_stepper(
 }
 
 /// A stepper's key at its end of the range: held locked.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Default)]
+#[component(on_remove = hold::released::<Self>)]
 pub(crate) struct AtItsEnd;
 
-impl Holding for AtItsEnd {
-    fn seize(node: &mut EntityWorldMut) -> Self {
-        Kept::<InteractionDisabled>::seize(node);
-        AtItsEnd
-    }
-
-    fn put_back(self, node: &mut EntityWorldMut) {
-        Kept::<InteractionDisabled>::put_back(node);
-    }
+impl Holder for AtItsEnd {
+    type Holds = InteractionDisabled;
 }
 
 /// Locks each new or changed stepper's keys at their end of the range,
