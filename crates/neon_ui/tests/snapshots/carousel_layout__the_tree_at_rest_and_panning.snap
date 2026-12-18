@@ -18,10 +18,10 @@ Carousel page 0 of 3 @ (50, 0) 300x160
 Carousel page 1 of 3 @ (50, 0) 300x160
   CarouselPage(0) @ (-40, 0) 300x160
     CarouselShield @ (-40, 0) 300x160: takes taps
-    Node @ (-40, 0) 0x100
+    Node @ (-40, 0) 0x100: in the tab order
   CarouselPage(1) @ (260, 0) 300x160
     CarouselShield @ (260, 0) 300x160: lets taps through
-    Node @ (260, 0) 0x160: in the tab order, focus target
+    Node @ (260, 0) 0x160: focus target
   CarouselPage(2) @ (560, 0) 300x160: hidden
     CarouselShield @ (560, 0) 300x160: lets taps through
     Node @ (560, 0) 0x40

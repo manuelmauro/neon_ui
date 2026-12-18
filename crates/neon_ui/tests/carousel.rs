@@ -344,8 +344,9 @@ fn past_the_ends_it_resists_and_lights_the_edge() {
 
 /// Only the committed page takes input: the others are hidden off the
 /// carousel, and while they slide, shielded and out of the tab order;
-/// committed, a page's button is back in it. The carousel leaves the
-/// pages' own tab groups alone.
+/// committed, a page's button is back in it once the pan is half way to
+/// it, where the focus goes too. The carousel leaves the pages' own tab
+/// groups alone.
 #[test]
 fn only_the_committed_page_takes_input() {
     let mut app = app();
@@ -358,7 +359,9 @@ fn only_the_committed_page_takes_input() {
     assert!(!takes_input(&mut app, carousel, 1), "but taking nothing");
     lift(&mut app, on);
     app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
-    frames(&mut app, 2);
+    while pan(&app, carousel) <= 0.5 {
+        app.update();
+    }
     assert!(takes_input(&mut app, carousel, 1));
     assert!(!takes_input(&mut app, carousel, 0));
     assert!(placed(&mut app, carousel, 0).1, "while it slides out");

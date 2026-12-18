@@ -118,7 +118,7 @@ fn the_pages_lie_side_by_side_along_the_pan() {
 /// The carousel's tree, one entity a line, indented by depth: what it is,
 /// where layout put it, and what the carousel made of it (shown, taking
 /// taps, in the tab order: each page's content has a tab index, which the
-/// carousel holds off it while the page isn't committed). No entity ids,
+/// carousel holds off it while the page is off the keys). No entity ids,
 /// so it reads the same each run.
 fn tree(app: &App, carousel: Entity) -> String {
     support::tree(app, carousel, &|app, e| {
@@ -162,7 +162,8 @@ fn tree(app: &App, carousel: Entity) -> String {
 }
 
 /// The carousel's tree at rest on its first page, and on its way to the
-/// second: where each page lies, which shows, and which takes input.
+/// second, not yet half way: where each page lies, which shows, and which
+/// takes input. The second takes taps, and the first still has the keys.
 #[test]
 fn the_tree_at_rest_and_panning() {
     let mut app = app();
@@ -233,14 +234,17 @@ fn shield(app: &App, page: Entity) -> Entity {
         .unwrap()
 }
 
-/// Sets `carousel` on its way to page 1, the first page still showing.
+/// Sets `carousel` on its way to page 1, past half way, where the keys
+/// and the focus go to it, the first page still showing.
 fn toward_page_1(app: &mut App, carousel: Entity) {
     app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
-    for _ in 0..6 {
+    let pan = |app: &App| app.world().get::<Carousel>(carousel).unwrap().pan();
+    while pan(app) <= 0.5 {
         app.update();
     }
-    let pan = app.world().get::<Carousel>(carousel).unwrap().pan();
-    assert!(pan > 0.2 && pan < 0.8, "on its way: {pan}");
+    // The keys are handed over in the frame after the pan passes half way.
+    app.update();
+    assert!(pan(app) < 0.8, "on its way: {}", pan(app));
 }
 
 /// A press on the page sliding out while the carousel settles on another,
@@ -756,4 +760,117 @@ fn a_tab_list_on_a_page_committed_late_selects_its_tab() {
         tabs.map(|tab| world.entity(tab).contains::<Selected>()),
         [false, true]
     );
+}
+
+/// Where the arrows go from `from` toward `octant`: what has focus after.
+fn arrow(app: &mut App, from: Entity, octant: CompassOctant) -> Option<Entity> {
+    focus(app, from);
+    app.update();
+    app.world_mut()
+        .run_system_once(move |mut arrows: AutoDirectionalNavigator| {
+            let _ = arrows.navigate(octant);
+        })
+        .unwrap();
+    focused(app)
+}
+
+/// The keys go with the focus: the page going away keeps them, and the
+/// focus, until the pan is half way to the next page, and hands both
+/// over then. Tab from its focused key goes on from there, the arrows
+/// leave it, and the next page's key is off them until the hand-over;
+/// then the focus is let go, that page having no focus target.
+///
+/// Wrong answer: taking the page going away off the keys as soon as the
+/// next page is committed, the focus left on its key until half way: Tab
+/// from there goes to the start of the order (`before`) and the arrows
+/// find nothing. Ruled out by: Tab and East from the key, with the pan
+/// still mostly on its page.
+#[test]
+fn the_keys_go_with_the_focus_at_half_way() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 1;
+    app.update();
+    focus(&mut app, k.keys[0]);
+    tap(&mut app, KeyCode::Tab, Key::Tab);
+    assert_eq!(focused(&app), Some(k.after), "Tab goes on from the key");
+    assert_eq!(
+        arrow(&mut app, k.keys[0], CompassOctant::East),
+        Some(k.before),
+        "the arrows leave it"
+    );
+    let pan = app.world().get::<Carousel>(k.carousel).unwrap().pan();
+    assert!(pan < 0.5, "mostly on the first page: {pan}");
+    assert_eq!(app.world().get::<TabIndex>(k.keys[1]), None);
+    focus(&mut app, k.keys[0]);
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(focused(&app), None, "let go at the hand-over");
+    assert_eq!(app.world().get::<TabIndex>(k.keys[0]), None);
+    assert_eq!(app.world().get::<TabIndex>(k.keys[1]), Some(&TabIndex(0)));
+}
+
+/// Focus put on a node of a page that isn't committed is let go, however
+/// it comes there: by `AutoFocus` as the node is spawned, or by the game.
+///
+/// Wrong answer: guarding only the carousel's own `CarouselFocus`. Ruled
+/// out by: Bevy's `AutoFocus`, which takes the focus as it is added.
+#[test]
+fn focus_put_on_a_page_that_isnt_committed_is_let_go() {
+    for auto in [true, false] {
+        let mut app = keys_app();
+        let k = keyed(&mut app);
+        let world = app.world_mut();
+        let node = key(world, k.pages[2]);
+        if auto {
+            world.entity_mut(node).insert(bevy::input_focus::AutoFocus);
+        } else {
+            focus(&mut app, node);
+        }
+        app.update();
+        assert_eq!(focused(&app), None, "auto: {auto}");
+    }
+}
+
+/// A carousel on a page of another: focus in it is let go as the outer
+/// page hands the keys over, and the focus target on its committed page
+/// takes the focus as the outer page it is on takes them.
+///
+/// Wrong answer: going by the nearest page alone, which is the inner
+/// carousel's, committed: focus stays on a key that no longer shows, and
+/// the target is never found. Ruled out by: the inner carousels resting
+/// on their committed pages throughout.
+#[test]
+fn focus_in_a_carousel_on_a_page_goes_with_the_outer_page() {
+    for targeted in [false, true] {
+        let mut app = keys_app();
+        let k = keyed(&mut app);
+        let world = app.world_mut();
+        let inner = |world: &mut World, page| {
+            let inner = world
+                .spawn((
+                    Carousel::default(),
+                    Pager { page: 0, pages: 2 },
+                    Node {
+                        width: px(200),
+                        ..default()
+                    },
+                    ChildOf(page),
+                ))
+                .id();
+            let page = world.spawn((CarouselPage(0), ChildOf(inner))).id();
+            world.spawn((CarouselPage(1), ChildOf(inner)));
+            key(world, page)
+        };
+        let leaving = inner(world, k.pages[0]);
+        let target = inner(world, k.pages[1]);
+        if targeted {
+            world.entity_mut(target).insert(CarouselFocus);
+        }
+        app.update();
+        focus(&mut app, leaving);
+        app.update();
+        app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 1;
+        ui_testkit::frames(&mut app, 60);
+        assert_eq!(focused(&app), targeted.then_some(target), "{targeted}");
+    }
 }
