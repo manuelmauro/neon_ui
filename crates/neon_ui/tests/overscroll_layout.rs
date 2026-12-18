@@ -5,16 +5,21 @@
 mod support;
 
 use bevy::{
-    camera::RenderTargetInfo,
+    camera::{NormalizedRenderTarget, RenderTarget, RenderTargetInfo},
     ecs::schedule::ScheduleBuildSettings,
+    picking::{
+        hover::HoverMap,
+        pointer::{Location, PointerId, PointerLocation},
+    },
     prelude::*,
     ui::{CalculatedClip, ComputedUiTargetCamera, UiGlobalTransform, UiStack, UiSystems},
+    window::PrimaryWindow,
 };
 use neon_ui::{
     NeonUiPlugin,
     containers::MODAL_Z,
     headless::DROPDOWN_Z,
-    overscroll::{Edge, EdgeGlow, Overscroll},
+    overscroll::{Edge, EdgeGlow, Overscroll, OverscrollGlow},
 };
 
 /// An app at scale 2 with an area 200 × 120 dp at (30, 50), held 80 dp past
@@ -79,12 +84,13 @@ fn a_glow_lands_on_the_edge_it_lights() {
     }
 }
 
-/// In an area too short or too narrow for two whole glows, those of
-/// opposite edges meet in the middle: 300 × 40 dp, or 40 × 200, at
-/// (60, 100) in physical pixels.
+/// An area shrunk while it glows, too short or too narrow for two whole
+/// glows, has those of opposite edges meet in the middle: 300 × 40 dp, or
+/// 40 × 200, at (60, 100) in physical pixels.
 ///
-/// Wrong answer: a glow as deep whatever the area, which would lie over
-/// the one across from it, or reach out of the area.
+/// Wrong answers: a glow as deep whatever the area, which would lie over
+/// the one across from it, or reach out of the area; and one sized to the
+/// area as the glow is made, which keeps the first size.
 #[test]
 fn opposite_glows_meet_in_the_middle_of_a_small_area() {
     for (edge, width, height, on_screen) in [
@@ -108,8 +114,9 @@ fn opposite_glows_meet_in_the_middle_of_a_small_area() {
             Rect::new(100.0, 100.0, 140.0, 500.0),
         ),
     ] {
-        let mut app = support::layout_app(400, 300, NeonUiPlugin);
-        spawn_area(&mut app, edge, area_node(width, height));
+        let (mut app, area) = pulled(edge);
+        let shrunk = area_node(width, height);
+        app.world_mut().entity_mut(area).insert(shrunk);
         app.update();
         assert_eq!(glows(&mut app), [on_screen], "{edge:?}");
     }
@@ -222,11 +229,13 @@ fn drawn_at(app: &App, entity: Entity) -> usize {
 }
 
 /// An area in a modal, or in a dropdown's popup, glows over that layer: over
-/// the area, over a row added to it after the glow, and under a layer above.
+/// the area, over a row added to it after the glow and raised high within
+/// it (`ZIndex(1000)`), and under a layer above.
 ///
 /// Wrong answers: a glow at a fixed height of its own, which goes under any
 /// layer higher than it; a glow drawn in the area's layer but in the order
-/// it was added, which a later row covers.
+/// it was added, which a later row covers; and one raised a little in its
+/// area, which a raised row, such as a sticky header, covers.
 #[test]
 fn a_glow_is_drawn_over_the_layer_its_area_is_in() {
     for z in [MODAL_Z, DROPDOWN_Z] {
@@ -242,7 +251,8 @@ fn a_glow_is_drawn_over_the_layer_its_area_is_in() {
             .spawn((Node::default(), GlobalZIndex(z + 1)))
             .id();
         app.update();
-        let row = app.world_mut().spawn((Node::default(), ChildOf(area))).id();
+        let row = (Node::default(), ZIndex(1000), ChildOf(area));
+        let row = app.world_mut().spawn(row).id();
         app.update();
 
         let glow = glow(&mut app);
@@ -294,34 +304,58 @@ fn a_glow_is_clipped_with_its_area() {
 }
 
 /// A scrolled area's glow stays on the area's edge, not on its content: the
-/// area scrolled to its end, 480 dp down 600, still glows at its bottom.
+/// area scrolled to its end, 480 dp down 600, still glows at its bottom;
+/// scrolled 600 dp along 800, at its right.
 ///
-/// Wrong answer: a glow among the area's content, scrolled with it.
+/// Wrong answers: a glow among the area's content, scrolled with it; and
+/// one held still on one axis only.
 #[test]
 fn a_glow_stays_on_its_edge_as_its_area_scrolls() {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
-    let node = Node {
-        flex_direction: FlexDirection::Column,
-        overflow: Overflow::scroll_y(),
-        ..area_node(200.0, 120.0)
-    };
-    let area = spawn_area(&mut app, Edge::Bottom, node);
-    let at_end = ScrollPosition(Vec2::new(0.0, 480.0));
-    app.world_mut().entity_mut(area).insert(at_end);
-    let content = Node {
-        height: px(600),
-        flex_shrink: 0.0,
-        ..default()
-    };
-    app.world_mut().spawn((content, ChildOf(area)));
-    app.update();
+    for (edge, direction, overflow, content, at_end, on_screen) in [
+        (
+            Edge::Bottom,
+            FlexDirection::Column,
+            Overflow::scroll_y(),
+            Vec2::new(200.0, 600.0),
+            Vec2::new(0.0, 480.0),
+            Rect::new(60.0, 276.0, 460.0, 340.0),
+        ),
+        (
+            Edge::Right,
+            FlexDirection::Row,
+            Overflow::scroll_x(),
+            Vec2::new(800.0, 120.0),
+            Vec2::new(600.0, 0.0),
+            Rect::new(396.0, 100.0, 460.0, 340.0),
+        ),
+    ] {
+        let mut app = support::layout_app(400, 300, NeonUiPlugin);
+        let node = Node {
+            flex_direction: direction,
+            overflow,
+            ..area_node(200.0, 120.0)
+        };
+        let area = spawn_area(&mut app, edge, node);
+        app.world_mut()
+            .entity_mut(area)
+            .insert(ScrollPosition(at_end));
+        let content_node = Node {
+            width: px(content.x),
+            height: px(content.y),
+            flex_shrink: 0.0,
+            ..default()
+        };
+        app.world_mut().spawn((content_node, ChildOf(area)));
+        app.update();
 
-    assert_eq!(glows(&mut app), [Rect::new(60.0, 276.0, 460.0, 340.0)]);
-    let scrolled = app.world().get::<ComputedNode>(area).unwrap().content_size;
-    assert_eq!(
-        scrolled.y, 1200.0,
-        "the glow adds nothing to scroll through"
-    );
+        assert_eq!(glows(&mut app), [on_screen], "{edge:?}");
+        let scrolled = app.world().get::<ComputedNode>(area).unwrap().content_size;
+        assert_eq!(
+            scrolled,
+            content * 2.0,
+            "the glow adds nothing to scroll through, {edge:?}"
+        );
+    }
 }
 
 /// A glow lights what the area shows its content in, inside its border:
@@ -386,6 +420,7 @@ fn despawn_doomed(mut doomed: ResMut<Doomed>, mut commands: Commands) {
 /// An app whose `area` is taken away `frame` frames on, by something that
 /// runs alongside the glow, unordered: its despawn is queued before the
 /// glow's work, and both are applied together after, the despawn first.
+/// No glow is left in any frame after the area has gone.
 fn doomed_app(frame: u32, area: impl FnOnce(&mut App) -> Entity) -> (App, Entity) {
     let mut app = support::layout_app(400, 300, NeonUiPlugin);
     app.edit_schedule(PostUpdate, |schedule| {
@@ -400,8 +435,11 @@ fn doomed_app(frame: u32, area: impl FnOnce(&mut App) -> Entity) -> (App, Entity
         area,
         in_frames: Some(frame),
     });
-    for _ in 0..8 {
+    for at in 0..8 {
         app.update();
+        if app.world().get_entity(area).is_err() {
+            assert_eq!(glows(&mut app), [], "frame {at}, gone in frame {frame}");
+        }
     }
     assert!(app.world().get_entity(area).is_err(), "gone");
     (app, area)
@@ -464,4 +502,97 @@ fn a_cloned_area_glows_on_its_own() {
     app.world_mut().despawn(area);
     app.update();
     assert_eq!(glows(&mut app), [second]);
+}
+
+/// The light at the middle of the one glow's edge.
+fn light(app: &mut App) -> Color {
+    let glow = glow(app);
+    let fill = app.world().get::<BackgroundGradient>(glow).unwrap();
+    let Gradient::Radial(light) = &fill.0[0] else {
+        panic!("a radial light")
+    };
+    light.stops[0].color
+}
+
+/// A glow is as bright as its edge is lit, frame after frame, in the glow
+/// colour: brighter as the pull goes on, dimmer as it fades, and in a new
+/// colour once the colour changes.
+///
+/// Wrong answer: a glow painted once, as it is made.
+#[test]
+fn a_glow_shines_as_lit_as_its_edge() {
+    let (mut app, area) = pulled(Edge::Top);
+    let mut last = Color::NONE;
+    let mut shines = |app: &mut App, why: &str| {
+        let lit = app.world().get::<Overscroll>(area).unwrap().glow(Edge::Top);
+        let colour = app.world().resource::<OverscrollGlow>().0;
+        let light = light(app);
+        assert_eq!(light, colour.with_alpha(0.9 * lit), "{why}");
+        assert_ne!(light, last, "{why}: changed");
+        last = light;
+    };
+    shines(&mut app, "pulled");
+
+    let mut overscroll = app.world_mut().get_mut::<Overscroll>(area).unwrap();
+    overscroll.set(Edge::Top, 300.0);
+    app.update();
+    shines(&mut app, "pulled further");
+
+    let mut overscroll = app.world_mut().get_mut::<Overscroll>(area).unwrap();
+    overscroll.release();
+    for _ in 0..5 {
+        app.update();
+    }
+    shines(&mut app, "fading");
+
+    app.insert_resource(OverscrollGlow(Color::srgb(1.0, 0.0, 0.0)));
+    app.update();
+    shines(&mut app, "recoloured");
+}
+
+/// A pointer over a row under a lit glow is over the row: the glow lets it
+/// through.
+///
+/// Wrong answer: a glow that takes the pointer, as a node does unless told
+/// otherwise, so that a row at the edge can't be pressed while it glows,
+/// nor for as long as the glow fades.
+#[test]
+fn a_glow_lets_the_pointer_through() {
+    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let area = spawn_pulled(&mut app, Edge::Top);
+    let row = Node {
+        width: percent(100),
+        height: px(40),
+        ..default()
+    };
+    let row = app.world_mut().spawn((row, ChildOf(area))).id();
+    app.update();
+
+    let window = support::one::<PrimaryWindow>(&mut app);
+    let camera = support::one::<Camera>(&mut app);
+    let target = app.world().get::<RenderTarget>(camera).unwrap();
+    let target: NormalizedRenderTarget = target.normalize(Some(window)).unwrap();
+    // 10 dp into the area: on the row, and on the glow over it.
+    let location = Location {
+        target,
+        position: Vec2::new(100.0, 60.0),
+    };
+    let world = app.world_mut();
+    let mouse = world
+        .query::<(Entity, &PointerId)>()
+        .iter(world)
+        .find_map(|(entity, id)| id.is_mouse().then_some(entity))
+        .unwrap();
+    world
+        .entity_mut(mouse)
+        .insert(PointerLocation::new(location));
+    // Two frames: a glow in the way shows in the hover map only in the
+    // second, a frame after the row.
+    app.update();
+    app.update();
+
+    let glow = glow(&mut app);
+    let hovered = &app.world().resource::<HoverMap>()[&PointerId::Mouse];
+    assert!(!hovered.contains_key(&glow), "not the glow");
+    assert!(hovered.contains_key(&row), "the row");
 }
