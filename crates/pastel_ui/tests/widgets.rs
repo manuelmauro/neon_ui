@@ -9,7 +9,10 @@ use bevy::{
     ui::{Checked, InteractionDisabled},
     ui_widgets::{Activate, Button, ModalDialog, RadioButton},
 };
-use headless_ui::interaction::{Interactive, VisualState};
+use headless_ui::{
+    anim::{AfterFade, FadeOut},
+    interaction::{Interactive, VisualState},
+};
 use pastel_ui::{
     PastelUiPlugin,
     containers::{PastelModal, screen_root},
@@ -360,6 +363,15 @@ fn inner_corners(app: &App, node: Entity) -> [Vec2; 4] {
     std::array::from_fn(|i| (outer[i] - insets[i]).max(Vec2::ZERO))
 }
 
+/// A widget drawn in `skin`, spawned as the next frame starts.
+fn skinned(app: &mut App, skin: Skin, bundle: impl Bundle) -> Entity {
+    app.world_mut()
+        .commands()
+        .spawn_scene(bsn! { @skin::skinned(skin) })
+        .insert(bundle)
+        .id()
+}
+
 /// A skin's layer is printed, in the frame the skin is put on, in the ink
 /// of the look the widget shows: its resting look's, none at all for a
 /// skin that prints only under a finger, and its disabled look's for a
@@ -481,6 +493,36 @@ fn a_widget_changed_to_a_patterned_skin_prints_it() {
         app.world().get::<PatternLayer>(layer).unwrap().scale,
         fill.scale
     );
+}
+
+/// A layer printed under a fading node fades with it from the frame it is
+/// printed: on a widget put there, and on one there whose skin is changed
+/// to one that prints.
+///
+/// Wrong answer: a layer printed after the fades have run in a frame,
+/// which shows its full ink for that frame under a node faded away.
+/// Ruled out beside a widget printed outside the fade, in full ink.
+#[test]
+fn a_layer_printed_under_a_fade_fades_with_it() {
+    let mut app = app();
+    let faded = app
+        .world_mut()
+        .spawn((Node::default(), FadeOut::new(0.0, AfterFade::Stay)))
+        .id();
+    let quiet = skinned(&mut app, skin::QUIET, ChildOf(faded));
+    frames(&mut app, 2);
+    let ink = |app: &App, widget: Entity| {
+        let layer = app.world().get::<Children>(widget).unwrap()[0];
+        app.world().get::<ImageNode>(layer).unwrap().color
+    };
+    let put = skinned(&mut app, skin::BUTTON_FORWARD, ChildOf(faded));
+    let outside = skinned(&mut app, skin::BUTTON_FORWARD, ());
+    app.update();
+    assert_eq!(ink(&app, put).alpha(), 0.0, "put under the fade");
+    assert!(ink(&app, outside).alpha() > 0.0, "the control: no fade");
+    *app.world_mut().get_mut::<Skin>(quiet).unwrap() = skin::BUTTON_FORWARD;
+    app.update();
+    assert_eq!(ink(&app, quiet).alpha(), 0.0, "changed under the fade");
 }
 
 /// A pattern layer is a scene like any other: what a scene puts on it

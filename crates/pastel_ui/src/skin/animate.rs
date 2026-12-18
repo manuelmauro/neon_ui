@@ -114,10 +114,12 @@ type DressQuery<'w> = (
 /// Cuts every widget whose [`Skin`] was put on or changed with the skin's
 /// corners, and gives one whose skin prints a pattern the layer to print
 /// it on, first among its children so it lies under them, in the ink of
-/// the look it shows. Run before the UI is laid out, so a widget is drawn
-/// as its skin says in the frame the skin is put on or changed, however
-/// it was: a skin changed in place is no insert, and no observer of one
-/// sees it.
+/// the look it shows. Run after the looks are eased, before the fades, so
+/// a layer is printed in the ink just eased to and fades with a fading
+/// node from its first frame; and again before the UI is laid out, so a
+/// widget is drawn as its skin says in the frame the skin is put on or
+/// changed, however late, and however it was: a skin changed in place is
+/// no insert, and no observer of one sees it.
 pub(super) fn dress_skins(
     mut widgets: Query<DressQuery, Changed<Skin>>,
     palette: Res<Palette>,
