@@ -9,7 +9,7 @@ use bevy::{
 };
 
 use super::pager::{FLICK_VELOCITY, PageSwipe, Pager, pager_of};
-use crate::overscroll::{Edge, Overscroll};
+use crate::overscroll::{Edge, Overscroll, OverscrollSystems};
 
 /// How quickly a carousel's pan settles on a page, per second: a
 /// critically damped spring. Let go still, the pan is 95% of the way there
@@ -318,6 +318,8 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(lay_out_carousel)
         .add_observer(rest_on_page)
         .add_observer(place_new_page)
+        // A pan pulled past an end lights it that frame.
+        .configure_sets(Update, CarouselSystems.before(OverscrollSystems))
         .add_systems(
             Update,
             (move_carousels, focus_committed)

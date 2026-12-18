@@ -33,7 +33,7 @@ use bevy::{
 
 use crate::{
     interaction::TouchPress,
-    overscroll::{Edge, Overscroll},
+    overscroll::{Edge, Overscroll, OverscrollSystems},
 };
 
 /// How far, in dp, a finger moves before a press becomes a scroll.
@@ -627,7 +627,7 @@ impl Plugin for ScrollPlugin {
                     .chain()
                     .after(PickingSystems::Last),
             )
-            .add_systems(Update, fling)
+            .add_systems(Update, fling.before(OverscrollSystems))
             .add_observer(lock_held)
             .add_observer(unlock_held);
     }
@@ -1515,6 +1515,43 @@ mod tests {
         assert_eq!(fling_speed(&app, scroll), 0.0, "and stops there");
         let edges = app.world().get::<Overscroll>(scroll).unwrap();
         assert_eq!(edges.pulled(Edge::Bottom), 0.0, "a fling pulls nothing");
+    }
+
+    /// A fling lights the edge it runs into in the frame it does, and its
+    /// glow shows that frame, as lit as the edge.
+    ///
+    /// Wrong answer: drawing the glows before the fling has moved on, a
+    /// frame late.
+    #[test]
+    fn a_fling_lights_its_edge_in_the_frame_it_hits() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        paced(&mut app);
+        for _ in 0..6 {
+            drag(&mut app, button, -20.0);
+        }
+        end_drag_on(&mut app, button);
+        for _ in 0..120 {
+            app.update();
+            if fling_speed(&app, scroll) == 0.0 {
+                break;
+            }
+        }
+        let lit = app.world().get::<Overscroll>(scroll).unwrap();
+        let lit = lit.glow(Edge::Bottom);
+        assert!(lit > 0.0, "the fling hit the bottom");
+        let world = app.world_mut();
+        let mut glows = world.query::<(&crate::overscroll::EdgeGlow, &BackgroundGradient)>();
+        let lights: Vec<_> = glows
+            .iter(world)
+            .map(|(glow, fill)| {
+                let Gradient::Radial(light) = &fill.0[0] else {
+                    panic!("a radial light")
+                };
+                (glow.edge(), light.stops[0].color.alpha())
+            })
+            .collect();
+        assert_eq!(lights, [(Edge::Bottom, 0.9 * lit)]);
     }
 
     /// A finger that stops before it lifts doesn't fling.

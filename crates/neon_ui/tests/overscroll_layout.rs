@@ -12,16 +12,15 @@ use bevy::{
         pointer::{Location, PointerId, PointerLocation},
     },
     prelude::*,
-    ui::{
-        CalculatedClip, ComputedUiTargetCamera, ContentSize, UiGlobalTransform, UiStack, UiSystems,
-    },
+    ui::{CalculatedClip, ComputedUiTargetCamera, ContentSize, UiGlobalTransform, UiStack},
     window::PrimaryWindow,
 };
 use neon_ui::{
     NeonUiPlugin,
+    anim::{AfterFade, FadeOut},
     containers::MODAL_Z,
     headless::DROPDOWN_Z,
-    overscroll::{Edge, EdgeGlow, Overscroll, OverscrollGlow},
+    overscroll::{Edge, EdgeGlow, Overscroll, OverscrollGlow, OverscrollSystems},
 };
 
 /// An app at scale 2 with an area 200 × 120 dp at (30, 50), held 80 dp past
@@ -428,18 +427,18 @@ fn despawn_doomed(mut doomed: ResMut<Doomed>, mut commands: Commands) {
 }
 
 /// An app whose `area` is taken away `frame` frames on, by something that
-/// runs alongside the glow, unordered: its despawn is queued before the
-/// glow's work, and both are applied together after, the despawn first.
-/// No glow is left in any frame after the area has gone.
+/// runs before the glows: its despawn is queued before the glows' work,
+/// and both are applied together after, the despawn first. No glow is
+/// left in any frame after the area has gone.
 fn doomed_app(frame: u32, area: impl FnOnce(&mut App) -> Entity) -> (App, Entity) {
     let mut app = support::layout_app(400, 300, NeonUiPlugin);
-    app.edit_schedule(PostUpdate, |schedule| {
+    app.edit_schedule(Update, |schedule| {
         schedule.set_build_settings(ScheduleBuildSettings {
             auto_insert_apply_deferred: false,
             ..default()
         });
     })
-    .add_systems(PostUpdate, despawn_doomed.before(UiSystems::Layout));
+    .add_systems(Update, despawn_doomed.before(OverscrollSystems));
     let area = area(&mut app);
     app.insert_resource(Doomed {
         area,
@@ -711,4 +710,33 @@ fn an_area_with_nothing_in_it_is_not_lit() {
     app.update();
     assert_eq!(size(&app), Vec2::new(400.0, 240.0));
     assert_eq!(glows(&mut app), []);
+}
+
+/// A glow in an area fading out, as a modal or a popup does as it closes,
+/// fades with it, as much as the area's own fill: half way, and gone at
+/// the end.
+///
+/// Wrong answer: a glow painted at full strength after the fade has
+/// dimmed it, which outlives the fading layer it is in.
+#[test]
+fn a_glow_fades_with_its_area() {
+    let (mut app, area) = pulled(Edge::Top);
+    let fill = BackgroundColor(Color::WHITE);
+    let fade = FadeOut::new(0.5, AfterFade::Stay);
+    app.world_mut().entity_mut(area).insert((fill, fade));
+    let faded = |app: &mut App| {
+        let left = app.world().get::<BackgroundColor>(area).unwrap().0.alpha();
+        let lit = app.world().get::<Overscroll>(area).unwrap().glow(Edge::Top);
+        assert_eq!(light(app).alpha(), 0.9 * lit * left, "as faded as its area");
+        left
+    };
+    for _ in 0..15 {
+        app.update();
+    }
+    let left = faded(&mut app);
+    assert!(left > 0.0 && left < 1.0, "half way: {left}");
+    for _ in 0..30 {
+        app.update();
+    }
+    assert_eq!(faded(&mut app), 0.0, "gone");
 }

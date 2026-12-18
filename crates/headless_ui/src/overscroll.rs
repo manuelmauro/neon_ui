@@ -22,11 +22,9 @@
 //! size away. The kit's areas are not lit that way: a scroll moves what
 //! is in it, and a page swipe turns the pager in it.
 
-use bevy::{
-    picking::Pickable,
-    prelude::*,
-    ui::{IgnoreScroll, UiSystems},
-};
+use bevy::{picking::Pickable, prelude::*, ui::IgnoreScroll};
+
+use crate::anim::FadeSystems;
 
 /// How deep the glow reaches into the area from its edge, in dp, though
 /// never past the area's middle.
@@ -159,6 +157,15 @@ fn lit(dp: f32) -> f32 {
     1.0 - (-dp.max(0.0) / PULL_SCALE).exp()
 }
 
+/// The glows' system: in `Update`, each area's edges light and fade, and
+/// their glows are painted, made and taken away. Something that pulls an
+/// area, or a fling it absorbs, runs before it, for the glow to show that
+/// frame; and it runs before the fades
+/// ([`FadeSystems`]), which dim a glow in a fading area as they dim the rest
+/// of it.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OverscrollSystems;
+
 pub(crate) struct OverscrollPlugin;
 
 impl Plugin for OverscrollPlugin {
@@ -167,7 +174,8 @@ impl Plugin for OverscrollPlugin {
             .register_type::<OverscrollGlow>()
             .register_type::<Overscroll>()
             .register_type::<EdgeGlow>()
-            .add_systems(PostUpdate, glow_edges.before(UiSystems::Prepare));
+            .configure_sets(Update, OverscrollSystems.before(FadeSystems))
+            .add_systems(Update, glow_edges.in_set(OverscrollSystems));
     }
 }
 
