@@ -18,6 +18,7 @@
 
 use crate::schedule::UiPhase;
 use bevy::{
+    ecs::event::EventPattern,
     input::touch::{TouchInput, TouchPhase},
     picking::events::{
         PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll,
@@ -593,32 +594,24 @@ fn tap_on_press_in_scroll(
     }
 }
 
-/// Has the controls at or under a node given a parent or a scroll (`C`
-/// is [`ChildOf`] or [`Scroll`]) tap while inside a scroll, at the next
-/// command flush.
-fn tap_where_put<C: Component>(insert: On<Insert<C>>, on_press: OnPress, mut commands: Commands) {
-    tap_where_changed(insert.entity, &on_press, &mut commands);
-}
-
-/// Has the controls at or under a node made a root, or no longer a
-/// scroll (`C` is [`ChildOf`] or [`Scroll`]), activate on press once out
-/// of every scroll, at the next command flush.
-fn tap_where_taken<C: Component>(remove: On<Remove<C>>, on_press: OnPress, mut commands: Commands) {
-    tap_where_changed(remove.entity, &on_press, &mut commands);
+/// Has the controls at or under a node whose place among the scrolls may
+/// have changed tap while inside a scroll, and activate on press once out
+/// of every scroll, at the next command flush: a node given a parent or
+/// made a root, or given a scroll or no longer one (`E` is an `Insert` or
+/// a `Remove` of [`ChildOf`] or [`Scroll`]). Only while some control would
+/// activate on press: otherwise there is nothing to walk.
+fn tap_where_moved<E>(moved: On<E>, on_press: OnPress, mut commands: Commands)
+where
+    E: EventPattern<Event: EntityEvent>,
+{
+    if !on_press.is_empty() {
+        let entity = moved.event().event_target();
+        commands.queue(move |world: &mut World| tap_where_scrolled(world, entity));
+    }
 }
 
 /// Controls that would activate on press, held to a tap or not.
 type OnPress<'w, 's> = Query<'w, 's, (), Or<(With<ActivateOnPress>, With<TapsInScroll>)>>;
-
-/// Has the controls at or under `entity`, whose place among the scrolls
-/// may have changed, tap while inside a scroll and activate on press once
-/// out of it, at the next command flush. Only while some control would
-/// activate on press: otherwise there is nothing to walk.
-fn tap_where_changed(entity: Entity, on_press: &OnPress, commands: &mut Commands) {
-    if !on_press.is_empty() {
-        commands.queue(move |world: &mut World| tap_where_scrolled(world, entity));
-    }
-}
 
 /// Activates tapped controls whose tap picking missed.
 ///
@@ -687,10 +680,10 @@ impl Plugin for ScrollPlugin {
             .add_message::<PointerCancel>()
             .add_message::<TouchInput>()
             .add_observer(tap_on_press_in_scroll)
-            .add_observer(tap_where_put::<ChildOf>)
-            .add_observer(tap_where_taken::<ChildOf>)
-            .add_observer(tap_where_put::<Scroll>)
-            .add_observer(tap_where_taken::<Scroll>)
+            .add_observer(tap_where_moved::<Insert<ChildOf>>)
+            .add_observer(tap_where_moved::<Remove<ChildOf>>)
+            .add_observer(tap_where_moved::<Insert<Scroll>>)
+            .add_observer(tap_where_moved::<Remove<Scroll>>)
             .add_systems(
                 PreUpdate,
                 (
