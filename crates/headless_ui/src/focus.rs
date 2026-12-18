@@ -27,8 +27,11 @@ use crate::schedule::UiPhase;
 /// ring is laid out if it is made before Bevy's layout
 /// (`UiSystems::Layout`), and before it is drawn if made after but before
 /// [`UiPhase::FinalPaint`]; one made later is drawn in that frame, in its
-/// own colour around the ring, and held back in the next. Taking the
-/// marker off while the ring shows takes the ring off.
+/// own colour around the ring, and held back in the next. A write is of
+/// the whole outline: one field written while the ring shows, as
+/// `outline.width = px(4)` does, writes the ring with that field, in the
+/// ring's own colour even under a fade. Taking the marker off while the
+/// ring shows takes the ring off.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct FocusIndicator;
@@ -501,5 +504,39 @@ pub(crate) mod tests {
             ring.color.with_alpha(1.0),
             "{what}"
         );
+    }
+
+    /// One field of a ring written under a fade, as `outline.width =
+    /// px(4)` does, is a write of the whole outline as the game found it,
+    /// as without a fade: the ring with that width, in the ring's own
+    /// colour, not as the fade dimmed it.
+    ///
+    /// Wrong answer: the write recorded as found, so the fade's dimming is
+    /// taken for the game's colour and is the part's for good once the
+    /// fade is over. Ruled out by: the ring's full alpha after, the paired
+    /// write with no fade beside it the same.
+    #[test]
+    fn a_field_of_a_ring_written_under_a_fade_is_written_undimmed() {
+        let (mut app, _, part) = fading_part();
+        app.world_mut().get_mut::<Outline>(part).unwrap().width = px(4);
+        app.update();
+        assert_dimmed_ring(&app, part, "held");
+        ring_and_fade_go(&mut app, part);
+        let written = Outline {
+            width: px(4),
+            ..ring(&app)
+        };
+        assert_eq!(outline(&app, part), Some(written), "under a fade");
+
+        let (mut unfaded, w) = self::app();
+        focus(&mut unfaded, Some(w.ringed));
+        unfaded
+            .world_mut()
+            .get_mut::<Outline>(w.ringed)
+            .unwrap()
+            .width = px(4);
+        unfaded.update();
+        focus(&mut unfaded, None);
+        assert_eq!(outline(&unfaded, w.ringed), Some(written), "without one");
     }
 }

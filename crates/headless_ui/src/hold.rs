@@ -446,18 +446,21 @@ impl<T: Holdable> Held<T> {
     /// so that a write by anyone else since the system last ran is
     /// recorded, not written over; and the system's own write after is
     /// marked as the kit's, so that no hold takes it for anyone else's.
+    /// `write` is given the latest write recorded, if any, which was
+    /// recorded as found and may hold the system's own earlier writes
+    /// over the held value, so that it can see them through.
     pub(crate) fn write_over<N>(
         &mut self,
         node: &mut N,
         part: impl Fn(&mut N) -> Option<Mut<'_, T>>,
-        write: impl FnOnce(&mut N),
+        write: impl FnOnce(&mut N, Option<&mut T>),
     ) where
         T: PartialEq,
     {
         if let Some(mut found) = part(node) {
             self.hold_back(&mut found);
         }
-        write(node);
+        write(node, self.without.as_mut());
         if let Some(found) = part(node) {
             self.ours = Some(found.last_changed());
         }

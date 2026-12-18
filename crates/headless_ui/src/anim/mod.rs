@@ -337,7 +337,8 @@ fn tick_fades(
 /// a game's write made since the fade last ran, wherever it ran, is
 /// recorded and not dimmed, and marks the dimming as the kit's own write,
 /// so that no hold takes it for the game's outline
-/// ([`Held::write_over`]).
+/// ([`Held::write_over`]). A write recorded with the ring's colour as the
+/// fade left it, one field written, has the ring's own colour.
 fn fade(
     roots: Query<(&FadeOut, &Fading)>,
     mut nodes: Query<(Entity, &mut Faded, Painted, Option<&mut Held<Outline>>)>,
@@ -351,17 +352,24 @@ fn fade(
             .filter_map(|e| roots.get(e).ok())
             .map(|(fade, fading)| fade.left(fading.elapsed))
             .reduce(|a, b| a * b);
-        let mut paint = |painted: &mut PaintedItem| match left {
-            Some(left) => faded.colours.fade(left, painted),
-            None => {
-                // The fade has been taken away: what it held back is put
-                // back.
-                faded.colours.put_back(painted);
-                commands.queue(move |world: &mut World| {
-                    if let Ok(mut node) = world.get_entity_mut(entity) {
-                        hold::let_go::<Faded>(&mut node);
-                    }
-                });
+        let mut paint = |painted: &mut PaintedItem, written: Option<&mut Outline>| {
+            // A ring's write recorded as the fade left the ring, seen
+            // through before the fade paints the ring again.
+            if let Some(written) = written {
+                faded.colours.see_through(written);
+            }
+            match left {
+                Some(left) => faded.colours.fade(left, painted),
+                None => {
+                    // The fade has been taken away: what it held back is put
+                    // back.
+                    faded.colours.put_back(painted);
+                    commands.queue(move |world: &mut World| {
+                        if let Ok(mut node) = world.get_entity_mut(entity) {
+                            hold::let_go::<Faded>(&mut node);
+                        }
+                    });
+                }
             }
         };
         match ring {
@@ -370,7 +378,7 @@ fn fade(
                 ring.bypass_change_detection()
                     .write_over(&mut painted, PaintedItem::outline, paint)
             }
-            None => paint(&mut painted),
+            None => paint(&mut painted, None),
         }
     }
 }
