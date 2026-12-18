@@ -84,7 +84,12 @@ impl Plugin for FocusPlugin {
 type Indicators<'w, 's> = Query<
     'w,
     's,
-    (Entity, Has<FocusIndicator>, Has<FocusWithinIndicator>),
+    (
+        Entity,
+        Has<FocusIndicator>,
+        Has<FocusWithinIndicator>,
+        Option<&'static Outline>,
+    ),
     Or<(With<FocusIndicator>, With<FocusWithinIndicator>)>,
 >;
 
@@ -106,15 +111,20 @@ fn update_focus_rings(
         // The focused entity and its parts (a ring may go on a part, such as
         // a checkbox's box).
         let down = std::iter::once(focused).chain(children.iter_descendants(focused));
-        lit.extend(down.filter(|&e| indicators.get(e).is_ok_and(|(_, on_self, _)| on_self)));
+        lit.extend(down.filter(|&e| indicators.get(e).is_ok_and(|(_, on_self, ..)| on_self)));
         // The groups around it, round a popup's owner too.
         let up = tree.up(focused);
-        lit.extend(up.filter(|&e| indicators.get(e).is_ok_and(|(_, _, within)| within)));
+        lit.extend(up.filter(|&e| indicators.get(e).is_ok_and(|(_, _, within, _)| within)));
     }
-    for (entity, _, _) in &indicators {
+    // Each ring is put on, or taken off, only where it changes: a ring
+    // put on is laid out.
+    let outline = ring.outline();
+    for (entity, _, _, drawn) in &indicators {
         if lit.contains(&entity) {
-            commands.entity(entity).try_insert(ring.outline());
-        } else {
+            if drawn != Some(&outline) {
+                commands.entity(entity).try_insert(outline);
+            }
+        } else if drawn.is_some() {
             commands.entity(entity).try_remove::<Outline>();
         }
     }
