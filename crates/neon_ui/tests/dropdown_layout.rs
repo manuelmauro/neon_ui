@@ -1,7 +1,16 @@
 //! The dropdown under Bevy's real UI layout, in a window: what hand-set
 //! layouts can't show, such as what layout makes of the popup's placement.
 
-use bevy::{camera::RenderTargetInfo, input_focus::InputFocus, prelude::*, ui_widgets::Activate};
+use bevy::{
+    camera::RenderTargetInfo,
+    input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    },
+    input_focus::{FocusedInput, InputFocus},
+    prelude::*,
+    ui_widgets::Activate,
+};
 use neon_ui::{
     NeonUiPlugin,
     controls::NeonDropdown,
@@ -124,4 +133,75 @@ fn every_popup_follows_its_owners_camera() {
     frames(&mut app, 3);
     assert_eq!(drawn_by(&app, popup), Some(second));
     assert_eq!(drawn_by(&app, parented), None);
+}
+
+/// A dropdown of ten options open on the first, in a window too short
+/// for its popup: the popup's frame and its rows, in order.
+fn open_scrolling_popup() -> (App, Entity, Vec<Entity>) {
+    let mut app = layout_app(400, 300, NeonUiPlugin);
+    let options: Vec<String> = (0..10).map(|i| format!("OPTION {i}")).collect();
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node { width: percent(100), height: percent(100), padding: UiRect::top(px(60)) }
+        Children [
+            @NeonDropdown { @options: {options} }
+            Node { width: px(200), height: px(48) }
+        ]
+    });
+    frames(&mut app, 3);
+    let dropdown = one::<NeonDropdown>(&mut app);
+    app.world_mut().trigger(Activate { entity: dropdown });
+    frames(&mut app, 6);
+    let frame = one::<DropdownPopup>(&mut app);
+    let world = app.world_mut();
+    let mut rows: Vec<_> = world
+        .query::<(Entity, &DropdownOption)>()
+        .iter(world)
+        .map(|(entity, option)| (option.0, entity))
+        .collect();
+    rows.sort_unstable();
+    let rows = rows.into_iter().map(|(_, row)| row).collect();
+    (app, frame, rows)
+}
+
+/// Presses the down arrow on what has focus, without running a frame.
+fn arrow_down(app: &mut App) {
+    let window = one::<Window>(app);
+    let focused = app.world().resource::<InputFocus>().get().unwrap();
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        let input = KeyboardInput {
+            key_code: KeyCode::ArrowDown,
+            logical_key: Key::ArrowDown,
+            state,
+            text: None,
+            repeat: false,
+            window,
+        };
+        app.world_mut()
+            .trigger(FocusedInput::new(focused, input, window));
+        app.world_mut().flush();
+    }
+}
+
+/// Each row the down arrow moves focus to past the bottom of the popup is
+/// in view in the frame the key comes in, as it is drawn: scrolled before
+/// that frame's layout.
+///
+/// Wrong answer: the row scrolled to after layout, from this frame's,
+/// which lays the scroll out only in the next frame. Ruled out by: the row
+/// is looked at after the key's own frame alone.
+#[test]
+fn an_arrow_key_scrolls_its_row_into_view_in_its_frame() {
+    let (mut app, frame, rows) = open_scrolling_popup();
+    let view = rect(&app, frame);
+    assert!(rect(&app, rows[9]).max.y > view.max.y, "the last row shows");
+    for (i, &row) in rows.iter().enumerate().skip(1) {
+        arrow_down(&mut app);
+        app.update();
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(row));
+        let at = rect(&app, row);
+        assert!(
+            view.min.y <= at.min.y && at.max.y <= view.max.y,
+            "row {i} at {at:?}, out of view {view:?}"
+        );
+    }
 }
