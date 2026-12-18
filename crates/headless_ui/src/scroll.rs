@@ -410,14 +410,15 @@ pub(crate) fn forget_lost_drags(
 
 /// Whether the drag of `pointer` is lost, as of this frame's `touches`:
 /// it is a touch's, a touch was cancelled or started this frame, and its
-/// own is no longer down. Only a cancel or a new gesture can reveal one
-/// lost: a touch's own end ends its drag.
+/// own is neither down nor just lifted. Only a cancel or a new gesture
+/// can reveal one lost; a touch lifted ends its drag itself, later this
+/// frame, even as another lands.
 pub(crate) fn lost(pointer: Option<PointerId>, touches: &Touches) -> bool {
     let Some(id) = pointer.and_then(|pointer| pointer.get_touch_id()) else {
         return false;
     };
     let changed = touches.any_just_canceled() || touches.iter_just_pressed().next().is_some();
-    changed && touches.get_pressed(id).is_none()
+    changed && touches.get_pressed(id).is_none() && !touches.just_released(id)
 }
 
 /// A touch on a flinging scroll catches it: the scroll stops, and the
@@ -1941,6 +1942,49 @@ mod tests {
             drag_with(&mut app, mouse(), button, Vec2::new(0.0, -4.0));
             assert_eq!(scrolled(&app, scroll), 24.0, "{name}: scrolls on");
         }
+    }
+
+    /// A flick whose finger lifts as another lands, in the same frame,
+    /// flings as fast as one lifted alone: its end is on its way, so its
+    /// drag is not lost.
+    ///
+    /// Wrong-answer: a touch drag is lost once its finger is no longer
+    /// down, as a touch starts, so the flick is forgotten before its end
+    /// comes, and doesn't fling.
+    /// Ruled-out-by: the flick lifted as touch 2 lands flings at the speed
+    /// of the one lifted alone.
+    #[test]
+    fn a_flick_lifted_as_a_touch_lands_flings() {
+        let flick = |touch_lands: bool| {
+            let mut app = app();
+            let (scroll, button) = scroll(&mut app);
+            paced(&mut app);
+            start_touch(&mut app, 1);
+            for _ in 0..3 {
+                drag(&mut app, button, -20.0);
+            }
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Ended,
+                position: Vec2::ZERO,
+                window: Entity::PLACEHOLDER,
+                force: None,
+                id: 1,
+            });
+            if touch_lands {
+                app.world_mut().write_message(TouchInput {
+                    phase: TouchPhase::Started,
+                    position: Vec2::ZERO,
+                    window: Entity::PLACEHOLDER,
+                    force: None,
+                    id: 2,
+                });
+            }
+            end_drag_on(&mut app, button);
+            fling_speed(&app, scroll)
+        };
+        let alone = flick(false);
+        assert!(alone > 1000.0, "a flick: {alone}");
+        assert_eq!(flick(true), alone);
     }
 
     /// A new touch leaves a scroll with no drag to forget untouched: it
