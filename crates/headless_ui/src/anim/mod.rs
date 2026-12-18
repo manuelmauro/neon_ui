@@ -3,10 +3,14 @@
 mod colours;
 mod inert;
 
-use bevy::{ecs::relationship::Relationship, picking::Pickable, prelude::*};
+use bevy::{
+    ecs::{relationship::Relationship, system::SystemChangeTick},
+    picking::Pickable,
+    prelude::*,
+};
 
 use crate::a11y::HiddenFlag;
-use crate::hold::{self, HeldAs, Holdable, Holder, Keys, hold_back};
+use crate::hold::{self, Constant, Held, HeldAs, Holdable, Holder, Keys, hold_back};
 use crate::popup::{PopupOf, UiTree};
 use crate::schedule::UiPhase;
 use colours::{ColourTracks, Painted};
@@ -180,7 +184,8 @@ impl Holder for Faded {
 
 /// How a node takes the pointer: off it, held by a fade.
 impl Holdable for Pickable {
-    const HELD: HeldAs<Self> = HeldAs::At(Pickable::IGNORE);
+    type Source = Constant;
+    const HELD: HeldAs<Self> = HeldAs::At(|_| Pickable::IGNORE);
 }
 
 /// The animations alone, for a test that wants no more of the kit. Part of
@@ -220,10 +225,12 @@ impl Plugin for AnimPlugin {
             )
             // A `Pickable` written by someone else is held back before
             // `fade` takes a node no fade covers any more off the fade's
-            // books, so a write made along with the removal stands.
+            // books, so a write made along with the removal stands; and a
+            // ring's `Outline` before it is dimmed, so the fade doesn't
+            // take a game's write for its own.
             .add_systems(
                 Last,
-                (hold_back::<Pickable>, fade)
+                (hold_back::<Pickable>, hold_back::<Outline>, fade)
                     .chain()
                     .in_set(UiPhase::FinalPaint),
             );
@@ -331,30 +338,44 @@ fn tick_fades(
 
 /// Dims every node under a fade by as much as its fades have gone, and
 /// puts back the nodes no fade covers any more.
+///
+/// A ring's outline held at the ring (see [`crate::focus`]) is dimmed as
+/// it shows, and the dimming is marked as the kit's own write, so its hold
+/// doesn't take it for the game's outline. Its hold runs before, in the
+/// same chain, so that a write of the game's made before the chain is
+/// held back before it is dimmed, not taken for the fade's.
 fn fade(
     roots: Query<(&FadeOut, &Fading)>,
-    mut nodes: Query<(Entity, &mut Faded, Painted)>,
+    mut nodes: Query<(Entity, &mut Faded, Painted, Option<&mut Held<Outline>>)>,
     tree: UiTree,
+    ticks: SystemChangeTick,
     mut commands: Commands,
 ) {
-    for (entity, mut faded, mut painted) in &mut nodes {
+    for (entity, mut faded, mut painted, ring) in &mut nodes {
         // Every fade around the node, its own included, takes its share.
         let left = tree
             .up(entity)
             .filter_map(|e| roots.get(e).ok())
             .map(|(fade, fading)| fade.left(fading.elapsed))
             .reduce(|a, b| a * b);
-        if let Some(left) = left {
-            faded.colours.fade(left, &mut painted);
-            continue;
-        }
-        // The fade has been taken away: what it held back is put back.
-        faded.colours.put_back(&mut painted);
-        commands.queue(move |world: &mut World| {
-            if let Ok(mut node) = world.get_entity_mut(entity) {
-                hold::let_go::<Faded>(&mut node);
+        match left {
+            Some(left) => faded.colours.fade(left, &mut painted),
+            None => {
+                // The fade has been taken away: what it held back is put
+                // back.
+                faded.colours.put_back(&mut painted);
+                commands.queue(move |world: &mut World| {
+                    if let Ok(mut node) = world.get_entity_mut(entity) {
+                        hold::let_go::<Faded>(&mut node);
+                    }
+                });
             }
-        });
+        }
+        if let Some(mut ring) = ring
+            && painted.outline_changed() == Some(ticks.this_run())
+        {
+            ring.own(ticks.this_run());
+        }
     }
 }
 

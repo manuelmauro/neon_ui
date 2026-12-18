@@ -235,13 +235,15 @@ impl Holder for LooksDisabled {
 
 /// The cursor on a widget: "not allowed" while it looks disabled.
 impl Holdable for EntityCursor {
-    const HELD: HeldAs<Self> = HeldAs::At(EntityCursor::System(SystemCursorIcon::NotAllowed));
+    type Source = hold::Constant;
+    const HELD: HeldAs<Self> = HeldAs::At(|_| EntityCursor::System(SystemCursorIcon::NotAllowed));
 }
 
 /// Whether a control takes input: it doesn't, held locked. As the holders
 /// of a lock change, its widget's cursor follows the look
 /// ([`follow_the_lock`]).
 impl Holdable for InteractionDisabled {
+    type Source = hold::Constant;
     const HELD: HeldAs<Self> = HeldAs::On(InteractionDisabled);
 
     fn holders_changed(node: &mut EntityWorldMut) {

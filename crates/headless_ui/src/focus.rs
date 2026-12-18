@@ -1,18 +1,32 @@
 //! Focus rings: an outline around what keyboard focus is on, shown after
 //! keyboard navigation and hidden again by the pointer. The kit sets how it
 //! looks ([`FocusRing`]); neon draws it in the pointer's colour.
+//!
+//! A ring is the widget's [`Outline`], held at the ring while it shows by
+//! the rule of [`crate::hold`]: a widget's own outline, and whatever the
+//! game writes to it meanwhile, is held back, and is the widget's again
+//! once the ring goes.
 
-use crate::schedule::UiPhase;
 use bevy::{
     input_focus::{InputFocus, InputFocusVisible},
     platform::collections::HashSet,
     prelude::*,
 };
 
+use crate::hold::{self, HeldAs, Holdable, Holder, hold_back};
 use crate::popup::UiTree;
+use crate::schedule::UiPhase;
 
 /// Shows a focus ring on this entity while it, or something inside it, has
 /// keyboard focus. Put it on the part of a widget the ring should go around.
+///
+/// The ring is the entity's [`Outline`]. An outline of the game's own is
+/// held back while the ring shows, and whatever the game writes to it
+/// meanwhile, put on, changed or taken off, is recorded: the latest is the
+/// entity's again once the ring goes. One written after the kit holds the
+/// rings back in `PostUpdate` and before layout is laid out for that frame,
+/// and held back before it is drawn. Taking the marker off while the ring
+/// shows takes the ring off.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct FocusIndicator;
@@ -27,7 +41,7 @@ pub struct FocusIndicator;
 pub struct FocusWithinIndicator;
 
 /// How focus rings look. A kit keeps it in step with its palette; insert
-/// your own to change it.
+/// your own to change it. A ring that shows takes a change at once.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Resource, Clone, Default, PartialEq)]
 pub struct FocusRing {
@@ -48,13 +62,28 @@ impl Default for FocusRing {
 }
 
 impl FocusRing {
-    fn outline(&self) -> Outline {
+    pub(crate) fn outline(&self) -> Outline {
         Outline {
             width: self.width,
             offset: self.offset,
             color: self.color,
         }
     }
+}
+
+/// An indicator whose ring shows: its outline is held at the ring.
+#[derive(Component, Debug, Default)]
+#[component(on_remove = hold::released::<Self>)]
+pub(crate) struct Ringed;
+
+impl Holder for Ringed {
+    type Holds = Outline;
+}
+
+/// A widget's outline: held at the ring, as [`FocusRing`] has it now.
+impl Holdable for Outline {
+    type Source = FocusRing;
+    const HELD: HeldAs<Self> = HeldAs::At(FocusRing::outline);
 }
 
 /// The systems in [`UiPhase::FocusRings`] that let go of focus that can't
@@ -68,13 +97,19 @@ pub(crate) struct FocusPlugin;
 
 impl Plugin for FocusPlugin {
     fn build(&self, app: &mut App) {
+        hold::register::<Ringed>(app);
         app.init_resource::<FocusRing>()
             .register_type::<FocusRing>()
             .register_type::<FocusIndicator>()
             .register_type::<FocusWithinIndicator>()
             .add_systems(
                 PostUpdate,
-                update_focus_rings
+                // Before layout, which reads the outline: the game's writes
+                // held back, and the ring restyled, then the rings that
+                // come and go. A ring let go of puts back the game's
+                // latest outline only once its writes are recorded.
+                (hold_back::<Outline>, update_focus_rings)
+                    .chain()
                     .in_set(UiPhase::FocusRings)
                     .after(LetGoOfFocus),
             );
@@ -88,12 +123,19 @@ type Indicators<'w, 's> = Query<
         Entity,
         Has<FocusIndicator>,
         Has<FocusWithinIndicator>,
-        Option<&'static Outline>,
+        Has<Ringed>,
     ),
-    Or<(With<FocusIndicator>, With<FocusWithinIndicator>)>,
+    Or<(
+        With<FocusIndicator>,
+        With<FocusWithinIndicator>,
+        With<Ringed>,
+    )>,
 >;
 
-/// Outlines the indicators around the focused entity while focus is visible.
+/// Rings the indicators around the focused entity while focus is visible,
+/// and lets go of the rest: of each that is no longer lit, or is no longer
+/// an indicator. Runs only as the focus, its visibility or the indicators
+/// change; a ring restyled is followed by its hold ([`hold_back`]).
 fn update_focus_rings(
     mut commands: Commands,
     (focus, focus_visible): (Res<InputFocus>, Res<InputFocusVisible>),
@@ -101,9 +143,14 @@ fn update_focus_rings(
     children: Query<&Children>,
     tree: UiTree,
     mut lit: Local<HashSet<Entity>>,
-    ring: Res<FocusRing>,
+    (mut unmarked, mut unmarked_within): (
+        RemovedComponents<FocusIndicator>,
+        RemovedComponents<FocusWithinIndicator>,
+    ),
 ) {
-    if !focus.is_changed() && !focus_visible.is_changed() && !ring.is_changed() {
+    // Both read, so that neither is left to be read next time.
+    let unmarked = unmarked.read().count() + unmarked_within.read().count() > 0;
+    if !focus.is_changed() && !focus_visible.is_changed() && !unmarked {
         return;
     }
     lit.clear();
@@ -116,16 +163,205 @@ fn update_focus_rings(
         let up = tree.up(focused);
         lit.extend(up.filter(|&e| indicators.get(e).is_ok_and(|(_, _, within, _)| within)));
     }
-    // Each ring is put on, or taken off, only where it changes: a ring
-    // put on is laid out.
-    let outline = ring.outline();
-    for (entity, _, _, drawn) in &indicators {
-        if lit.contains(&entity) {
-            if drawn != Some(&outline) {
-                commands.entity(entity).try_insert(outline);
-            }
-        } else if drawn.is_some() {
-            commands.entity(entity).try_remove::<Outline>();
+    // Only where a ring comes or goes: a ring put on is laid out.
+    for (entity, .., ringed) in &indicators {
+        let lit = lit.contains(&entity);
+        if lit != ringed {
+            commands
+                .entity(entity)
+                .queue_silenced(hold::holding::<Ringed>(lit));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::input_focus::FocusCause;
+
+    use super::*;
+    use crate::anim::{AfterFade, AnimPlugin, FadeOut};
+
+    const GOLD: Color = Color::srgba(0.9, 0.8, 0.1, 0.7);
+    const GREEN: Color = Color::srgba(0.1, 0.8, 0.3, 0.9);
+    const BLUE: Color = Color::srgba(0.1, 0.3, 0.9, 0.6);
+
+    /// The game's own outline on a widget: 1 px of gold, right on it.
+    fn own() -> Outline {
+        Outline::new(px(1), Val::ZERO, GOLD)
+    }
+
+    /// Three focus indicators: `ringed`, with an outline of the game's
+    /// own; `bare`, with none; and `beside`, with a green one of the
+    /// game's, never focused.
+    struct Widgets {
+        ringed: Entity,
+        bare: Entity,
+        beside: Entity,
+    }
+
+    fn app() -> (App, Widgets) {
+        let mut app = ui_testkit::layout_app(400, 800, (AnimPlugin, FocusPlugin));
+        let world = app.world_mut();
+        let ringed = world.spawn((Node::default(), FocusIndicator, own())).id();
+        let bare = world.spawn((Node::default(), FocusIndicator)).id();
+        let green = Outline::new(px(4), px(1), GREEN);
+        let beside = world.spawn((Node::default(), FocusIndicator, green)).id();
+        app.world_mut().resource_mut::<InputFocusVisible>().0 = true;
+        app.update();
+        (
+            app,
+            Widgets {
+                ringed,
+                bare,
+                beside,
+            },
+        )
+    }
+
+    /// Focuses `entity` as the keyboard would, or nothing, and runs a
+    /// frame.
+    fn focus(app: &mut App, entity: Option<Entity>) {
+        let mut focus = app.world_mut().resource_mut::<InputFocus>();
+        match entity {
+            Some(entity) => focus.set(entity, FocusCause::Navigated),
+            None => focus.clear(),
+        }
+        app.update();
+    }
+
+    fn outline(app: &App, entity: Entity) -> Option<Outline> {
+        app.world().get::<Outline>(entity).copied()
+    }
+
+    fn ring(app: &App) -> Outline {
+        app.world().resource::<FocusRing>().outline()
+    }
+
+    /// A widget's own outline is held back while its ring shows, and is
+    /// its own again once the ring goes: the latest the game wrote, in
+    /// place, meanwhile. A widget never focused keeps its own throughout.
+    ///
+    /// Wrong answers: a ring that takes the outline off as it goes (ruled
+    /// out by the gold one back); one that puts back what it found as it
+    /// came, not the latest write (ruled out by the blue one the game
+    /// wrote while the ring showed); and rings taken off every indicator
+    /// that isn't lit (ruled out by `beside`'s green one, there all
+    /// along).
+    #[test]
+    fn a_widgets_own_outline_is_its_own_once_the_ring_goes() {
+        let (mut app, w) = app();
+        focus(&mut app, Some(w.ringed));
+        assert_eq!(outline(&app, w.ringed), Some(ring(&app)), "ringed");
+        let blue = Outline::new(px(5), px(2), BLUE);
+        *app.world_mut().get_mut::<Outline>(w.ringed).unwrap() = blue;
+        app.update();
+        assert_eq!(outline(&app, w.ringed), Some(ring(&app)), "held back");
+        focus(&mut app, Some(w.bare));
+        assert_eq!(outline(&app, w.ringed), Some(blue), "the latest write");
+        assert_eq!(outline(&app, w.bare), Some(ring(&app)));
+        focus(&mut app, None);
+        assert_eq!(outline(&app, w.bare), None, "none of its own");
+        let green = Outline::new(px(4), px(1), GREEN);
+        assert_eq!(outline(&app, w.beside), Some(green), "never focused");
+    }
+
+    /// A ring restyled while it shows takes the new style at once, and
+    /// the widget's own outline is its own once the ring goes; one taken
+    /// away while the ring shows is gone after.
+    ///
+    /// Wrong answers: the restyled ring taken for the game's write (ruled
+    /// out by the gold outline, not the green ring, back after); and a
+    /// ring that shows the style it came with (ruled out by the green
+    /// ring while lit).
+    #[test]
+    fn a_ring_restyled_while_it_shows_leaves_the_widgets_own_outline() {
+        let (mut app, w) = app();
+        focus(&mut app, Some(w.ringed));
+        let restyled = FocusRing {
+            width: px(6),
+            offset: px(1),
+            color: GREEN,
+        };
+        app.insert_resource(restyled);
+        app.update();
+        assert_eq!(
+            outline(&app, w.ringed),
+            Some(restyled.outline()),
+            "restyled"
+        );
+        focus(&mut app, Some(w.bare));
+        assert_eq!(outline(&app, w.ringed), Some(own()), "its own back");
+        app.world_mut().entity_mut(w.bare).remove::<Outline>();
+        app.update();
+        assert_eq!(outline(&app, w.bare), Some(restyled.outline()), "held anew");
+        app.world_mut().entity_mut(w.ringed).remove::<Outline>();
+        focus(&mut app, Some(w.ringed));
+        focus(&mut app, None);
+        assert_eq!(outline(&app, w.ringed), None, "taken away meanwhile");
+    }
+
+    /// A widget that stops being an indicator while its ring shows has its
+    /// own outline back at once, focus staying where it is.
+    ///
+    /// Wrong answer: rings let go of only as the focus moves, which leaves
+    /// the ring on, and the game's outline held back, until it does.
+    /// Ruled out by: the gold outline back with the focus unmoved.
+    #[test]
+    fn a_widget_no_longer_an_indicator_has_its_own_outline_back() {
+        let (mut app, w) = app();
+        focus(&mut app, Some(w.ringed));
+        app.world_mut()
+            .entity_mut(w.ringed)
+            .remove::<FocusIndicator>();
+        app.update();
+        assert_eq!(outline(&app, w.ringed), Some(own()));
+    }
+
+    /// A ring a fade has cleared, a fade of no time begun late in a frame,
+    /// isn't taken for the widget's own outline: the gold one is back once
+    /// the ring goes and the fade is taken away. Nor is the widget's own
+    /// outline written in `Last`, before the fades dim it, lost.
+    ///
+    /// Wrong answers: the fade's dimming of the ring taken for a write by
+    /// the game, so that a dimmed ring is put back as the widget's own;
+    /// and a write the fade finds before the ring's hold does taken for
+    /// the fade's own. Ruled out by: the gold outline after, and the blue
+    /// one written in `Last` after.
+    #[test]
+    fn a_ring_cleared_by_a_fade_is_not_the_widgets_own() {
+        for write in [false, true] {
+            let (mut app, w) = app();
+            focus(&mut app, Some(w.ringed));
+            let blue = Outline::new(px(5), px(2), BLUE);
+            let ringed = w.ringed;
+            app.add_systems(
+                Last,
+                (move |mut commands: Commands,
+                       mut outlines: Query<&mut Outline>,
+                       mut once: Local<bool>| {
+                    if !std::mem::replace(&mut *once, true) {
+                        let fade = FadeOut::new(0.0, AfterFade::Stay);
+                        commands.entity(ringed).insert(fade);
+                        if write {
+                            *outlines.get_mut(ringed).unwrap() = blue;
+                        }
+                    }
+                })
+                .before(UiPhase::FinalPaint),
+            );
+            app.update();
+            let dimmed = outline(&app, w.ringed).unwrap();
+            assert_eq!(dimmed.width, ring(&app).width, "{write}: the ring, held");
+            assert!(
+                dimmed.color.alpha() < ring(&app).color.alpha(),
+                "{write}: cleared"
+            );
+            // The fade lets go of the focus, and the ring goes.
+            ui_testkit::frames(&mut app, 2);
+            app.world_mut().entity_mut(w.ringed).remove::<FadeOut>();
+            app.update();
+            let expected = if write { blue } else { own() };
+            assert_eq!(outline(&app, w.ringed), Some(expected), "{write}");
         }
     }
 }
