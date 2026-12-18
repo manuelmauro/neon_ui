@@ -1348,6 +1348,117 @@ mod tests {
         assert!(!app2.world().entity(button).contains::<HeldByScroll>());
     }
 
+    fn cancel_touch(app: &mut App, id: u64) {
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Canceled,
+            position: Vec2::ZERO,
+            window: Entity::PLACEHOLDER,
+            force: None,
+            id,
+        });
+        app.update();
+    }
+
+    /// A sideways swipe on the paged list in `paged`, far enough to turn
+    /// the page had it ended, that never ends: it holds the button off.
+    fn lose_a_swipe(app: &mut App, button: Entity, dx: f32) {
+        drag_by(app, button, Vec2::new(dx / 2.0, 4.0));
+        drag_by(app, button, Vec2::new(dx / 2.0, -4.0));
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
+    }
+
+    /// A swipe whose end never came (the platform took the touch over, and
+    /// its cancel missed the area) is forgotten as the next gesture starts:
+    /// the button is let go, no page turns, and a drag up or down scrolls
+    /// again. A finger put down beside one still down starts no gesture,
+    /// and leaves the swipe under way.
+    ///
+    /// Wrong-answer: the swipe left as it was, keeping the drags that
+    /// follow as its own (the scroll stuck, the button held off).
+    /// Ruled-out-by: the button let go, and the drag up that scrolls.
+    /// Wrong-answer: the swipe forgotten by ending it, as a drag end would.
+    /// Ruled-out-by: the page it went far enough to turn stays put.
+    /// Wrong-answer: any finger put down forgets it, even a second one.
+    /// Ruled-out-by: the swipe with a finger still down keeps the button
+    /// held, and turns the page as it ends.
+    #[test]
+    fn a_new_touch_forgets_a_swipe_that_never_ended() {
+        let mut app = app();
+        let (scroll, pager, button) = paged(&mut app);
+        lose_a_swipe(&mut app, button, -60.0);
+
+        start_touch(&mut app, 2);
+        assert!(!app.world().entity(button).contains::<HeldByScroll>());
+        assert_eq!(page(&app, pager), 1, "forgetting turns nothing");
+        drag_by(&mut app, button, Vec2::new(4.0, -30.0));
+        drag_by(&mut app, button, Vec2::new(0.0, -10.0));
+        assert!(scrolled(&app, scroll) > 0.0, "a drag up scrolls");
+        end_drag_on(&mut app, button);
+        assert_eq!(page(&app, pager), 1, "and turns nothing");
+
+        // The control: the first finger is still down as a second one
+        // comes.
+        let mut app = self::app();
+        let (_, pager, button) = paged(&mut app);
+        start_touch(&mut app, 1);
+        lose_a_swipe(&mut app, button, -60.0);
+        start_touch(&mut app, 2);
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
+        end_drag_on(&mut app, button);
+        assert_eq!(page(&app, pager), 2, "the swipe was still under way");
+    }
+
+    /// A swipe whose last finger the platform cancelled, the cancel
+    /// missing the area, is forgotten then and there: its edge stops
+    /// lighting and the button is let go, not left until the next touch.
+    /// A cancel of one finger of two leaves the swipe under way.
+    ///
+    /// Wrong-answer: the swipe kept until the next gesture starts.
+    /// Ruled-out-by: the edge dark and the button let go as the cancel
+    /// comes, with no touch since.
+    /// Wrong-answer: any finger cancelled forgets it.
+    /// Ruled-out-by: the cancel with a finger still down keeps the edge
+    /// lit and the button held.
+    #[test]
+    fn a_cancelled_last_finger_forgets_a_swipe() {
+        let pulled = |app: &mut App| {
+            let world = app.world_mut();
+            world
+                .query_filtered::<&Overscroll, With<crate::headless::PageSwipe>>()
+                .single(world)
+                .unwrap()
+                .pulled(Edge::Left)
+        };
+        // On the first page, swiped to the right: past the left edge.
+        let first_page = |app: &mut App| {
+            let (_, pager, button) = paged(app);
+            app.world_mut()
+                .get_mut::<crate::headless::Pager>(pager)
+                .unwrap()
+                .page = 0;
+            button
+        };
+
+        let mut app = app();
+        let button = first_page(&mut app);
+        start_touch(&mut app, 1);
+        lose_a_swipe(&mut app, button, 60.0);
+        assert_eq!(pulled(&mut app), 30.0, "pulled past the left edge");
+        cancel_touch(&mut app, 1);
+        assert_eq!(pulled(&mut app), 0.0, "the edge let go");
+        assert!(!app.world().entity(button).contains::<HeldByScroll>());
+
+        // The control: a second finger is cancelled, the first still down.
+        let mut app = self::app();
+        let button = first_page(&mut app);
+        start_touch(&mut app, 1);
+        start_touch(&mut app, 2);
+        lose_a_swipe(&mut app, button, 60.0);
+        cancel_touch(&mut app, 2);
+        assert_eq!(pulled(&mut app), 30.0, "still lit");
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
+    }
+
     /// A drag scrolls once it passes the slop, within the content, and
     /// holds off the control it started on until it ends.
     #[test]
@@ -1615,5 +1726,70 @@ mod tests {
         );
         assert!(!app.world().entity(button).contains::<HeldByScroll>());
         assert_eq!(fling_speed(&app, scroll), 0.0);
+    }
+
+    /// A lost drag is forgotten however little it did: one still within
+    /// the slop, and a touch that only caught a fling.
+    ///
+    /// Wrong-answer: only a drag that picked its way (or only one that
+    /// moved) is under way.
+    /// Ruled-out-by: the 7 dp across, short of the slop, left over would
+    /// make the next drag up sideways, and the scroll wouldn't move; and
+    /// the control held by the touch that caught the fling, which never
+    /// moved, is let go.
+    #[test]
+    fn a_new_touch_forgets_a_lost_drag_however_little_it_did() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        drag_by(&mut app, button, Vec2::new(7.0, 0.0));
+        start_touch(&mut app, 2);
+        for _ in 0..3 {
+            drag(&mut app, button, -4.0);
+        }
+        assert_eq!(scrolled(&app, scroll), 8.0, "up, from the slop on");
+
+        let mut app = self::app();
+        let (scroll, button) = self::scroll(&mut app);
+        paced(&mut app);
+        for _ in 0..3 {
+            drag(&mut app, button, -20.0);
+        }
+        end_drag_on(&mut app, button);
+        press(&mut app, button);
+        assert_eq!(fling_speed(&app, scroll), 0.0, "caught");
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
+        start_touch(&mut app, 2);
+        assert!(!app.world().entity(button).contains::<HeldByScroll>());
+    }
+
+    /// A drag lost while the scroll flings (a second finger dragging on
+    /// as the first lifted and flung it) is let go without the fling: the
+    /// new touch catches it, holding off the control under it rather than
+    /// pressing it.
+    ///
+    /// Wrong-answer: the drag forgotten with all it holds, its fling too.
+    /// Ruled-out-by: the scroll still flinging after the new touch, and
+    /// the control it lands on held off, not pressed.
+    #[test]
+    fn a_new_touch_keeps_a_fling_for_it_to_catch() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        paced(&mut app);
+        for _ in 0..3 {
+            drag(&mut app, button, -10.0);
+        }
+        end_drag_on(&mut app, button);
+        // The second finger, still dragging, is lost.
+        for _ in 0..3 {
+            drag(&mut app, button, -10.0);
+        }
+        assert!(fling_speed(&app, scroll) > 0.0);
+
+        start_touch(&mut app, 3);
+        assert!(fling_speed(&app, scroll) > 0.0, "still flinging");
+        press(&mut app, button);
+        assert_eq!(fling_speed(&app, scroll), 0.0, "caught");
+        let held = app.world().entity(button);
+        assert!(held.contains::<HeldByScroll>() && !held.contains::<Pressed>());
     }
 }
