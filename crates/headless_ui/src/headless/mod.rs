@@ -95,13 +95,17 @@ impl Plugin for HeadlessPlugin {
                     .chain()
                     .after(bevy::picking::PickingSystems::Last),
             )
+            // They check and lock the parts' options and keys, which their
+            // looks follow: so before the states are worked out, or a part
+            // is drawn for a frame as it was and eases to how it is.
             .add_systems(
                 Update,
                 (
                     stepper::disable_stepper_keys,
                     pager::disable_pager_steps,
                     choice::check_choices,
-                ),
+                )
+                    .before(crate::interaction::InteractionSystems::States),
             );
         dropdown::plugin(app);
         carousel::plugin(app);

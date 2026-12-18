@@ -2,6 +2,7 @@
 //! touch targets, sit on the shared headless parts, and their skins ease,
 //! lift and print their patterns.
 
+use bevy::reflect::tuple_struct::GetTupleStructField;
 use bevy::{
     input_focus::{InputFocus, InputFocusVisible},
     prelude::*,
@@ -150,6 +151,54 @@ fn a_chosen_option_takes_the_chosen_skin() {
         .map(|e| *app.world().get::<Skin>(e).unwrap())
         .collect();
     assert_eq!(skins, [skin::CHIP_OFF, skin::CHIP_ON]);
+}
+
+/// A choice is drawn as it is set from the frame it spawns: its chosen
+/// option in the chosen skin, the others not, and every option of a
+/// locked choice disabled.
+///
+/// Wrong answer: options checked and locked after the looks are worked
+/// out in a frame, which draws the chosen option unchosen and the locked
+/// ones enabled, and eases them over in the frames after.
+#[test]
+fn a_choice_is_drawn_as_it_is_set_from_the_start() {
+    let mut app = app();
+    let palette = *app.world().resource::<Palette>();
+    let options = || vec!["Tea".into(), "Coffee".into()];
+    let spawn = |app: &mut App, choice: Choice| {
+        app.world_mut()
+            .commands()
+            .spawn_scene(bsn! { @PastelChoice { @options: options() } })
+            .insert(choice)
+            .id()
+    };
+    let open = spawn(
+        &mut app,
+        Choice {
+            selected: 1,
+            disabled: false,
+        },
+    );
+    let locked = spawn(
+        &mut app,
+        Choice {
+            selected: 1,
+            disabled: true,
+        },
+    );
+    app.update();
+    let chips = |app: &App, choice: Entity| -> Vec<skin::Shade> {
+        let children = app.world().get::<Children>(choice).unwrap();
+        children.iter().map(|chip| shown(app, chip)).collect()
+    };
+    assert_eq!(
+        chips(&app, open),
+        [skin::CHIP_OFF.idle, skin::CHIP_ON.idle].map(|look| look.resolve(&palette)),
+    );
+    assert_eq!(
+        chips(&app, locked),
+        [skin::CHIP_OFF.disabled, skin::CHIP_ON.disabled].map(|look| look.resolve(&palette)),
+    );
 }
 
 /// A skin that prints a pattern prints it on a layer under the widget's
@@ -388,6 +437,16 @@ fn a_widget_takes_the_corners_of_a_new_skin() {
     assert_eq!(corners(&app, button), [Vec2::splat(60.0); 4]);
     let layer = app.world().get::<Children>(button).unwrap()[0];
     assert_eq!(corners(&app, layer), inner_corners(&app, button));
+}
+
+/// The look a widget shows: between two looks while it eases.
+fn shown(app: &App, widget: Entity) -> skin::Shade {
+    let state = app.world().get::<skin::SkinState>(widget).unwrap();
+    state
+        .get_field::<Option<skin::Shade>>(0)
+        .copied()
+        .flatten()
+        .unwrap()
 }
 
 /// A widget whose skin is changed in place to one that prints a pattern
