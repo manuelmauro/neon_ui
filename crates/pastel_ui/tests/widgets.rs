@@ -182,7 +182,7 @@ fn a_patterned_skin_prints_under_the_content() {
 /// spawns, and from the frame it resizes: stretched over the node, the
 /// part of the tiled texture it shows fitted to the node's size in that
 /// same frame from the tile's corner, inside its node's corners, in its
-/// ink. On a skinned widget and on a printed card alike.
+/// pattern and ink. On a skinned widget and on a printed card alike.
 ///
 /// Wrong answer: an image sized to its texture rect ([`NodeImageMode::Auto`]),
 /// which Bevy draws in the proportions it measured a frame earlier: a
@@ -204,6 +204,7 @@ fn a_pattern_covers_its_node_from_the_frame_it_spawns_or_resizes() {
     });
     let palette = *app.world().resource::<Palette>();
     let skin_ink = skin::BUTTON_FORWARD.idle.resolve(&palette).pattern;
+    let skin_pattern = skin::BUTTON_FORWARD.pattern().unwrap().pattern;
     let card_ink = fill.ink.resolve(&palette);
     let covered = |app: &mut App, when: &str| {
         let layers = all::<With<PatternLayer>>(app);
@@ -211,16 +212,13 @@ fn a_pattern_covers_its_node_from_the_frame_it_spawns_or_resizes() {
         for layer in layers {
             let parent = app.world().get::<ChildOf>(layer).unwrap().parent();
             assert_eq!(corners(app, layer), inner_corners(app, parent), "{when}");
-            let ink = match app.world().get::<Skin>(parent) {
-                Some(_) => skin_ink,
-                None => card_ink,
+            let (pattern, ink) = match app.world().get::<Skin>(parent) {
+                Some(_) => (skin_pattern, skin_ink),
+                None => (fill.pattern, card_ink),
             };
-            assert_eq!(
-                app.world().get::<ImageNode>(layer).unwrap().color,
-                ink,
-                "{when}"
-            );
             let image = app.world().get::<ImageNode>(layer).unwrap();
+            assert_eq!(image.image, pattern.handle(), "{when}");
+            assert_eq!(image.color, ink, "{when}");
             assert_eq!(image.image_mode, NodeImageMode::Stretch, "{when}");
             let scale = app.world().get::<PatternLayer>(layer).unwrap().scale;
             let tiles = size(app, layer) / scale;
