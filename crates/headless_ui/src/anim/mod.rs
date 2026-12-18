@@ -5,16 +5,11 @@ mod held;
 mod inert;
 
 use bevy::{
-    a11y::AccessibilitySystems,
-    ecs::relationship::Relationship,
-    input_focus::{InputFocusSystems, tab_navigation::TabIndex},
-    picking::Pickable,
-    prelude::*,
-    ui::{UiSystems, auto_directional_navigation::AutoDirectionalNavigation},
-    ui_widgets::MenuFocusSystem,
+    a11y::AccessibilitySystems, ecs::relationship::Relationship, input_focus::InputFocusSystems,
+    picking::Pickable, prelude::*, ui::UiSystems, ui_widgets::MenuFocusSystem,
 };
 
-use crate::hold::{Holder, hold_back, hold_off, pass_our_tick};
+use crate::hold::{self, At, Holding, Keys, hold_back};
 use crate::popup::{PopupOf, UiTree};
 use colours::{ColourTracks, Painted};
 use held::{Hidden, hide_again, hide_new_node};
@@ -89,7 +84,7 @@ pub enum AfterFade {
 ///     after the frame's picking, as in `Update`, it is never picked):
 ///     what was written comes back when the fade is taken away;
 ///   - they leave the tab order and directional navigation: the fade
-///     holds their [`TabIndex`] and [`AutoDirectionalNavigation`] off
+///     holds their [`TabIndex`](bevy::input_focus::tab_navigation::TabIndex) and [`AutoDirectionalNavigation`](bevy::ui::auto_directional_navigation::AutoDirectionalNavigation) off
 ///     them, so they can't be focused at all. One put on such a node
 ///     meanwhile is recorded and taken off again as it is put there, and
 ///     the latest comes back when the fade is taken away. One taken off
@@ -173,36 +168,31 @@ struct Fading {
 #[derive(Component, Debug)]
 pub(crate) struct Faded {
     /// How it takes the pointer.
-    pickable: Holder<Pickable>,
-    /// Where it is in the tab order.
-    tab_index: Holder<TabIndex>,
-    /// Whether it is on the arrows.
-    directional: Holder<AutoDirectionalNavigation>,
+    pickable: At<Pickable>,
+    /// Where it is in the tab order, and whether it is on the arrows.
+    keys: Keys,
     /// Whether screen readers see it.
     hidden: Hidden,
     /// Each colour it draws.
     colours: ColourTracks,
 }
 
-impl Faded {
-    /// Takes `node` over as a fade comes to cover it. Called from a
-    /// command, which then calls [`pass_our_tick`].
+impl Holding for Faded {
+    /// Takes `node` over as a fade comes to cover it.
     fn seize(node: &mut EntityWorldMut) -> Self {
         Faded {
-            pickable: Holder::seize_at(node),
-            tab_index: Holder::seize_off(node),
-            directional: Holder::seize_off(node),
+            pickable: At::seize(node),
+            keys: Keys::seize(node),
             hidden: Hidden::seize(node),
             colours: ColourTracks::default(),
         }
     }
 
     /// Puts back on `node`, no longer under a fade, what the fade held
-    /// back of it but its colours.
-    fn put_back_held(self, node: &mut EntityWorldMut) {
+    /// back of it but its colours, which [`fade`] has put back.
+    fn put_back(self, node: &mut EntityWorldMut) {
         self.pickable.put_back(node);
-        self.tab_index.put_back(node);
-        self.directional.put_back(node);
+        self.keys.put_back(node);
         self.hidden.put_back(node);
     }
 }
@@ -233,6 +223,7 @@ impl Plugin for AnimPlugin {
         if app.is_plugin_added::<AnimPlugin>() {
             return;
         }
+        hold::keys_off::<Faded>(app);
         app.add_plugins(crate::popup::PopupPlugin)
             .register_type::<FadeOut>()
             .add_observer(start_fade)
@@ -240,8 +231,6 @@ impl Plugin for AnimPlugin {
             .add_observer(adopt_newcomer::<ChildOf>)
             .add_observer(adopt_newcomer::<PopupOf>)
             .add_observer(adopt_orphaned_popup)
-            .add_observer(hold_off::<Faded, TabIndex>)
-            .add_observer(hold_off::<Faded, AutoDirectionalNavigation>)
             .add_observer(hide_new_node)
             .add_systems(
                 PreUpdate,
@@ -260,9 +249,7 @@ impl Plugin for AnimPlugin {
             )
             .add_systems(
                 Last,
-                (hold_back::<Faded, Pickable>, fade)
-                    .chain()
-                    .in_set(FadeSystems),
+                (hold_back::<Pickable>, fade).chain().in_set(FadeSystems),
             );
     }
 
@@ -283,16 +270,11 @@ fn mark_faded(
     for entity in tree.down(entity) {
         if unfaded.contains(entity) {
             commands.queue(move |world: &mut World| {
-                let Ok(mut node) = world.get_entity_mut(entity) else {
-                    return;
-                };
-                // Taken over already by a fade begun with this one.
-                if node.contains::<Faded>() {
-                    return;
+                // Taken over already by a fade begun with this one, it
+                // keeps what it had.
+                if let Ok(mut node) = world.get_entity_mut(entity) {
+                    hold::hold::<Faded>(&mut node);
                 }
-                let faded = Faded::seize(&mut node);
-                node.insert(faded);
-                pass_our_tick(world);
             });
         }
     }
@@ -393,10 +375,8 @@ fn fade(
         // The fade has been taken away: what it held back is put back.
         faded.colours.put_back(&mut painted);
         commands.queue(move |world: &mut World| {
-            if let Ok(mut node) = world.get_entity_mut(entity)
-                && let Some(faded) = node.take::<Faded>()
-            {
-                faded.put_back_held(&mut node);
+            if let Ok(mut node) = world.get_entity_mut(entity) {
+                hold::let_go::<Faded>(&mut node);
             }
         });
     }

@@ -1,16 +1,29 @@
-//! Holding a component back on a node: something that wants a node to
-//! have a component its own way for a while (a [`FadeOut`] over it, a
+//! Holding a whole component back on a node: something that wants a node
+//! to have a component its own way for a while (a [`FadeOut`] over it, a
 //! [`Carousel`] that hasn't committed the page it is on), without taking
 //! the component from whoever else writes it.
 //!
 //! One rule for each: while a holder holds a node, it holds the
-//! component at [`HeldAt::HELD`], or off the node ([`HeldOff`]). A write
-//! by anyone else meanwhile is seen and recorded, and the node is held
-//! back again; when the holder lets go, the latest write recorded is put
-//! back, or, with none, what the node had before. Each holder keeps its
-//! own record ([`Holds`]), so two can hold a component off one node: what
-//! one puts back as it lets go is a write the other records, and the
-//! node has the component again only once neither holds it.
+//! component at a value ([`HeldAt`]), or off the node ([`HeldOff`]). A
+//! write by anyone else meanwhile is seen and recorded, and the node is
+//! held back again; when the holder lets go, the latest write recorded is
+//! put back, or, with none, what the node had before.
+//!
+//! - A component held at a value has one holder, named by its policy
+//!   ([`HeldAt::By`]): two would each take the other's held value for a
+//!   write.
+//! - The components held off are the keys ([`Keys`]: the tab index and
+//!   the arrows), and any number of holders can hold them off one node,
+//!   each keeping its own record ([`HoldsKeys`]): what one puts back as it
+//!   lets go is a write the others record, and the node has its keys
+//!   again only once none holds them.
+//!
+//! A holder takes a node over with [`hold`] and lets go of it with
+//! [`let_go`]. What it holds a node for (a fade around it, a page out of
+//! the carousel's commit) is its own; what counts as under a node is the
+//! kit's [`UiTree`](crate::popup::UiTree). Fields of a component (the
+//! screen readers' hidden flag) and markers held on are held by rules of
+//! their own, outside this module.
 //!
 //! [`FadeOut`]: crate::anim::FadeOut
 //! [`Carousel`]: crate::headless::Carousel
@@ -18,46 +31,85 @@
 use bevy::{
     ecs::{change_detection::Tick, component::Mutable},
     input_focus::tab_navigation::TabIndex,
-    picking::Pickable,
     prelude::*,
     ui::auto_directional_navigation::AutoDirectionalNavigation,
 };
 
-/// A component on each node held, which keeps a [`Holder`] of `T`.
-pub(crate) trait Holds<T>: Component<Mutability = Mutable> {
-    /// Its holder of `T`.
-    fn holder(&mut self) -> &mut Holder<T>;
+/// A holder: its component on each node it holds, made as it takes the
+/// node over and given up as it lets go. Taken over and let go of only by
+/// [`hold`] and [`let_go`].
+pub(crate) trait Holding: Component<Mutability = Mutable> + Sized {
+    /// Takes `node` over: records what it has and holds it back.
+    fn seize(node: &mut EntityWorldMut) -> Self;
+
+    /// Puts back on `node`, which no longer has this holder, what it
+    /// would have if it weren't held.
+    fn put_back(self, node: &mut EntityWorldMut);
 }
 
-/// A component held at a value. Each holder has its [`hold_back`]
-/// system, which sees a write by its change tick or its removal, and
-/// holds the node back in that frame.
+/// Has `H` hold `node`, unless it holds it already, which keeps the
+/// record it has.
+pub(crate) fn hold<H: Holding>(node: &mut EntityWorldMut) {
+    if !node.contains::<H>() {
+        let held = H::seize(node);
+        node.insert(held);
+    }
+}
+
+/// Has `H` let go of `node`, if it holds it: takes the holder off first,
+/// so that its own observers don't take what it puts back for a write
+/// and hold it off again.
+pub(crate) fn let_go<H: Holding>(node: &mut EntityWorldMut) {
+    if let Some(held) = node.take::<H>() {
+        held.put_back(node);
+    }
+}
+
+/// A component held at a value, by one holder. That holder's
+/// [`hold_back`] system sees a write by its change tick or its removal,
+/// and holds the node back in that frame.
 pub(crate) trait HeldAt: Component<Mutability = Mutable> + Clone + PartialEq {
     /// What a node held has.
     const HELD: Self;
+
+    /// The one holder, which keeps an [`At`] of it.
+    type By: Component<Mutability = Mutable>;
+
+    /// The holder's record of it.
+    fn record(by: &mut Self::By) -> &mut At<Self>;
 }
 
-/// A component held off the nodes held. Each holder has its [`hold_off`]
-/// observer, which takes one put on such a node off again as it is put
-/// there: nothing reads it meanwhile. One taken away from a node that,
-/// held, has none can't be seen, so the one from before comes back.
-pub(crate) trait HeldOff: Component + Clone + PartialEq {}
-
-/// How a node takes the pointer: off it.
-impl HeldAt for Pickable {
-    const HELD: Self = Pickable::IGNORE;
+/// A component held off the nodes held: one of the [`Keys`]. Each holder
+/// has its [`hold_off`] observer, which takes one put on such a node off
+/// again as it is put there: nothing reads it meanwhile. One taken away
+/// from a node that, held, has none can't be seen, so the one from before
+/// comes back. A key that a component put on such a node requires (Bevy's
+/// `Tab` requires a `TabIndex`) comes with it as anyone's write does, and
+/// so is recorded as the latest.
+pub(crate) trait HeldOff: Component + Clone + PartialEq {
+    /// Its record among the keys.
+    fn record(keys: &mut Keys) -> &mut Off<Self>;
 }
 
 /// Where a node is in the tab order: out of it, and not to be focused
 /// at all. [`TabIndex(-1)`](TabIndex) would leave it out of the order,
 /// but Bevy's `AcquireFocus` still focuses a node with any tab index.
-impl HeldOff for TabIndex {}
+impl HeldOff for TabIndex {
+    fn record(keys: &mut Keys) -> &mut Off<Self> {
+        &mut keys.tab_index
+    }
+}
 
 /// Whether a node is on the arrows: off them. The marker has no value
 /// that takes a node off them.
-impl HeldOff for AutoDirectionalNavigation {}
+impl HeldOff for AutoDirectionalNavigation {
+    fn record(keys: &mut Keys) -> &mut Off<Self> {
+        &mut keys.directional
+    }
+}
 
-/// One component of a node held: what the node would have if it weren't.
+/// A component of a node held at a value: what the node would have if it
+/// weren't held.
 ///
 /// A write by anyone else is known by the component's change tick,
 /// whatever it writes, even just what the holder holds it at, and its
@@ -66,7 +118,7 @@ impl HeldOff for AutoDirectionalNavigation {}
 /// those it makes in [`hold_back`] are older than its next run, and one
 /// it makes by a command, putting the component in, is known by its tick.
 #[derive(Debug)]
-pub(crate) struct Holder<T> {
+pub(crate) struct At<T> {
     /// What the node would have if it weren't held.
     without: Option<T>,
     /// The tick of the holder's own last write made by a command, until
@@ -75,20 +127,11 @@ pub(crate) struct Holder<T> {
     ours: Option<Tick>,
 }
 
-impl<T: HeldOff> Holder<T> {
-    /// Takes `node` over: records what it has, and takes it off.
-    pub(crate) fn seize_off(node: &mut EntityWorldMut) -> Self {
-        Holder {
-            without: node.take::<T>(),
-            ours: None,
-        }
-    }
-}
-
-impl<T: HeldAt> Holder<T> {
-    /// Takes `node` over: records what it has, and holds it. Called from
-    /// a command, which then calls [`pass_our_tick`].
-    pub(crate) fn seize_at(node: &mut EntityWorldMut) -> Self {
+impl<T: HeldAt> At<T> {
+    /// Takes `node` over: records what it has, and holds it. Moves the
+    /// world's change tick on past the write, so that a write straight
+    /// after it, before any system runs, isn't taken for the holder's.
+    pub(crate) fn seize(node: &mut EntityWorldMut) -> Self {
         let without = node.get::<T>().cloned();
         let ours = match node.get_mut::<T>() {
             Some(mut found) => (*found != T::HELD).then(|| {
@@ -100,92 +143,286 @@ impl<T: HeldAt> Holder<T> {
                 node.get_ref::<T>().map(|found| found.last_changed())
             }
         };
-        Holder { without, ours }
+        node.world_scope(World::increment_change_tick);
+        At { without, ours }
+    }
+
+    /// Puts back on `node` what it would have if it weren't held: called
+    /// from [`Holding::put_back`].
+    pub(crate) fn put_back(self, node: &mut EntityWorldMut) {
+        put_back(self.without, node);
     }
 }
 
-impl<T: Component + Clone + PartialEq> Holder<T> {
-    /// Puts back on `node`, which this holder no longer holds, what it
-    /// would have if it weren't held. [`hold_back`] or [`hold_off`] has
-    /// recorded the writes made before.
-    pub(crate) fn put_back(self, node: &mut EntityWorldMut) {
-        match self.without {
-            Some(without) => {
-                if node.get::<T>() != Some(&without) {
-                    node.insert(without);
-                }
+/// A component of a node held off it: what the node would have if it
+/// weren't held. A write by anyone else is an insert, seen by
+/// [`hold_off`].
+#[derive(Debug)]
+pub(crate) struct Off<T> {
+    /// What the node would have if it weren't held.
+    without: Option<T>,
+}
+
+impl<T: HeldOff> Off<T> {
+    fn seize(node: &mut EntityWorldMut) -> Self {
+        Off {
+            without: node.take::<T>(),
+        }
+    }
+
+    fn put_back(self, node: &mut EntityWorldMut) {
+        put_back(self.without, node);
+    }
+}
+
+/// Puts `without` on `node`, or takes what is there off for none.
+fn put_back<T: Component + PartialEq>(without: Option<T>, node: &mut EntityWorldMut) {
+    match without {
+        Some(without) => {
+            if node.get::<T>() != Some(&without) {
+                node.insert(without);
             }
-            None => {
-                node.remove::<T>();
-            }
+        }
+        None => {
+            node.remove::<T>();
         }
     }
 }
 
-/// Records each write by anyone else to a `T` on a node an `H` holds,
-/// and holds the node back again. Visits only the nodes whose `T` was
-/// written or taken away since it last ran, so that a frame no one
+/// A node's keys, held off it: its [`TabIndex`], so that Tab passes it by
+/// and nothing focuses it, and its [`AutoDirectionalNavigation`], so that
+/// the arrows pass it by. One holder's record of them.
+#[derive(Debug)]
+pub(crate) struct Keys {
+    tab_index: Off<TabIndex>,
+    directional: Off<AutoDirectionalNavigation>,
+}
+
+impl Keys {
+    /// Takes `node`'s keys off it, recording them: called from
+    /// [`Holding::seize`].
+    pub(crate) fn seize(node: &mut EntityWorldMut) -> Self {
+        Keys {
+            tab_index: Off::seize(node),
+            directional: Off::seize(node),
+        }
+    }
+
+    /// Puts back on `node` the keys it would have if it weren't held:
+    /// called from [`Holding::put_back`].
+    pub(crate) fn put_back(self, node: &mut EntityWorldMut) {
+        self.tab_index.put_back(node);
+        self.directional.put_back(node);
+    }
+}
+
+/// A holder of nodes' [`Keys`]: its component on each node it holds.
+pub(crate) trait HoldsKeys: Component<Mutability = Mutable> {
+    /// Its record of the node's keys.
+    fn keys(&mut self) -> &mut Keys;
+}
+
+/// Has `H` hold the keys off the nodes it holds: a key put on one is
+/// recorded and taken off again ([`hold_off`]), for each of the keys.
+pub(crate) fn keys_off<H: HoldsKeys>(app: &mut App) {
+    app.add_observer(hold_off::<H, TabIndex>)
+        .add_observer(hold_off::<H, AutoDirectionalNavigation>);
+}
+
+/// Records each write by anyone else to a `T` on a node its holder
+/// holds, and holds the node back again. Visits only the nodes whose `T`
+/// was written or taken away since it last ran, so that a frame no one
 /// writes to costs nothing here.
-pub(crate) fn hold_back<H: Holds<T>, T: HeldAt>(
-    mut written: Query<(&mut H, &mut T), Changed<T>>,
+pub(crate) fn hold_back<T: HeldAt>(
+    mut written: Query<(&mut T::By, &mut T), Changed<T>>,
     mut removed: RemovedComponents<T>,
-    mut bare: Query<&mut H, Without<T>>,
+    mut bare: Query<&mut T::By, Without<T>>,
     mut commands: Commands,
 ) {
     for (mut held, mut found) in &mut written {
-        let holder = held.holder();
-        if holder.ours.take() == Some(found.last_changed()) {
+        let record = T::record(&mut held);
+        if record.ours.take() == Some(found.last_changed()) {
             continue;
         }
-        holder.without = Some(found.clone());
+        record.without = Some(found.clone());
         // Written here, it is older than this system's next run.
         found.set_if_neq(T::HELD);
     }
     for entity in removed.read() {
         if let Ok(mut held) = bare.get_mut(entity) {
-            let holder = held.holder();
-            holder.without = None;
-            holder.ours = None;
-            commands.queue(move |world: &mut World| hold_anew::<H, T>(world, entity));
+            let record = T::record(&mut held);
+            record.without = None;
+            record.ours = None;
+            commands.queue(move |world: &mut World| hold_anew::<T>(world, entity));
         }
     }
 }
 
 /// Puts the held component back on `entity`, still held, from which
 /// someone took it away, and marks the write as the holder's own. Queued
-/// by [`hold_back`] for a node with an `H` and no `T`, and run at the
+/// by [`hold_back`] for a node with a holder and no `T`, and run at the
 /// sync point straight after it, before anything else could change
 /// either.
-fn hold_anew<H: Holds<T>, T: HeldAt>(world: &mut World, entity: Entity) {
+fn hold_anew<T: HeldAt>(world: &mut World, entity: Entity) {
     let Ok(mut node) = world.get_entity_mut(entity) else {
         return;
     };
     node.insert(T::HELD);
     let tick = node.get_ref::<T>().map(|found| found.last_changed());
-    if let Some(mut held) = node.get_mut::<H>() {
-        held.holder().ours = tick;
+    if let Some(mut held) = node.get_mut::<T::By>() {
+        T::record(&mut held).ours = tick;
     }
-    pass_our_tick(world);
-}
-
-/// Moves the world's change tick on past writes a holder made by a
-/// command, so that a write straight after them, before any system runs
-/// (which moves it on), doesn't share their tick and isn't taken for the
-/// holder's.
-pub(crate) fn pass_our_tick(world: &mut World) {
     world.increment_change_tick();
 }
 
 /// Records a `T` put on a node an `H` holds, which holds it off, and
 /// takes it off again, at once: a command of the observer's runs before
 /// anything else does.
-pub(crate) fn hold_off<H: Holds<T>, T: HeldOff>(
+fn hold_off<H: HoldsKeys, T: HeldOff>(
     insert: On<Insert<T>>,
     mut nodes: Query<(&mut H, &T)>,
     mut commands: Commands,
 ) {
     if let Ok((mut held, found)) = nodes.get_mut(insert.entity) {
-        held.holder().without = Some(found.clone());
+        T::record(held.keys()).without = Some(found.clone());
         commands.entity(insert.entity).try_remove::<T>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Three holders of the keys, each knowing nothing of the others.
+    macro_rules! holder {
+        ($name:ident) => {
+            #[derive(Component, Debug)]
+            struct $name(Keys);
+
+            impl Holding for $name {
+                fn seize(node: &mut EntityWorldMut) -> Self {
+                    $name(Keys::seize(node))
+                }
+
+                fn put_back(self, node: &mut EntityWorldMut) {
+                    self.0.put_back(node);
+                }
+            }
+
+            impl HoldsKeys for $name {
+                fn keys(&mut self) -> &mut Keys {
+                    &mut self.0
+                }
+            }
+        };
+    }
+    holder!(A);
+    holder!(B);
+    holder!(C);
+
+    fn app() -> App {
+        let mut app = App::new();
+        keys_off::<A>(&mut app);
+        keys_off::<B>(&mut app);
+        keys_off::<C>(&mut app);
+        app
+    }
+
+    fn holding(app: &mut App, node: Entity, which: usize, on: bool) {
+        let mut node = app.world_mut().entity_mut(node);
+        match (which, on) {
+            (0, true) => hold::<A>(&mut node),
+            (1, true) => hold::<B>(&mut node),
+            (2, true) => hold::<C>(&mut node),
+            (0, false) => let_go::<A>(&mut node),
+            (1, false) => let_go::<B>(&mut node),
+            (_, false) => let_go::<C>(&mut node),
+            _ => unreachable!(),
+        }
+        app.world_mut().flush();
+    }
+
+    fn keys(app: &App, node: Entity) -> (Option<TabIndex>, bool) {
+        let node = app.world().entity(node);
+        (
+            node.get::<TabIndex>().copied(),
+            node.contains::<AutoDirectionalNavigation>(),
+        )
+    }
+
+    /// Every order of three.
+    const ORDERS: [[usize; 3]; 6] = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+
+    /// Three holders hold the keys off a node in any order, the game's
+    /// write while all hold it is recorded, and the node has that write,
+    /// and its arrows, back only once all three have let go, in any
+    /// order; a node beside it, held by the first to let go alone, has
+    /// its own back as that one lets go.
+    ///
+    /// Wrong answers: one holder's put-back reinstating what another
+    /// still holds, and a holder that puts back what it found, not the
+    /// latest write. Ruled out by: the keys after each let go, and the
+    /// 7 the game wrote, not the 2 the node had.
+    #[test]
+    fn holders_of_the_keys_compose_in_any_order() {
+        for seize in ORDERS {
+            for release in ORDERS {
+                let mut app = app();
+                let world = app.world_mut();
+                let node = world
+                    .spawn((TabIndex(2), AutoDirectionalNavigation::default()))
+                    .id();
+                let beside = world
+                    .spawn((TabIndex(4), AutoDirectionalNavigation::default()))
+                    .id();
+                for which in seize {
+                    holding(&mut app, node, which, true);
+                }
+                holding(&mut app, beside, release[0], true);
+                assert_eq!(keys(&app, node), (None, false));
+                app.world_mut().entity_mut(node).insert(TabIndex(7));
+                app.world_mut().flush();
+                assert_eq!(keys(&app, node), (None, false), "the write held off");
+                for (n, which) in release.into_iter().enumerate() {
+                    holding(&mut app, node, which, false);
+                    holding(&mut app, beside, which, false);
+                    let expected = if n == 2 {
+                        (Some(TabIndex(7)), true)
+                    } else {
+                        (None, false)
+                    };
+                    assert_eq!(keys(&app, node), expected, "{seize:?} {release:?} {n}");
+                    assert_eq!(keys(&app, beside), (Some(TabIndex(4)), true), "beside");
+                }
+            }
+        }
+    }
+
+    /// A key no holder found, put on while held, is the node's once let
+    /// go; and a node held twice by one holder keeps its first record.
+    ///
+    /// Wrong answers: a holder that puts back only what it found (none),
+    /// and one that records anew, as it holds a node again, what it holds
+    /// off it. Ruled out by: the arrows, put on while held, found after.
+    #[test]
+    fn a_key_put_on_while_held_is_the_nodes_after() {
+        let mut app = app();
+        let node = app.world_mut().spawn(TabIndex(1)).id();
+        holding(&mut app, node, 0, true);
+        app.world_mut()
+            .entity_mut(node)
+            .insert(AutoDirectionalNavigation::default());
+        app.world_mut().flush();
+        holding(&mut app, node, 0, true);
+        assert_eq!(keys(&app, node), (None, false));
+        holding(&mut app, node, 0, false);
+        assert_eq!(keys(&app, node), (Some(TabIndex(1)), true));
     }
 }

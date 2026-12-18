@@ -2,14 +2,14 @@
 
 use bevy::{
     camera::visibility::VisibilitySystems,
-    input_focus::{FocusCause, InputFocus, tab_navigation::TabIndex},
+    input_focus::{FocusCause, InputFocus},
     picking::Pickable,
     prelude::*,
-    ui::{UiSystems, auto_directional_navigation::AutoDirectionalNavigation},
+    ui::UiSystems,
 };
 
 use super::pager::{FLICK_VELOCITY, PageSwipe, Pager, pager_of};
-use crate::hold::{Holder, Holds, hold_off};
+use crate::hold::{self, Holding, HoldsKeys, Keys};
 use crate::overscroll::{Edge, Overscroll};
 
 /// How quickly a carousel's pan settles on a page, per second: a
@@ -276,7 +276,7 @@ pub(super) fn release_target(pan: f32, dx: f32, vx: f32, page: usize, last: usiz
 /// `UiTransform`'s translation and its `Visibility` to the carousel.
 ///
 /// While the page isn't committed, the carousel holds the
-/// [`TabIndex`] and the [`AutoDirectionalNavigation`] off each node on
+/// [`TabIndex`](bevy::input_focus::tab_navigation::TabIndex) and the [`AutoDirectionalNavigation`](bevy::ui::auto_directional_navigation::AutoDirectionalNavigation) off each node on
 /// it, whenever it comes there, so that neither Tab nor the arrows reach
 /// it; tab groups it leaves alone. One put on such a node meanwhile is
 /// recorded and taken off again as it is put there, and the latest is
@@ -329,44 +329,32 @@ pub struct CarouselSystems;
 struct Parked;
 
 /// A node on a page that isn't committed, of any carousel: the carousel
-/// holds its [`TabIndex`] and its [`AutoDirectionalNavigation`] off it,
+/// holds its [`TabIndex`](bevy::input_focus::tab_navigation::TabIndex) and its [`AutoDirectionalNavigation`](bevy::ui::auto_directional_navigation::AutoDirectionalNavigation) off it,
 /// by the rule of [`crate::hold`], so that neither Tab nor the arrows
 /// reach it, until it is on no such page. Tab groups are left alone:
 /// Bevy tabs through every group that isn't modal, wherever it is, so a
 /// group can't take what is in it out of the order.
 #[derive(Component, Debug)]
-struct OffTheKeys {
-    tab_index: Holder<TabIndex>,
-    directional: Holder<AutoDirectionalNavigation>,
-}
+struct OffTheKeys(Keys);
 
-impl OffTheKeys {
+impl Holding for OffTheKeys {
     fn seize(node: &mut EntityWorldMut) -> Self {
-        OffTheKeys {
-            tab_index: Holder::seize_off(node),
-            directional: Holder::seize_off(node),
-        }
+        OffTheKeys(Keys::seize(node))
     }
 
     fn put_back(self, node: &mut EntityWorldMut) {
-        self.tab_index.put_back(node);
-        self.directional.put_back(node);
+        self.0.put_back(node);
     }
 }
 
-impl Holds<TabIndex> for OffTheKeys {
-    fn holder(&mut self) -> &mut Holder<TabIndex> {
-        &mut self.tab_index
-    }
-}
-
-impl Holds<AutoDirectionalNavigation> for OffTheKeys {
-    fn holder(&mut self) -> &mut Holder<AutoDirectionalNavigation> {
-        &mut self.directional
+impl HoldsKeys for OffTheKeys {
+    fn keys(&mut self) -> &mut Keys {
+        &mut self.0
     }
 }
 
 pub(super) fn plugin(app: &mut App) {
+    hold::keys_off::<OffTheKeys>(app);
     app.register_type::<Carousel>()
         .register_type::<CarouselPage>()
         .register_type::<CarouselFocus>()
@@ -381,8 +369,6 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(unpark)
         .add_observer(adopt_moved)
         .add_observer(release_orphan)
-        .add_observer(hold_off::<OffTheKeys, TabIndex>)
-        .add_observer(hold_off::<OffTheKeys, AutoDirectionalNavigation>)
         .add_systems(
             Update,
             (move_carousels, focus_committed)
@@ -438,14 +424,14 @@ fn unmark_page(remove: On<Remove<CarouselPage>>, mut commands: Commands) {
 /// Takes what is on a page no longer committed off the keys.
 fn park(add: On<Add<Parked>>, mut commands: Commands) {
     let page = add.entity;
-    commands.queue(move |world: &mut World| settle(world, page));
+    commands.queue(move |world: &mut World| hold_where_parked(world, page));
 }
 
 /// Puts what is on a page committed again back on the keys, but what is
 /// also on a page around it that isn't committed.
 fn unpark(remove: On<Remove<Parked>>, mut commands: Commands) {
     let page = remove.entity;
-    commands.queue(move |world: &mut World| settle(world, page));
+    commands.queue(move |world: &mut World| hold_where_parked(world, page));
 }
 
 /// Takes what is spawned or moved onto a page that isn't committed off
@@ -459,7 +445,7 @@ fn adopt_moved(
 ) {
     let node = insert.entity;
     if held.contains(node) || parents.iter_ancestors(node).any(|e| parked.contains(e)) {
-        commands.queue(move |world: &mut World| settle(world, node));
+        commands.queue(move |world: &mut World| hold_where_parked(world, node));
     }
 }
 
@@ -472,36 +458,35 @@ fn release_orphan(
 ) {
     let node = remove.entity;
     if held.contains(node) {
-        commands.queue(move |world: &mut World| settle(world, node));
+        commands.queue(move |world: &mut World| hold_where_parked(world, node));
     }
 }
 
 /// Holds `root` and everything under it off the keys where they are on a
 /// page that isn't committed, and lets go of them where they aren't.
-fn settle(world: &mut World, root: Entity) {
+fn hold_where_parked(world: &mut World, root: Entity) {
     if world.get_entity(root).is_err() {
         return;
     }
     let mut parent = world.get::<ChildOf>(root).map(ChildOf::parent);
-    let mut parked = false;
+    let mut above = false;
     while let Some(ancestor) = parent {
-        parked |= world.get::<Parked>(ancestor).is_some();
+        above |= world.get::<Parked>(ancestor).is_some();
         parent = world.get::<ChildOf>(ancestor).map(ChildOf::parent);
     }
-    let mut todo = vec![(root, parked)];
+    let mut todo = vec![(root, above)];
     while let Some((entity, above)) = todo.pop() {
         let Ok(mut node) = world.get_entity_mut(entity) else {
             continue;
         };
-        let parked = above || node.contains::<Parked>();
-        if parked && !node.contains::<OffTheKeys>() {
-            let held = OffTheKeys::seize(&mut node);
-            node.insert(held);
-        } else if !parked && let Some(held) = node.take::<OffTheKeys>() {
-            held.put_back(&mut node);
+        let on_parked = above || node.contains::<Parked>();
+        if on_parked {
+            hold::hold::<OffTheKeys>(&mut node);
+        } else {
+            hold::let_go::<OffTheKeys>(&mut node);
         }
         if let Some(children) = world.get::<Children>(entity) {
-            todo.extend(children.iter().map(|child| (child, parked)));
+            todo.extend(children.iter().map(|child| (child, on_parked)));
         }
     }
 }

@@ -3,30 +3,25 @@
 //! order, whether it is on the arrows; and whether screen readers see it,
 //! a field of a component, held by a rule of its own ([`Hidden`]).
 
-use bevy::{
-    a11y::AccessibilityNode, input_focus::tab_navigation::TabIndex, picking::Pickable, prelude::*,
-    ui::auto_directional_navigation::AutoDirectionalNavigation,
-};
+use bevy::{a11y::AccessibilityNode, picking::Pickable, prelude::*};
 
 use super::Faded;
 use crate::a11y::Decoration;
-use crate::hold::{Holder, Holds};
+use crate::hold::{At, HeldAt, HoldsKeys, Keys};
 
-impl Holds<Pickable> for Faded {
-    fn holder(&mut self) -> &mut Holder<Pickable> {
-        &mut self.pickable
+/// How a node takes the pointer: off it, held by the fade alone.
+impl HeldAt for Pickable {
+    const HELD: Self = Pickable::IGNORE;
+    type By = Faded;
+
+    fn record(by: &mut Faded) -> &mut At<Self> {
+        &mut by.pickable
     }
 }
 
-impl Holds<TabIndex> for Faded {
-    fn holder(&mut self) -> &mut Holder<TabIndex> {
-        &mut self.tab_index
-    }
-}
-
-impl Holds<AutoDirectionalNavigation> for Faded {
-    fn holder(&mut self) -> &mut Holder<AutoDirectionalNavigation> {
-        &mut self.directional
+impl HoldsKeys for Faded {
+    fn keys(&mut self) -> &mut Keys {
+        &mut self.keys
     }
 }
 
