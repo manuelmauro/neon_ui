@@ -34,17 +34,20 @@ pub const DROPDOWN_Z: i32 = 100;
 /// it. While it is laid out to no size its popup hides, and takes no
 /// presses.
 ///
-/// Open, it spawns its popup as a UI root of its own, tied to it with
-/// [`PopupOf`], drawn at [`DROPDOWN_Z`] over the whole window: no panel or
-/// scroll around the dropdown clips it, and presses and keys in it don't
-/// go up through the dropdown and what is around it. It is under the
-/// dropdown all the same for a fade, which fades it and makes it inert with
-/// the dropdown. A press on it, outside the options, closes the popup. In it is an area kept inside
-/// the safe area, and the dropdown triggers [`DropdownPopupSpawned`] for
-/// a look to fill it: with a [`DropdownPopup`] frame holding a
-/// [`DropdownList`] column of [`DropdownOption`] buttons, one per option.
-/// The frame is hidden until placed by the dropdown (see
-/// [`DropdownPlacement`]), and scrolls if taller than the room it has.
+/// Open, it spawns its popup as a UI root of its own, a
+/// [`DropdownLayer`] tied to it with [`PopupOf`], drawn at [`DROPDOWN_Z`]
+/// over the whole window by the dropdown's UI camera: no panel or scroll
+/// around the dropdown clips it, and presses and keys in it don't go up
+/// through the dropdown and what is around it. It is under the dropdown
+/// all the same for a fade, which fades it and makes it inert with the
+/// dropdown. It goes when the popup closes, with its dropdown, and when
+/// the entity loses its `Dropdown`. A press on it, outside the options,
+/// closes the popup. In it is an area kept inside the safe area, and the
+/// dropdown triggers [`DropdownPopupSpawned`] for a look to fill it: with
+/// a [`DropdownPopup`] frame holding a [`DropdownList`] column of
+/// [`DropdownOption`] buttons, one per option. The frame is hidden until
+/// placed by the dropdown (see [`DropdownPlacement`]), and scrolls if
+/// taller than the room it has.
 ///
 /// Keyboard focus moves to the selected option, scrolled into view once
 /// the popup is placed; the arrow keys, Home and End move it. A press in
@@ -66,9 +69,10 @@ pub const DROPDOWN_Z: i32 = 100;
 /// To assistive technology (through its `AccessibilityNode`, as Bevy's
 /// headless widgets do it) the dropdown is a combo box, expanded while
 /// open and then controlling its popup's [`DropdownList`], a list box;
-/// each option is a list box option, the selected one selected. Options a look adds to or takes from the open
-/// popup are taken in, focus going to the selected one if its own option
-/// went; despawning the popup while `open` stays set builds it again.
+/// each option is a list box option, the selected one selected. Options a
+/// look adds to or takes from the open popup are taken in, focus going to
+/// the selected one if its own option went; despawning the popup while
+/// `open` stays set builds it again.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 #[require(DropdownPlacement)]
