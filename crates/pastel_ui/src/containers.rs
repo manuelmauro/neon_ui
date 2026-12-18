@@ -12,7 +12,7 @@ pub use headless_ui::safe_area::screen_root;
 
 use crate::{
     calligraphy::{Swash, swash},
-    pattern::{Pattern, PatternFill, pattern_layer},
+    pattern::{Pattern, PatternFill, patterned},
     theme::{self, Tint, tinted},
 };
 
@@ -77,7 +77,7 @@ pub fn tape(wash: impl Into<Tint>, pattern: Pattern, ink: impl Into<Tint>) -> im
         @{fill}
         Pickable::IGNORE
         ZIndex(2)
-        Children [ @pattern_layer(print, BorderRadius::all(px(2))) ]
+        @patterned(print)
     }
 }
 

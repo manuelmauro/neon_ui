@@ -22,12 +22,16 @@ use pastel_ui::{
     skin::{self, Skin},
     theme::{self, Palette, TARGET_MIN, Tint},
 };
-use ui_testkit::{all, frames, layout_app, load_faces, one, rect};
+use ui_testkit::{all, frames, layout_app_at, load_faces, one, rect};
 
 /// An app laying out its UI in a 400 × 800 dp window at scale 2, its clock
 /// stepping a 60th of a second a frame, with the kit and its faces loaded.
 fn app() -> App {
-    let mut app = layout_app(400, 800, PastelUiPlugin);
+    app_at(2.0)
+}
+
+fn app_at(scale: f32) -> App {
+    let mut app = layout_app_at(400, 800, scale, PastelUiPlugin);
     app.add_observer(stepper_self_update);
     load_faces(&mut app, theme::FACES);
     app
@@ -181,71 +185,110 @@ fn a_patterned_skin_prints_under_the_content() {
 /// A pattern is drawn over the whole of its node from the frame it
 /// spawns, and from the frame it resizes: stretched over the node, the
 /// part of the tiled texture it shows fitted to the node's size in that
-/// same frame from the tile's corner, inside its node's corners, in its
-/// pattern and ink. On a skinned widget and on a printed card alike.
+/// same frame from the tile's corner, cut with the corners of the inside
+/// of the node's border, in its pattern and ink. On skinned widgets and
+/// printed cards, with and without a border, at scales where Taffy rounds
+/// a border to whole pixels (1 and 1.5) and where it needn't (2).
 ///
 /// Wrong answers: an image sized to its texture rect ([`NodeImageMode::Auto`]),
 /// which Bevy draws in the proportions it measured a frame earlier: a
 /// square in the middle of a wide button as it spawns, a narrow strip of
-/// a widened one; and a skin's layer rounded like the outside of its
-/// frame, which leaves an unprinted sliver inside each corner of the
-/// 14 dp button. Its frame's insides are rounded by less, while the pill's
-/// are clamped to its height either way.
+/// a widened one; a layer given its parent's outer corners, which leaves
+/// an unprinted sliver inside each corner of the 14 dp button and of the
+/// bordered cards (the pill's are clamped to its height either way); and
+/// one given the skin's radius less its 1.5 dp frame, which is right only
+/// at scale 2: at 1 Taffy draws that frame a pixel wide, at 1.5 two, and
+/// the ink crosses onto it. Ruled out at those scales by the 14 dp button,
+/// and by the card whose border's sides all differ, whose inside's
+/// corners are elliptical.
 #[test]
 fn a_pattern_covers_its_node_from_the_frame_it_spawns_or_resizes() {
-    let mut app = app();
-    let fill = PatternFill::new(Pattern::Grain, Tint::TEXT).scaled(10.0);
-    app.world_mut().commands().spawn_scene(bsn! {
-        Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Start }
-        Children [
-            @PastelTextButton { @label: "Pour", @skin: skin::BUTTON_FORWARD }
-            Node { width: px(200), height: px(60) }
-            --
-            @PastelTextButton { @label: "Pour", @skin: skin::BUTTON }
-            Node { width: px(200), height: px(60) }
-            --
-            @patterned(fill, BorderRadius::all(px(12)))
-            Node { width: px(300), height: px(100) }
-        ]
-    });
-    let palette = *app.world().resource::<Palette>();
-    let card_ink = fill.ink.resolve(&palette);
-    let covered = |app: &mut App, when: &str| {
-        let layers = all::<With<PatternLayer>>(app);
-        assert_eq!(layers.len(), 3, "{when}");
-        for layer in layers {
-            let parent = app.world().get::<ChildOf>(layer).unwrap().parent();
-            assert_eq!(corners(app, layer), inner_corners(app, parent), "{when}");
-            let (pattern, ink) = match app.world().get::<Skin>(parent) {
-                Some(skin) => (
-                    skin.pattern().unwrap().pattern,
-                    skin.idle.resolve(&palette).pattern,
-                ),
-                None => (fill.pattern, card_ink),
-            };
-            let image = app.world().get::<ImageNode>(layer).unwrap();
-            assert_eq!(image.image, pattern.handle(), "{when}");
-            assert_eq!(image.color, ink, "{when}");
-            assert_eq!(image.image_mode, NodeImageMode::Stretch, "{when}");
-            let scale = app.world().get::<PatternLayer>(layer).unwrap().scale;
-            let tiles = size(app, layer) / scale;
-            let rect = image.rect.unwrap();
-            assert_eq!(rect.min, Vec2::ZERO, "{when}");
-            assert!(
-                (rect.size() - tiles * TILE_PX as f32).abs().max_element() < 0.5,
-                "{when}: {rect:?} for {tiles} tiles"
-            );
+    for scale in [1.0, 1.5, 2.0] {
+        let mut app = app_at(scale);
+        let fill = PatternFill::new(Pattern::Grain, Tint::TEXT).scaled(10.0);
+        app.world_mut().commands().spawn_scene(bsn! {
+            Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Start }
+            Children [
+                @PastelTextButton { @label: "Pour", @skin: skin::BUTTON_FORWARD }
+                Node { width: px(200), height: px(60) }
+                --
+                @PastelTextButton { @label: "Pour", @skin: skin::BUTTON }
+                Node { width: px(200), height: px(60) }
+                --
+                @patterned(fill)
+                Node { width: px(300), height: px(100), border_radius: BorderRadius::all(px(12)) }
+                --
+                @patterned(fill)
+                Node {
+                    width: px(300),
+                    height: px(100),
+                    border: UiRect::all(px(1)),
+                    border_radius: BorderRadius::all(px(12)),
+                }
+                --
+                @patterned(fill)
+                Node {
+                    width: px(300),
+                    height: px(100),
+                    border: UiRect::new(px(1.5), px(2), px(3), px(4.5)),
+                    border_radius: BorderRadius::all(px(12)),
+                }
+            ]
+        });
+        let palette = *app.world().resource::<Palette>();
+        let card_ink = fill.ink.resolve(&palette);
+        let covered = |app: &mut App, when: &str| {
+            let layers = all::<With<PatternLayer>>(app);
+            assert_eq!(layers.len(), 5, "{when}");
+            for layer in layers {
+                let parent = app.world().get::<ChildOf>(layer).unwrap().parent();
+                assert_eq!(
+                    corners(app, layer),
+                    inner_corners(app, parent),
+                    "{when} at {scale}: {parent}"
+                );
+                let (pattern, ink) = match app.world().get::<Skin>(parent) {
+                    Some(skin) => (
+                        skin.pattern().unwrap().pattern,
+                        skin.idle.resolve(&palette).pattern,
+                    ),
+                    None => (fill.pattern, card_ink),
+                };
+                let image = app.world().get::<ImageNode>(layer).unwrap();
+                assert_eq!(image.image, pattern.handle(), "{when}");
+                assert_eq!(image.color, ink, "{when}");
+                assert_eq!(image.image_mode, NodeImageMode::Stretch, "{when}");
+                let tile = app.world().get::<PatternLayer>(layer).unwrap().scale;
+                let tiles = size(app, layer) / tile;
+                let rect = image.rect.unwrap();
+                assert_eq!(rect.min, Vec2::ZERO, "{when}");
+                assert!(
+                    (rect.size() - tiles * TILE_PX as f32).abs().max_element() < 0.5,
+                    "{when}: {rect:?} for {tiles} tiles"
+                );
+            }
+        };
+        app.update();
+        covered(&mut app, "spawned");
+        for node in all::<With<PatternLayer>>(&mut app) {
+            let parent = app.world().get::<ChildOf>(node).unwrap().parent();
+            let width = size(&app, parent).x;
+            app.world_mut().get_mut::<Node>(parent).unwrap().width = px(width + 90.0);
         }
-    };
-    app.update();
-    covered(&mut app, "spawned");
-    for node in all::<With<PatternLayer>>(&mut app) {
-        let parent = app.world().get::<ChildOf>(node).unwrap().parent();
-        let width = size(&app, parent).x;
-        app.world_mut().get_mut::<Node>(parent).unwrap().width = px(width + 90.0);
+        app.update();
+        covered(&mut app, "resized");
+        // Cut anew without a change of size: the layer follows its
+        // parent's corners, not its own layout.
+        for node in all::<With<PatternLayer>>(&mut app) {
+            let parent = app.world().get::<ChildOf>(node).unwrap().parent();
+            app.world_mut()
+                .get_mut::<Node>(parent)
+                .unwrap()
+                .border_radius = BorderRadius::all(px(20));
+        }
+        app.update();
+        covered(&mut app, "recut");
     }
-    app.update();
-    covered(&mut app, "resized");
 }
 
 /// The radii of `node`'s corners as drawn, in physical px.
@@ -305,7 +348,7 @@ fn a_pattern_layer_takes_a_patch() {
     let fill = PatternFill::new(Pattern::Grain, Tint::TEXT);
     app.world_mut().commands().spawn_scene(bsn! {
         Node { width: px(200), height: px(100) }
-        Children [ @pattern_layer(fill, BorderRadius::ZERO) Node { top: px(8) } ]
+        Children [ @pattern_layer(fill) Node { top: px(8) } ]
     });
     frames(&mut app, 2);
     let layer = one::<PatternLayer>(&mut app);
@@ -329,8 +372,8 @@ fn a_pattern_adds_nothing_to_scroll_past() {
         bsn_list! {
             Node { flex_direction: FlexDirection::Column, width: px(300) }
             Children [
-                @patterned(fill, BorderRadius::all(px(12)))
-                Node { width: px(300), height: px(100) }
+                @patterned(fill)
+                Node { width: px(300), height: px(100), border_radius: BorderRadius::all(px(12)) }
                 --
                 @PastelTextButton { @label: "Pour", @skin: skin::BUTTON_FORWARD }
                 Node { width: px(200), height: px(60) }

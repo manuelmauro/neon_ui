@@ -11,8 +11,8 @@
 //! so a pattern is drawn instead as one image stretched over the node whose
 //! texture coordinates run past the tile and wrap: a repeating sampler and
 //! an [`ImageNode::rect`] the size of the node, kept in step with its
-//! layout. It draws in the same pass as any image, with the node's
-//! corners.
+//! layout. It draws in the same pass as any image, on a layer inside the
+//! node's border cut with the corners of the border's inside.
 
 use std::{f32::consts::TAU, marker::PhantomData};
 
@@ -260,10 +260,9 @@ impl Default for PatternLayer {
 }
 
 /// A layer drawing `fill` over the whole of its parent inside any border,
-/// rounded by `radius`: the parent's own corners less the width of its
-/// border, as Bevy rounds the inside of a border. Put it first among the
-/// children, so it lies under the rest.
-pub fn pattern_layer(fill: PatternFill, radius: BorderRadius) -> impl Scene {
+/// cut with the corners of the inside of that border ([`round_layers`]).
+/// Put it first among the children, so it lies under the rest.
+pub fn pattern_layer(fill: PatternFill) -> impl Scene {
     let image = tinted(fill.ink, move |ink| ImageNode {
         image: fill.pattern.handle(),
         color: ink,
@@ -281,26 +280,25 @@ pub fn pattern_layer(fill: PatternFill, radius: BorderRadius) -> impl Scene {
             right: px(0),
             top: px(0),
             bottom: px(0),
-            border_radius: radius,
         }
         @{image}
         Pickable::IGNORE
     }
 }
 
-/// A node printed with `fill` all over: a pattern layer as its first child.
-/// For a background, a card or a band of washi tape.
+/// A node printed with `fill` all over, inside its corners and any border:
+/// a pattern layer as its first child. For a background, a card or a band
+/// of washi tape.
 ///
 /// ```ignore
 /// bsn! {
-///     @patterned(PatternFill::new(Pattern::Gingham, Tint::FORWARD.with_alpha(0.12)), BorderRadius::all(px(12)))
-///     Node { padding: UiRect::all(px(16)) }
+///     @patterned(PatternFill::new(Pattern::Gingham, Tint::FORWARD.with_alpha(0.12)))
+///     Node { padding: UiRect::all(px(16)), border_radius: BorderRadius::all(px(12)) }
 /// }
 /// ```
-pub fn patterned(fill: PatternFill, radius: BorderRadius) -> impl Scene {
+pub fn patterned(fill: PatternFill) -> impl Scene {
     bsn! {
-        Node { border_radius: radius }
-        Children [ @pattern_layer(fill, radius) ]
+        Children [ @pattern_layer(fill) ]
     }
 }
 
@@ -341,13 +339,70 @@ pub fn layer_rect(size: Vec2, scale: f32) -> Rect {
     Rect::from_corners(Vec2::ZERO, (tiles * TILE_PX as f32).max(Vec2::ONE))
 }
 
+/// Cuts every pattern layer with the corners of the inside of its
+/// parent's border, as Bevy draws that edge (`sd_inset_rounded_box` in
+/// `bevy_ui_render`'s `ui.wesl`): each of the parent's corners less the
+/// border's width on either side of it, never below zero nor past half
+/// the layer, along each axis apart. Taffy rounds a border's width on
+/// each side to whole pixels, so the inside is only known once laid out:
+/// a 1.5 dp frame is a pixel at scale 1, two at 1.5, and when its sides
+/// round apart, the inside's corners are elliptical.
+///
+/// The corners are written where they are drawn from, the layer's
+/// [`ComputedNode`], so a layer is cut right in the frame it is laid out
+/// in; and to its [`Node`] as well, from which layout resolves them again
+/// in every frame after, to the same corners, so they don't change. That
+/// write skips change detection: in Bevy only layout looks for a change to
+/// a `Node`, to hand its style to Taffy, which has no use for corners. A
+/// change would lay the screen out again for nothing.
+fn round_layers(
+    parents: Query<&ComputedNode, Without<PatternLayer>>,
+    mut layers: Query<(&ChildOf, &mut Node, &mut ComputedNode), With<PatternLayer>>,
+) {
+    for (child_of, mut style, mut layer) in &mut layers {
+        let Ok(parent) = parents.get(child_of.parent()) else {
+            continue;
+        };
+        let scale = layer.inverse_scale_factor.recip();
+        let radius = inner_radius(parent, scale);
+        if style.border_radius != radius {
+            style.bypass_change_detection().border_radius = radius;
+        }
+        // As layout resolves it.
+        let resolved = radius.resolve(scale, layer.size, Vec2::ZERO, layer.em_size, layer.rem_size);
+        if layer.border_radius != resolved {
+            layer.border_radius = resolved;
+        }
+    }
+}
+
+/// The corners of the inside of `parent`'s border, in dp at `scale`
+/// pixels to the dp, each axis apart.
+fn inner_radius(parent: &ComputedNode, scale: f32) -> BorderRadius {
+    let (outer, border) = (parent.border_radius, parent.border);
+    let (min, max) = (border.min_inset, border.max_inset);
+    let corner = |radius: Vec2, inset: Vec2| {
+        let inner = (radius - inset).max(Vec2::ZERO) / scale;
+        CornerRadius::new(px(inner.x), px(inner.y))
+    };
+    BorderRadius {
+        top_left: corner(outer.top_left, min),
+        top_right: corner(outer.top_right, Vec2::new(max.x, min.y)),
+        bottom_right: corner(outer.bottom_right, max),
+        bottom_left: corner(outer.bottom_left, Vec2::new(min.x, max.y)),
+    }
+}
+
 pub(crate) struct PatternPlugin;
 
 impl Plugin for PatternPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<PatternLayer>()
             .add_systems(Startup, make_tiles)
-            .add_systems(PostUpdate, fit_layers.after(UiSystems::Layout));
+            .add_systems(
+                PostUpdate,
+                (round_layers, fit_layers).after(UiSystems::Layout),
+            );
     }
 }
 

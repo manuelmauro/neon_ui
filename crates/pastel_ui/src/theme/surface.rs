@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 
 use super::{Tint, themed, tinted};
-use crate::pattern::{Pattern, PatternFill, pattern_layer};
+use crate::pattern::{Pattern, PatternFill, patterned};
 
 /// Corners of controls: soft, never sharp.
 pub const RADIUS_CONTROL: f32 = 14.0;
@@ -31,12 +31,7 @@ pub fn paper() -> impl Scene {
             min_height: px(0),
         }
         @{background}
-        Children [
-            @pattern_layer(
-                PatternFill::new(Pattern::Grain, Tint::TEXT.with_alpha(0.05)).scaled(48.0),
-                BorderRadius::ZERO,
-            )
-        ]
+        @patterned(PatternFill::new(Pattern::Grain, Tint::TEXT.with_alpha(0.05)).scaled(48.0))
     }
 }
 
