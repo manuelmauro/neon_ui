@@ -10,7 +10,7 @@ use bevy::{
 };
 
 use crate::a11y::HiddenFlag;
-use crate::hold::{self, Constant, Held, HeldAs, Holdable, Holder, Keys, hold_back};
+use crate::hold::{self, Held, HeldAs, Holdable, Holder, Keys, hold_back};
 use crate::popup::{PopupOf, UiTree};
 use crate::schedule::UiPhase;
 use colours::{ColourTracks, Painted};
@@ -184,7 +184,6 @@ impl Holder for Faded {
 
 /// How a node takes the pointer: off it, held by a fade.
 impl Holdable for Pickable {
-    type Source = Constant;
     const HELD: HeldAs<Self> = HeldAs::At(|_| Pickable::IGNORE);
 }
 

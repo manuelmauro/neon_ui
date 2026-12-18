@@ -31,7 +31,7 @@ use bevy::{
 };
 
 use crate::{
-    hold::{self, Constant, HeldAs, Holdable, Holder},
+    hold::{self, HeldAs, Holdable, Holder},
     interaction::TouchPress,
     overscroll::{Edge, Overscroll},
 };
@@ -183,13 +183,11 @@ impl Holder for TapsInScroll {
 
 /// Whether a control activates on press: it doesn't, held in a scroll.
 impl Holdable for ActivateOnPress {
-    type Source = Constant;
     const HELD: HeldAs<Self> = HeldAs::Off;
 }
 
 /// Whether a control activates on a tap: it does, held in a scroll.
 impl Holdable for TapToActivate {
-    type Source = Constant;
     const HELD: HeldAs<Self> = HeldAs::On(TapToActivate);
 }
 

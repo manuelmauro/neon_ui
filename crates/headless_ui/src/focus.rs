@@ -13,7 +13,7 @@ use bevy::{
     prelude::*,
 };
 
-use crate::hold::{self, HeldAs, Holdable, Holder, hold_back};
+use crate::hold::{self, Held, HeldAs, Holdable, Holder};
 use crate::popup::UiTree;
 use crate::schedule::UiPhase;
 
@@ -41,7 +41,10 @@ pub struct FocusIndicator;
 pub struct FocusWithinIndicator;
 
 /// How focus rings look. A kit keeps it in step with its palette; insert
-/// your own to change it. A ring that shows takes a change at once.
+/// your own to change it. A ring that shows takes a change at once. The
+/// rings need it: taken away, the next frame panics, as does the next
+/// ring to show. To show none, leave widgets unmarked, or give it no
+/// width.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Resource, Clone, Default, PartialEq)]
 pub struct FocusRing {
@@ -80,10 +83,14 @@ impl Holder for Ringed {
     type Holds = Outline;
 }
 
-/// A widget's outline: held at the ring, as [`FocusRing`] has it now.
+/// A widget's outline: held at the ring, as [`FocusRing`] has it, and
+/// restyled with it ([`hold_rings_back`]). One ring for every widget: the
+/// held value is the component's, so every holder of an `Outline` holds
+/// it at the ring. A second kind of outline the kit held (a selection's,
+/// an error's) would need its own record of the field, as the screen
+/// readers' hidden flag has.
 impl Holdable for Outline {
-    type Source = FocusRing;
-    const HELD: HeldAs<Self> = HeldAs::At(FocusRing::outline);
+    const HELD: HeldAs<Self> = HeldAs::At(|world| world.resource::<FocusRing>().outline());
 }
 
 /// The systems in [`UiPhase::FocusRings`] that let go of focus that can't
@@ -108,11 +115,25 @@ impl Plugin for FocusPlugin {
                 // held back, and the ring restyled, then the rings that
                 // come and go. A ring let go of puts back the game's
                 // latest outline only once its writes are recorded.
-                (hold_back::<Outline>, update_focus_rings)
+                (hold_rings_back, update_focus_rings)
                     .chain()
                     .in_set(UiPhase::FocusRings)
                     .after(LetGoOfFocus),
             );
+    }
+}
+
+/// Holds every ring back from the game's writes to its outline, and
+/// restyles each as [`FocusRing`] changes.
+fn hold_rings_back(ring: Res<FocusRing>, mut rings: Query<(&mut Held<Outline>, &mut Outline)>) {
+    let restyled = ring.is_changed().then(|| ring.outline());
+    for (mut held, mut found) in &mut rings {
+        // No one reads a record's change: only the outline's is marked.
+        let held = held.bypass_change_detection();
+        match restyled {
+            Some(restyled) => held.hold_at(restyled, &mut found),
+            None => held.hold_back(&mut found),
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: Hold back what others write
-description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled; a focus ring''s Outline, at the value the FocusRing resource gives; the ActivateOnPress, held off, and TapToActivate, held on, of a control inside a scroll), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, the HiddenFromScreenReaders mark and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value worked out from a source in the world, which held nodes follow as it changes) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, the kit''s own writes over a held value (another hold_back''s, a fade''s dimming) are marked as its own, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
+description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled; a focus ring''s Outline, at the value the FocusRing resource gives; the ActivateOnPress, held off, and TapToActivate, held on, of a control inside a scroll), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, the HiddenFromScreenReaders mark and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value read from the world, which the owner of what it is read from moves held nodes to as that changes) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, the kit''s own writes over a held value (another hold_back''s, a fade''s dimming) are marked as its own, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
 tags: [architecture, input, focus]
 generated:
   by: arkouda/0.8.0
@@ -125,16 +125,16 @@ as a public holder taken off by hand left the node locked for good.
     `UiPhase::FocusRings` before layout and in `UiPhase::FinalPaint`
     before the fade), or a removal, seen by a `Remove` observer and put
     back at the next command flush.
-- The value is worked out from the component's source
-  (`Holdable::Source`, a resource; `hold::Constant` for one that never
-  changes, which is there whenever a holder of it is registered): the
-  policy is a function of it (`HeldAs::At(fn(&Source) -> T)`), not a
-  constant, so a ring is held at what `FocusRing` says. As the source
-  changes, `hold_back` holds every held node at the value it now gives,
-  writing only where that differs; the first holder writes the value as
-  the source has it then (`Held<T>`'s `Record::take_over`). One
-  mechanism serves every held value: a constant is a source that never
-  changes.
+- The value is read from the world (`HeldAs::At(fn(&World) -> T)`) as
+  the first holder takes a node over (`Held<T>`'s `Record::take_over`),
+  and kept in the node's record, which `hold_back` holds the node at: a
+  constant (`|_| Pickable::IGNORE`), or what a resource says, as a ring
+  is held at what `FocusRing` says. The resource's owner follows it:
+  as it changes, it moves every record and node held to the value it
+  now gives (`Held::hold_at`, which `focus::hold_rings_back` calls),
+  writing only where that differs. Only a component held at a value
+  names where the value comes from; one held off or on has nothing to
+  name, and nothing is made for it.
 - Every write of the kit's to a held node is marked as its own in the
   record, by its tick, so that no reader of the record takes it for
   another's: those made from a command (taking a node over, holding it
