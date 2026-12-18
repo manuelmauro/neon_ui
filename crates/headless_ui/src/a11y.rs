@@ -48,6 +48,10 @@ use bevy::{a11y::AccessibilityNode, ecs::component::ComponentId, prelude::*};
 /// accessible children under it, so a hidden node hides those too, but
 /// not what is under a plain node between them, nor anything in a marked
 /// node Bevy gives no node.
+///
+/// It needs [`HeadlessUiPlugin`](crate::HeadlessUiPlugin) (or
+/// [`AnimPlugin`](crate::anim::AnimPlugin)), which sees the writes to
+/// what it hides: marked in an app with neither, it panics.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default, PartialEq)]
 #[component(immutable, on_add = hold::seized::<Self>, on_remove = hold::released::<Self>)]
@@ -118,9 +122,12 @@ impl Holds for HiddenFlag {
     }
 
     fn seize(node: &mut EntityWorldMut, holder: ComponentId) {
-        debug_assert!(
+        // A public mark holds it, so a game without the kit's plugin
+        // can: say so in every build, not hide what it sees half.
+        assert!(
             hold::registered::<HiddenFlag>(node.world()),
-            "the hidden flag is held without its observer: `hold::register` its holder"
+            "a node is hidden from screen readers without the kit: \
+             `HiddenFromScreenReaders` needs `HeadlessUiPlugin`"
         );
         hold::seize_record::<HeldHidden>(node, holder);
     }
@@ -429,6 +436,24 @@ mod tests {
         app.update();
         assert!(hidden(&app, shut), "hidden before it was marked");
         assert!(!hidden(&app, open), "shown before it was marked");
+    }
+
+    /// Marked in an app without the kit, a node panics, naming the
+    /// plugin the mark needs, in every build: it can't hide what it
+    /// doesn't see.
+    ///
+    /// Wrong answer: a mark that hides the node as it is put on, and
+    /// leaves the accessibility node Bevy gives it later read. Ruled out
+    /// by: the panic.
+    #[test]
+    #[should_panic(expected = "needs `HeadlessUiPlugin`")]
+    fn marked_without_the_kit_a_node_says_what_it_needs() {
+        let mut app = App::new();
+        app.world_mut().spawn((
+            AccessibilityNode::from(accesskit::Node::new(Role::Image)),
+            HiddenFromScreenReaders,
+        ));
+        app.update();
     }
 
     /// A decoration given a new accessibility node, by the game or by a

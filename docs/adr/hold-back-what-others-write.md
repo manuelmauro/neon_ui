@@ -156,7 +156,9 @@ as a public holder taken off by hand left the node locked for good.
   `Decoration`, which did the same thing under a name that said only
   why: a decoration is marked by it too. A holder put on by others, a
   public marker, holds as it is put on: its `on_add` hook
-  (`hold::seized`) seizes at the next command flush.
+  (`hold::seized`) seizes at the next command flush. The mark needs the
+  kit's plugin to see writes, and held without it, it panics in every
+  build, naming the plugin, rather than hide half of what it should.
 - What sees others' writes to each thing held is added once, however
   many holders hold it (`hold::register::<H>`, idempotent per component
   and for the flag, by one mark, `hold::first_registration`), and a hold
