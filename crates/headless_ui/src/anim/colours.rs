@@ -372,7 +372,17 @@ impl PaintedItem<'_, '_> {
         brush.component(self.image.as_mut());
         brush.component(self.text.as_mut());
         brush.component(self.text_shadow.as_mut());
-        brush.component(self.text_background.as_mut());
+        if brush.component(self.text_background.as_mut()) {
+            // Bevy 0.20 draws a text again for a change to its
+            // `TextColor`, but for one to its `TextBackgroundColor` only
+            // on a span (`extract_uinode_changes` in bevy_ui_render): the
+            // mark makes it draw the background as faded on a text whose
+            // `TextColor` the fade leaves as it is, being clear. Look at
+            // this again when Bevy is upgraded.
+            if let Some(text) = &mut self.text {
+                text.set_changed();
+            }
+        }
         brush.component(self.strikethrough.as_mut());
         brush.component(self.underline.as_mut());
         brush.component(self.cursor.as_mut());

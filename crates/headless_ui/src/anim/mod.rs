@@ -946,6 +946,62 @@ mod tests {
         fades_and_comes_back(TextBackgroundColor(RED), |c| vec![c.0]);
     }
 
+    /// A text whose glyphs are clear, on a background of its own, is
+    /// marked to be drawn again each frame the fade dims the background,
+    /// and when it is put back; once the fade is over, it is left alone.
+    ///
+    /// Wrong answer: the background dimmed alone. Bevy 0.20 draws a text
+    /// again for a change to its `TextColor`, but for a change to its
+    /// `TextBackgroundColor` only on a span (`extract_uinode_changes` in
+    /// bevy_ui_render), and a clear `TextColor` the fade leaves as it is.
+    /// Ruled out by: the text's `TextColor` checked marked in each such
+    /// frame, and unmarked once the fade is over.
+    #[test]
+    fn a_clear_texts_background_fades_as_bevy_draws_it() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((
+                Text::new("x"),
+                TextColor(GOLD.with_alpha(0.0)),
+                TextBackgroundColor(RED),
+            ))
+            .id();
+        app.update();
+        let marked = |app: &mut App| {
+            let changed = app
+                .world()
+                .entity(root)
+                .get_ref::<TextColor>()
+                .unwrap()
+                .last_changed();
+            let tick = app.world_mut().change_tick();
+            app.update();
+            let now = app.world().entity(root).get_ref::<TextColor>().unwrap();
+            assert_eq!(now.0, GOLD.with_alpha(0.0), "the glyphs as they were");
+            now.last_changed() != changed
+                && now
+                    .last_changed()
+                    .is_newer_than(tick, app.world().read_change_tick())
+        };
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.2, AfterFade::Stay));
+        // 0.1 s, then 0.2 s in, where it is over.
+        for frame in 0..2 {
+            assert!(marked(&mut app), "drawn again as it fades, frame {frame}");
+        }
+        for _ in 0..3 {
+            assert!(!marked(&mut app), "left alone once the fade is over");
+        }
+        let background = app.world().get::<TextBackgroundColor>(root).unwrap().0;
+        assert_eq!(background, RED.with_alpha(0.0));
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        assert!(marked(&mut app), "drawn again as it is put back");
+        let background = app.world().get::<TextBackgroundColor>(root).unwrap().0;
+        assert_eq!(background, RED);
+    }
+
     /// A strikethrough in a colour of its own fades.
     ///
     /// Wrong answer: only `TextColor` faded, which the line is drawn in
