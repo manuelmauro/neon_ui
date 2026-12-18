@@ -38,7 +38,7 @@ use bevy::{
     },
     input_focus::tab_navigation::TabIndex,
     prelude::*,
-    ui::{InteractionDisabled, auto_directional_navigation::AutoDirectionalNavigation},
+    ui::auto_directional_navigation::AutoDirectionalNavigation,
     ui_widgets::{SelectedTab, Tab},
 };
 
@@ -71,6 +71,13 @@ pub(crate) trait Holdable: Component<Mutability = Mutable> + Clone {
 
     /// Called once the last holder has put one back on `node`.
     fn put_back(_node: &mut EntityWorldMut) {}
+
+    /// Called as the holders of it on `node` change: the first takes the
+    /// node over, another joins them, one lets go, the last lets go. No
+    /// `Insert` or `Remove` of it marks a holder joining or leaving a
+    /// record already there, so a reader of [`Held::has_without`] hears of
+    /// it here.
+    fn holders_changed(_node: &mut EntityWorldMut) {}
 }
 
 /// Where a node is in the tab order: out of it, and not to be focused at
@@ -101,11 +108,6 @@ impl Holdable for TabIndex {
 /// that takes a node off them.
 impl Holdable for AutoDirectionalNavigation {
     const HELD: HeldAs<Self> = HeldAs::Off;
-}
-
-/// Whether a control takes input: it doesn't, held locked.
-impl Holdable for InteractionDisabled {
-    const HELD: HeldAs<Self> = HeldAs::On(InteractionDisabled);
 }
 
 /// A node's keys: its [`TabIndex`], so that Tab passes it by and nothing
@@ -162,6 +164,7 @@ impl<T: Holdable> Holds for T {
         if let Some(mut held) = node.get_mut::<Held<T>>() {
             if !held.holders.contains(&holder) {
                 held.holders.push(holder);
+                T::holders_changed(node);
             }
             return;
         }
@@ -178,14 +181,20 @@ impl<T: Holdable> Holds for T {
             ours,
             holders: vec![holder],
         });
+        T::holders_changed(node);
     }
 
     fn release(node: &mut EntityWorldMut, holder: ComponentId) {
         let Some(mut held) = node.get_mut::<Held<T>>() else {
             return;
         };
+        let before = held.holders.len();
         held.holders.retain(|&h| h != holder);
+        if held.holders.len() == before {
+            return;
+        }
         if !held.holders.is_empty() {
+            T::holders_changed(node);
             return;
         }
         // Taken off first, so that what is put back isn't seen as a write.
@@ -199,6 +208,7 @@ impl<T: Holdable> Holds for T {
                     node.remove::<T>();
                 }
             }
+            T::holders_changed(node);
         }
     }
 }
@@ -405,6 +415,7 @@ pub(crate) fn hold_back<T: Holdable>(mut written: Query<(&mut Held<T>, &mut T), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ui::InteractionDisabled;
 
     /// Holders, each knowing nothing of the others: three of the keys,
     /// three of a lock, and two of a shade.

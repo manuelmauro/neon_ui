@@ -49,9 +49,9 @@ pub struct Interactive;
 /// away, is the widget's once it is enabled again, or no longer
 /// interactive, and the pointer given here is only the one it starts
 /// with. A control a scroll holds off looks enabled, and keeps its
-/// cursor. The cursor is held, and let go of, in `PreUpdate` before
-/// picking copies it to the window, so the window shows a lock in the
-/// frame it is first seen.
+/// cursor. The cursor is held, and let go of, as the lock changes, before
+/// picking next copies it to the window, so the window shows a lock in
+/// the frame it is first seen.
 pub fn interactive() -> impl Scene {
     bsn! {
         Interactive
@@ -238,55 +238,64 @@ impl Holdable for EntityCursor {
     const HELD: HeldAs<Self> = HeldAs::At(EntityCursor::System(SystemCursorIcon::NotAllowed));
 }
 
-/// Widgets whose lock, or the holders of it, changed since the frame
-/// before, and those made interactive.
-type MayLookOtherwise = Or<(
-    Changed<InteractionDisabled>,
-    Changed<Held<InteractionDisabled>>,
-    Added<Interactive>,
-)>;
+/// Whether a control takes input: it doesn't, held locked. As the holders
+/// of a lock change, its widget's cursor follows the look
+/// ([`follow_the_lock`]).
+impl Holdable for InteractionDisabled {
+    const HELD: HeldAs<Self> = HeldAs::On(InteractionDisabled);
 
-/// What a widget's cursor hold goes by: whether it is interactive, its
-/// lock and the record of it, and whether its cursor is held.
-type CursorQuery<'w> = (
-    Has<Interactive>,
-    Has<InteractionDisabled>,
-    Option<&'w Held<InteractionDisabled>>,
-    Has<LooksDisabled>,
-);
+    fn holders_changed(node: &mut EntityWorldMut) {
+        let entity = node.id();
+        node.world_scope(|world| {
+            world
+                .commands()
+                .queue(move |world: &mut World| follow_the_lock(world, entity));
+        });
+    }
+}
 
-/// Holds the cursor of each interactive widget that has come to look
-/// disabled, and lets go of each that no longer does, or is no longer
+/// Holds the cursor of `entity` if it is interactive and has come to look
+/// disabled, and lets go of it if it no longer does, or is no longer
 /// interactive. It goes by the lock as the look does ([`looks_disabled`]),
 /// not by `InteractionDisabled` alone, which a scroll's hold puts on a
-/// control that looks enabled; and in `PreUpdate`, before picking copies
-/// the cursor to the window, so the window follows in the same frame. It
-/// visits only the widgets whose lock or holders changed, and those that
-/// lost either or their interactivity, so that a frame no one locks
-/// costs nothing here.
-pub(crate) fn hold_disabled_cursors(
-    changed: Query<Entity, (With<Interactive>, MayLookOtherwise)>,
-    widgets: Query<CursorQuery>,
-    (mut unlocked, mut let_go, mut gone): (
-        RemovedComponents<InteractionDisabled>,
-        RemovedComponents<Held<InteractionDisabled>>,
-        RemovedComponents<Interactive>,
-    ),
-    scroll: ComponentIdFor<HeldByScroll>,
-    mut commands: Commands,
-) {
-    let removed = unlocked.read().chain(let_go.read()).chain(gone.read());
-    for entity in changed.iter().chain(removed) {
-        let Ok((interactive, locked, record, held)) = widgets.get(entity) else {
-            continue;
-        };
-        let disabled = interactive && looks_disabled(locked, record, scroll.get());
-        if disabled != held {
-            commands
-                .entity(entity)
-                .queue_silenced(hold::holding::<LooksDisabled>(disabled));
-        }
+/// control that looks enabled. A command, run at the flush after anything
+/// it goes by changes: the lock or interactivity put on or taken off
+/// ([`lock_put_on`], [`lock_taken_off`]), or a holder of the lock joining or leaving
+/// ([`Holdable::holders_changed`]). So it follows a lock before picking
+/// next copies the cursor to the window, and a frame no one locks or
+/// unlocks anything costs nothing here.
+fn follow_the_lock(world: &mut World, entity: Entity) {
+    let scroll = world.register_component::<HeldByScroll>();
+    let Ok(node) = world.get_entity_mut(entity) else {
+        return;
+    };
+    let disabled = node.contains::<Interactive>()
+        && looks_disabled(
+            node.contains::<InteractionDisabled>(),
+            node.get::<Held<InteractionDisabled>>(),
+            scroll,
+        );
+    if disabled != node.contains::<LooksDisabled>() {
+        hold::holding::<LooksDisabled>(disabled)(node);
     }
+}
+
+/// What the cursor's hold goes by on a widget, besides the holders of its
+/// lock: whether it is interactive, and whether it is locked.
+type LockOrInteractivity = (Interactive, InteractionDisabled);
+
+/// Has the cursor of a widget given a lock or interactivity follow its
+/// look, once the change is made.
+pub(crate) fn lock_put_on(insert: On<Insert<LockOrInteractivity>>, mut commands: Commands) {
+    let entity = insert.entity;
+    commands.queue(move |world: &mut World| follow_the_lock(world, entity));
+}
+
+/// Has the cursor of a widget whose lock or interactivity is taken off
+/// follow its look, once it is gone.
+pub(crate) fn lock_taken_off(remove: On<Remove<LockOrInteractivity>>, mut commands: Commands) {
+    let entity = remove.entity;
+    commands.queue(move |world: &mut World| follow_the_lock(world, entity));
 }
 
 /// The touch that pressed a button or checkbox, so the press can be undone when that

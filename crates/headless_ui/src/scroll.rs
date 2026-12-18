@@ -1604,6 +1604,54 @@ mod tests {
         assert_eq!(cursor(&app, button), pointer);
     }
 
+    /// A control a scroll holds off shows "not allowed" as soon as another
+    /// holder locks it too, and its own cursor again as soon as that one
+    /// lets go, the scroll still holding it.
+    ///
+    /// Wrong answer: a cursor that follows the lock as it comes and goes,
+    /// and the record of it as it is made and dropped, but not a holder
+    /// joining or leaving a record already there. Ruled out by the lock
+    /// on throughout, under the scroll's hold.
+    #[test]
+    fn a_held_controls_cursor_follows_a_holder_joining_and_leaving() {
+        use crate::headless::{Stepper, StepperKey};
+
+        let mut app = app();
+        let button = button(&mut app);
+        let scroll = app.world().get::<ChildOf>(button).unwrap().parent();
+        let stepper = app
+            .world_mut()
+            .spawn((
+                Stepper {
+                    value: 1,
+                    min: 0,
+                    max: 1,
+                },
+                ChildOf(scroll),
+            ))
+            .id();
+        app.world_mut()
+            .entity_mut(button)
+            .insert((StepperKey::Down, ChildOf(stepper)));
+        app.update();
+        let pointer = Some(EntityCursor::System(SystemCursorIcon::Pointer));
+        hold_in_scroll(&mut app, button);
+        app.update();
+        assert_eq!(cursor(&app, button), pointer, "held by the scroll alone");
+        // A frame for the stepper's lock, and one for the cursor to follow
+        // it before picking reads it.
+        let step_to = |app: &mut App, value| {
+            app.world_mut().get_mut::<Stepper>(stepper).unwrap().value = value;
+            app.update();
+            app.update();
+        };
+        step_to(&mut app, 0);
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED), "at its end too");
+        step_to(&mut app, 1);
+        assert_eq!(cursor(&app, button), pointer, "the scroll's alone again");
+        assert!(app.world().entity(button).contains::<InteractionDisabled>());
+    }
+
     /// A fling slows the same at any frame rate, and goes as far as its
     /// speed over the deceleration.
     #[test]

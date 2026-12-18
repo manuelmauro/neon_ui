@@ -137,10 +137,15 @@ as a public holder taken off by hand left the node locked for good.
   while it would be locked without that hold (`looks_disabled`, which
   the look uses too). When that ends, or the widget stops being
   interactive, the game's latest cursor is put back. It is held and let
-  go of in `PreUpdate`, after the game's writes are held back and before
-  picking copies the cursor to the window, so the window shows a lock
-  in the frame it is first seen. The pointer `interactive()` gives is
-  only the one it starts with.
+  go of at the command flush after anything it goes by changes: the lock
+  or `Interactive` put on or taken off (`Insert` and `Remove`
+  observers), or a holder of the lock joining or leaving its record
+  (`Holdable::holders_changed`, since nothing else marks that). So it
+  follows a lock before picking next copies the cursor to the window
+  (`UiPhase::Ready` holds back the game's writes before that), and the
+  window shows a lock made between frames in the frame it is first
+  seen. The pointer `interactive()` gives is only the one it starts
+  with.
 - Putting a tab of Bevy's `TabList` back on the keys marks the list's
   `SelectedTab` changed (`Holdable::put_back` of `TabIndex`): Bevy
   0.20.1's `update_tablist_derived_state` (bevy_ui_widgets, `tabs.rs`)

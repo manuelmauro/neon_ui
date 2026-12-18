@@ -42,8 +42,9 @@ pub enum UiPhase {
     /// and before picking copies the hovered widget's cursor to the
     /// window (`PickingSystems::Last`): lost drags and swipes are
     /// forgotten, focus under a fade or on a carousel's page off the keys
-    /// is let go, controls in a scroll are set to activate on a tap, and a
-    /// widget that looks disabled has its cursor held at "not allowed".
+    /// is let go, controls in a scroll are set to activate on a tap, and
+    /// the game's writes to a cursor held at "not allowed" (a widget that
+    /// looks disabled) are held back.
     Ready,
     /// In `PreUpdate`, after picking and focus dispatch: what they and the
     /// window sent is read into kit state. Drags and swipes end, flings

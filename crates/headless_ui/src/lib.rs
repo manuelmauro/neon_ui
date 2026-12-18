@@ -101,15 +101,12 @@ impl Plugin for HeadlessUiPlugin {
                 PreUpdate,
                 // Before picking sets the window's cursor from the widget's
                 // (in `PickingSystems::Last`, after `Ready`): the game's
-                // writes held back, then the locks seen since the frame
-                // before.
-                (
-                    hold::hold_back::<bevy::picking::cursor::EntityCursor>,
-                    interaction::hold_disabled_cursors,
-                )
-                    .chain()
-                    .in_set(UiPhase::Ready),
+                // writes to a cursor held at "not allowed" held back. The
+                // cursor is held and let go of as the lock changes.
+                hold::hold_back::<bevy::picking::cursor::EntityCursor>.in_set(UiPhase::Ready),
             )
+            .add_observer(interaction::lock_put_on)
+            .add_observer(interaction::lock_taken_off)
             .add_observer(interaction::track_touch_presses)
             .add_observer(a11y::hide_new_nodes)
             .add_systems(
