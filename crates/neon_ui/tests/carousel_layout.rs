@@ -6,8 +6,11 @@ mod support;
 use std::fmt::Write;
 
 use bevy::{
-    input::touch::TouchPhase, input_focus::tab_navigation::TabGroup, picking::events::PointerPress,
+    input::touch::TouchPhase,
+    input_focus::tab_navigation::TabGroup,
+    picking::{Pickable, events::PointerPress},
     prelude::*,
+    ui::picking_backend::{UiPickingCamera, UiPickingSettings},
 };
 use neon_ui::{
     NeonUiPlugin,
@@ -280,6 +283,32 @@ fn a_fade_taken_away_leaves_the_pages_shielded_as_they_are_now() {
     app.world_mut().entity_mut(carousel).remove::<FadeOut>();
     app.update();
     assert_eq!(press_on(&mut app, pages, 1)[..2], [pages[1], carousel]);
+    let shield = shield(&app, pages[0]);
+    assert_eq!(press_on(&mut app, pages, 0)[..1], [shield]);
+}
+
+/// Where Bevy's UI picking takes only nodes marked [`Pickable`] (and
+/// cameras marked [`UiPickingCamera`]), a page sliding out is shielded
+/// all the same: a press on it lands on its shield, not on the page the
+/// game marked.
+///
+/// Wrong answer: a shield that takes taps only by having no `Pickable`,
+/// which this setting skips.
+#[test]
+fn a_page_sliding_out_is_shielded_where_picking_needs_markers() {
+    let mut app = app();
+    app.insert_resource(UiPickingSettings {
+        require_markers: true,
+    });
+    let camera = ui_testkit::one::<Camera2d>(&mut app);
+    app.world_mut().entity_mut(camera).insert(UiPickingCamera);
+    let (carousel, pages) = carousel(&mut app);
+    for entity in pages.into_iter().chain([carousel]) {
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(Pickable::default());
+    }
+    toward_page_1(&mut app, carousel);
     let shield = shield(&app, pages[0]);
     assert_eq!(press_on(&mut app, pages, 0)[..1], [shield]);
 }
