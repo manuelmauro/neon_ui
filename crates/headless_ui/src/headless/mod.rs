@@ -96,6 +96,9 @@ impl Plugin for HeadlessPlugin {
                 PreUpdate,
                 (pager::end_swipes, pager::hold_swipes_still)
                     .chain()
+                    // Each reads what the other's areas have the gesture
+                    // under: in one order, whatever the executor picks.
+                    .after(crate::scroll::follow_fingers)
                     .after(bevy::picking::PickingSystems::Last),
             )
             .add_systems(

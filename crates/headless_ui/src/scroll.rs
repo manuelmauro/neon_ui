@@ -38,7 +38,8 @@ use bevy::{
 };
 
 use crate::{
-    grip::{Finger, Fingers, Grip, Lift},
+    grip::{Finger, Fingers, Grip, Lift, taken_around, taken_elsewhere},
+    headless::PageSwipe,
     interaction::TouchPress,
     overscroll::{Edge, Overscroll},
 };
@@ -149,6 +150,12 @@ impl ScrollDrag {
     /// Whether a fling is under way.
     pub fn flinging(&self) -> bool {
         self.fling != 0.0
+    }
+
+    /// The finger the scroll has the gesture under: the one it follows,
+    /// once it scrolls.
+    pub(crate) fn gesture(&self) -> Option<Finger> {
+        self.grip.driver().filter(|_| self.scrolling)
     }
 }
 
@@ -268,7 +275,8 @@ pub(crate) fn control_of(
 }
 
 /// Scrolls by the drag once it passes [`DRAG_SLOP`], and holds off the
-/// control the drag started on.
+/// control the drag started on. Inside an area that has the gesture, a
+/// scroll that hasn't takes none: the drag goes on to that area.
 fn drag_scroll(
     mut drag: On<PointerDrag>,
     mut scrolls: Query<(
@@ -277,13 +285,24 @@ fn drag_scroll(
         &mut Overscroll,
         &ComputedNode,
     )>,
-    (parents, controls): (Query<&ChildOf>, Controls),
+    (parents, controls, swipes): (Query<&ChildOf>, Controls, Query<&PageSwipe>),
     (ui_scale, time, pointers): (Res<UiScale>, Res<Time<Real>>, Res<PointerState>),
     mut commands: Commands,
 ) {
+    let around = taken_around(drag.entity, &parents, |area| {
+        scrolls
+            .get(area)
+            .ok()
+            .and_then(|(state, ..)| state.gesture())
+            .or_else(|| swipes.get(area).ok().and_then(PageSwipe::gesture))
+    });
     let Ok((mut state, mut position, mut overscroll, node)) = scrolls.get_mut(drag.entity) else {
         return;
     };
+    if around && !state.scrolling {
+        // The drag is the area's around, whose gesture this is.
+        return;
+    }
     let finger = Finger::new(drag.pointer.id, drag.button);
     if !state.grip.follows(finger) {
         // Another finger's: the scroll follows one. Once the scroll has
@@ -352,16 +371,17 @@ pub(crate) fn path<'a>(
 /// [`grip`](crate::grip)).
 ///
 /// As the finger the drag follows lifts, or is cancelled, the drag is
-/// handed to another finger down inside the scroll, if any, which carries
-/// it on from there: it lets go of the lifted finger's control, and
+/// handed to another finger down inside the scroll, if any (but one
+/// another area has the gesture under), which carries it on from there: it lets go of the lifted finger's control, and
 /// measures its own speed. Otherwise the drag ends: it lets go of the
 /// controls it held, and flings on if it was still moving as the finger
 /// lifted; a cancelled one doesn't fling. Another finger's lift lets go
 /// of the control under it. Picking sends the click before the release
 /// and the drag's end, so the control has already refused it.
-fn follow_fingers(
+pub(crate) fn follow_fingers(
     mut fingers: Fingers,
     mut scrolls: Query<(Entity, &mut ScrollDrag, &mut Overscroll)>,
+    swipes: Query<(Entity, &PageSwipe)>,
     time: Res<Time<Real>>,
     mut commands: Commands,
 ) {
@@ -389,6 +409,16 @@ fn follow_fingers(
     }
     let now = time.elapsed_secs_f64();
     let lifts = fingers.lifts();
+    // The fingers each area has the gesture under, kept as lifts change.
+    let mut taken: Vec<_> = scrolls
+        .iter()
+        .filter_map(|(area, state, _)| Some((area, state.gesture()?)))
+        .chain(
+            swipes
+                .iter()
+                .filter_map(|(area, swipe)| Some((area, swipe.gesture()?))),
+        )
+        .collect();
     for (area, mut state, mut overscroll) in &mut scrolls {
         // Only a scroll a lift concerns is written, so a resting one reads
         // as unchanged.
@@ -399,24 +429,25 @@ fn follow_fingers(
             .collect();
         mine.extend(fingers.gone(&state.grip));
         for lift in mine {
+            let next = || fingers.next_inside(area, |f| taken_elsewhere(&taken, area, f));
             lift_off(
-                area,
                 (&mut state, &mut overscroll),
                 lift,
-                &fingers,
+                next,
                 now,
                 &mut commands,
             );
+            taken.retain(|&(other, _)| other != area);
+            taken.extend(state.gesture().map(|finger| (area, finger)));
         }
     }
 }
 
 /// `lift`'s finger is off the scroll `area`: see [`follow_fingers`].
 fn lift_off(
-    area: Entity,
     (state, overscroll): (&mut ScrollDrag, &mut Overscroll),
     lift: Lift,
-    fingers: &Fingers,
+    next: impl FnOnce() -> Option<Finger>,
     now: f64,
     commands: &mut Commands,
 ) {
@@ -428,7 +459,7 @@ fn lift_off(
         state.grip.let_go(finger, commands);
         return;
     }
-    if let Some(next) = fingers.next_inside(area) {
+    if let Some(next) = next() {
         state.grip.let_go(finger, commands);
         state.grip.take(next);
         state.track.clear();
@@ -3068,7 +3099,7 @@ mod tests {
         };
 
         use super::*;
-        use crate::headless::PageSwipe;
+        use crate::headless::{PageSwipe, Pager};
 
         /// What a finger does in a frame.
         #[derive(Clone, Copy)]
@@ -3208,6 +3239,165 @@ mod tests {
             }
             assert_eq!(swipe(&app, area).sideways(), Some(false));
             assert_eq!(scrolled(&app, scroll), 5.0, "the list scrolls");
+        }
+
+        /// A paged area holding a header button and a list with a row in
+        /// it, on page 1 of 3: the area, its pager, the header, the list
+        /// and the row.
+        fn paged_list(app: &mut App) -> (Entity, Entity, Entity, Entity, Entity) {
+            app.world_mut().commands().spawn_scene(bsn! {
+                PageSwipe
+                Node
+                Children [
+                    Pager { page: 1, pages: 3 }
+                    --
+                    @plain_button("HEADER")
+                    --
+                    @Scroll
+                    Children [ @plain_button("ROW") ]
+                ]
+            });
+            app.update();
+            app.update();
+            let world = app.world_mut();
+            let area = world
+                .query_filtered::<Entity, With<PageSwipe>>()
+                .single(world)
+                .unwrap();
+            let pager = world
+                .query_filtered::<Entity, With<Pager>>()
+                .single(world)
+                .unwrap();
+            let list = world
+                .query_filtered::<Entity, With<Scroll>>()
+                .single(world)
+                .unwrap();
+            let header = world.get::<Children>(area).unwrap()[1];
+            let row = world.get::<Children>(list).unwrap()[0];
+            let mut node = world.get_mut::<ComputedNode>(list).unwrap();
+            node.size = Vec2::new(200.0, 200.0);
+            node.content_size = Vec2::new(200.0, 400.0);
+            node.inverse_scale_factor = 1.0;
+            (area, pager, header, list, row)
+        }
+
+        /// While a swipe has the gesture, a second finger on a list in it
+        /// is part of the swipe: the list doesn't take it, and once the
+        /// first finger lifts, it swipes on.
+        ///
+        /// Wrong-answer: the list, following no finger, takes the second
+        /// one's drag as its own.
+        /// Ruled-out-by: the list not scrolling for its 30 dp up; and,
+        /// handed the swipe, its 80 dp back to the right moving the swipe
+        /// to +20 and turning the page back, not leaving it at -60 to turn
+        /// on as it lifts.
+        #[test]
+        fn a_list_in_a_swiped_area_leaves_a_second_finger_to_the_swipe() {
+            let mut app = app();
+            let (area, pager, header, list, row) = paged_list(&mut app);
+            let (f1, f2) = (finger(1), finger(2));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f1, Down(header))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            fingers.frame(&mut app, &[(f2, Down(row))]);
+            fingers.frame(&mut app, &[(f2, dy(-30.0))]);
+            assert_eq!(scrolled(&app, list), 0.0, "the list leaves it");
+            fingers.frame(&mut app, &[(f1, Up)]);
+            fingers.frame(&mut app, &[(f2, dx(40.0))]);
+            fingers.frame(&mut app, &[(f2, dx(40.0))]);
+            assert_eq!(swipe(&app, area).travelled().x, 20.0, "swiped on");
+            fingers.frame(&mut app, &[(f2, Up)]);
+            assert_eq!(page(&app, pager), 0, "turned back");
+            assert_eq!(scrolled(&app, list), 0.0);
+        }
+
+        /// The same the other way round: while a list has the gesture, a
+        /// second finger on a paged area in it is part of the list's
+        /// gesture, and swipes nothing.
+        ///
+        /// Wrong-answer: the area, following no finger, takes the second
+        /// one's swipe as its own.
+        /// Ruled-out-by: the second finger's 60 dp to the left, which
+        /// would turn the page alone, turning nothing, and leaving the
+        /// area undecided.
+        #[test]
+        fn a_paged_area_in_a_scrolled_list_leaves_a_second_finger_to_the_list() {
+            let mut app = app();
+            app.world_mut().commands().spawn_scene(bsn! {
+                @Scroll
+                Children [
+                    PageSwipe
+                    Node
+                    Children [
+                        Pager { page: 1, pages: 3 }
+                        --
+                        @plain_button("ROW")
+                    ]
+                    --
+                    @plain_button("BELOW")
+                ]
+            });
+            app.update();
+            app.update();
+            let world = app.world_mut();
+            let list = world
+                .query_filtered::<Entity, With<Scroll>>()
+                .single(world)
+                .unwrap();
+            let area = world
+                .query_filtered::<Entity, With<PageSwipe>>()
+                .single(world)
+                .unwrap();
+            let pager = world
+                .query_filtered::<Entity, With<Pager>>()
+                .single(world)
+                .unwrap();
+            let row = world.get::<Children>(area).unwrap()[1];
+            let below = world.get::<Children>(list).unwrap()[1];
+            let mut node = world.get_mut::<ComputedNode>(list).unwrap();
+            node.size = Vec2::new(200.0, 200.0);
+            node.content_size = Vec2::new(200.0, 400.0);
+            node.inverse_scale_factor = 1.0;
+            let (f1, f2) = (finger(1), finger(2));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f1, Down(below))]);
+            fingers.frame(&mut app, &[(f1, dy(-30.0))]);
+            fingers.frame(&mut app, &[(f2, Down(row))]);
+            fingers.frame(&mut app, &[(f2, dx(-30.0))]);
+            fingers.frame(&mut app, &[(f2, dx(-30.0))]);
+            assert_eq!(swipe(&app, area).sideways(), None, "the area leaves it");
+            fingers.frame(&mut app, &[(f2, Up)]);
+            assert_eq!(page(&app, pager), 1, "no page turned");
+            assert_eq!(scrolled(&app, list), 30.0);
+        }
+
+        /// An area's finger lifting doesn't hand the drag to a finger
+        /// another area inside it has the gesture under: that finger's
+        /// drags go to the other area, never to this one.
+        ///
+        /// Wrong-answer: the drag goes to the earliest finger down inside
+        /// the area, whatever has its gesture.
+        /// Ruled-out-by: the swipe, its finger lifted 60 dp to the left
+        /// while a second finger scrolls the list in it, turning the page
+        /// as it lifts, rather than waiting, frozen, for the second finger
+        /// to lift; and the list scrolling on under the second finger.
+        #[test]
+        fn a_drag_is_not_handed_to_a_finger_another_area_has() {
+            let mut app = app();
+            let (_, pager, header, list, row) = paged_list(&mut app);
+            let (f1, f2) = (finger(1), finger(2));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f2, Down(row))]);
+            fingers.frame(&mut app, &[(f2, dy(-30.0))]);
+            assert_eq!(scrolled(&app, list), 30.0);
+            fingers.frame(&mut app, &[(f1, Down(header))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            fingers.frame(&mut app, &[(f1, Up)]);
+            assert_eq!(page(&app, pager), 2, "turned as its finger lifts");
+            fingers.frame(&mut app, &[(f2, dy(-10.0))]);
+            assert_eq!(scrolled(&app, list), 40.0, "the list scrolls on");
         }
     }
 }

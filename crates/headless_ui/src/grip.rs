@@ -211,11 +211,15 @@ impl Fingers<'_, '_> {
     }
 
     /// The finger to carry a drag on `area` on as its finger lifts:
-    /// another picking has down inside it, the earliest pressed. Picking
-    /// forgets a finger as it lifts, or is cancelled, so not the one that
-    /// did.
-    pub fn next_inside(&self, area: Entity) -> Option<Finger> {
-        self.down_inside(area).first().map(|&(finger, _)| finger)
+    /// another picking has down inside it, the earliest pressed, but for
+    /// one another area has the gesture under (`taken`), whose drags
+    /// that area takes, so this one would never see them. Picking forgets
+    /// a finger as it lifts, or is cancelled, so not the one that did.
+    pub fn next_inside(&self, area: Entity, taken: impl Fn(Finger) -> bool) -> Option<Finger> {
+        self.down_inside(area)
+            .into_iter()
+            .map(|(finger, _)| finger)
+            .find(|&finger| !taken(finger))
     }
 
     /// The fingers on `grip` picking no longer has down, whose lift no
@@ -258,4 +262,25 @@ pub(crate) fn down_inside(
     down.into_iter()
         .map(|(_, finger, target)| (finger, target))
         .collect()
+}
+
+/// Whether an area around `area` has the gesture: `gesture` gives the
+/// finger an entity has it under, if it is an area that has one. An area
+/// inside one that has the gesture takes none: every finger on it is the
+/// outer area's, as Android's pages intercept every pointer once they
+/// drag.
+pub(crate) fn taken_around(
+    area: Entity,
+    parents: &Query<&ChildOf>,
+    gesture: impl Fn(Entity) -> Option<Finger>,
+) -> bool {
+    parents.iter_ancestors(area).any(|e| gesture(e).is_some())
+}
+
+/// The fingers `areas` have the gesture under, but for `area`'s: `area`
+/// can't hand its drag to one of them.
+pub(crate) fn taken_elsewhere(areas: &[(Entity, Finger)], area: Entity, finger: Finger) -> bool {
+    areas
+        .iter()
+        .any(|&(other, taken)| other != area && taken == finger)
 }
