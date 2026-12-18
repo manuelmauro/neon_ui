@@ -165,12 +165,17 @@ fn open_scrolling_popup() -> (App, Entity, Vec<Entity>) {
 
 /// Presses the down arrow on what has focus, without running a frame.
 fn arrow_down(app: &mut App) {
+    arrow(app, KeyCode::ArrowDown, Key::ArrowDown);
+}
+
+/// Presses `key_code` on what has focus, without running a frame.
+fn arrow(app: &mut App, key_code: KeyCode, logical_key: Key) {
     let window = one::<Window>(app);
     let focused = app.world().resource::<InputFocus>().get().unwrap();
     for state in [ButtonState::Pressed, ButtonState::Released] {
         let input = KeyboardInput {
-            key_code: KeyCode::ArrowDown,
-            logical_key: Key::ArrowDown,
+            key_code,
+            logical_key: logical_key.clone(),
             state,
             text: None,
             repeat: false,
@@ -258,6 +263,50 @@ fn a_row_scrolled_into_view_during_a_scroll_lands_just_in_view() {
     let (stepped, _) = row_after_arrow_with_step(10.0);
     assert!(
         still.max.y <= view.max.y && still.max.y > view.max.y - 10.0,
+        "{still:?} in {view:?}"
+    );
+    assert_eq!(stepped, still);
+}
+
+/// Where the row the up arrow moves to past the popup's top is drawn,
+/// from the popup scrolled to its end, with the popup scrolled up by
+/// `step` dp in that frame before the kit scrolls it.
+fn row_after_arrow_up_with_step(step: f32) -> (Rect, Rect) {
+    let (mut app, frame, rows) = open_scrolling_popup();
+    app.init_resource::<Step>()
+        .add_systems(Update, step_scrolls);
+    let view = rect(&app, frame);
+    for _ in 1..rows.len() {
+        arrow_down(&mut app);
+        app.update();
+    }
+    let past = rows
+        .iter()
+        .rposition(|&row| rect(&app, row).min.y < view.min.y)
+        .expect("a row out of view");
+    for _ in past + 2..rows.len() {
+        arrow(&mut app, KeyCode::ArrowUp, Key::ArrowUp);
+        app.update();
+    }
+    app.world_mut().resource_mut::<Step>().0 = -step;
+    arrow(&mut app, KeyCode::ArrowUp, Key::ArrowUp);
+    app.update();
+    assert_eq!(app.world().resource::<InputFocus>().get(), Some(rows[past]));
+    (rect(&app, rows[past]), view)
+}
+
+/// The same going up: a row scrolled into view at the popup's top while
+/// something else scrolls it lands just in view there.
+///
+/// Wrong answer: the row's top taken for its bottom or its middle, which
+/// scroll a row going down right. Ruled out by: the row's top at the
+/// view's top, with a step and without.
+#[test]
+fn a_row_scrolled_up_into_view_during_a_scroll_lands_just_in_view() {
+    let (still, view) = row_after_arrow_up_with_step(0.0);
+    let (stepped, _) = row_after_arrow_up_with_step(10.0);
+    assert!(
+        still.min.y >= view.min.y && still.min.y < view.min.y + 10.0,
         "{still:?} in {view:?}"
     );
     assert_eq!(stepped, still);
