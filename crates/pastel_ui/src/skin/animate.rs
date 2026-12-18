@@ -34,8 +34,9 @@ pub(super) struct PatternOf(Entity);
 
 /// The sheet every skinned widget is drawn as: a fill in a thin ink frame
 /// ([`EDGE_WIDTH`]) with the skin's corners, a shadow under it and room to
-/// lift and tilt. Colours come from the [`Skin`]; a skin that prints a
-/// pattern gets a layer for it under the widget's content.
+/// lift and tilt. Colours come from the [`Skin`], and the corners too,
+/// cut whenever it is put on or changed; a skin that prints a pattern
+/// gets a layer for it under the widget's content.
 pub fn skinned(skin: Skin) -> impl Scene {
     let idle = skin.idle;
     let fill = themed(move |p| BackgroundColor(idle.resolve(p).fill));
@@ -44,10 +45,7 @@ pub fn skinned(skin: Skin) -> impl Scene {
     let transform = themed(move |p| idle.resolve(p).transform());
     bsn! {
         skin
-        Node {
-            border: UiRect::all(px(EDGE_WIDTH)),
-            border_radius: {skin.border_radius()},
-        }
+        Node { border: UiRect::all(px(EDGE_WIDTH)) }
         @{fill}
         @{edge}
         @{shadow}

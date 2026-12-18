@@ -89,7 +89,7 @@ impl Skin {
             .find_map(|look| look.pattern)
     }
 
-    pub(crate) fn border_radius(&self) -> BorderRadius {
+    fn border_radius(&self) -> BorderRadius {
         BorderRadius::all(px(self.radius))
     }
 }
