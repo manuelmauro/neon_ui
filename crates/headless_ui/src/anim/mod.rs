@@ -13,7 +13,7 @@ use bevy::{
 };
 
 use colours::{ColourTracks, Painted};
-use held::{Holder, hold_back, pass_our_tick};
+use held::{Holder, hold_back, hold_off, pass_our_tick};
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -78,8 +78,13 @@ pub enum AfterFade {
 ///     off the pointer again in that frame's [`FadeSystems`] (written
 ///     after the frame's picking, as in `Update`, it is never picked):
 ///     what was written comes back when the fade is taken away;
-///   - they leave the tab order and directional navigation (their
-///     [`TabIndex`] and [`AutoDirectionalNavigation`] are taken off);
+///   - they leave the tab order and directional navigation: the fade
+///     holds their [`TabIndex`] and [`AutoDirectionalNavigation`] off
+///     them, so they can't be focused at all. One put on such a node
+///     meanwhile is recorded and taken off again as it is put there, and
+///     the latest comes back when the fade is taken away. One taken off
+///     meanwhile can't be seen, as the node has none, so the one from
+///     before comes back;
 ///   - [`InputFocus`](bevy::input_focus::InputFocus) on one is let go, as
 ///     a fade begins or takes it in, or whenever it is put there, before
 ///     the focus rings are drawn and before the next key is sent, so no
@@ -94,13 +99,13 @@ pub enum AfterFade {
 ///   quarter of the way), a shorter one darkens it, and one lengthened
 ///   past its end, even after it ended, picks up from there.
 /// - Removing it puts the node back, in that frame's [`FadeSystems`]: its
-///   colours unfaded, on the pointer as it was, or as last written while
-///   it faded, and in the tab order, on the arrows and before screen
-///   readers as it was. A write made before then, as one made along with
-///   the removal, stands. Focus is not given back.
+///   colours unfaded, and on the pointer, in the tab order, on the arrows
+///   and before screen readers as it was, or as last written while it
+///   faded. A write made before then, as one made along with the removal,
+///   stands. Focus is not given back.
 ///
 /// Once a fade that stays is over, it writes nothing more unless something
-/// else repaints the node or writes its `Pickable`.
+/// else repaints the node or writes what it holds back.
 #[derive(Component, Clone, Copy, Debug, Reflect)]
 #[reflect(Component, Clone)]
 pub struct FadeOut {
@@ -147,10 +152,10 @@ struct Fading {
 struct Faded {
     /// How it takes the pointer.
     pickable: Holder<Pickable>,
-    /// Where it was in the tab order.
-    tab_index: Option<TabIndex>,
-    /// Whether it was on the arrows.
-    directional: Option<AutoDirectionalNavigation>,
+    /// Where it is in the tab order.
+    tab_index: Holder<TabIndex>,
+    /// Whether it is on the arrows.
+    directional: Holder<AutoDirectionalNavigation>,
     /// Whether it was hidden from screen readers, if it is shown to them
     /// at all.
     hidden: Option<bool>,
@@ -170,9 +175,9 @@ impl Faded {
             hidden
         });
         Faded {
-            pickable: Holder::seize(node),
-            tab_index: node.take::<TabIndex>(),
-            directional: node.take::<AutoDirectionalNavigation>(),
+            pickable: Holder::seize_at(node),
+            tab_index: Holder::seize_off(node),
+            directional: Holder::seize_off(node),
             hidden,
             colours: ColourTracks::default(),
         }
@@ -182,12 +187,8 @@ impl Faded {
     /// back of it but its colours.
     fn put_back_held(self, node: &mut EntityWorldMut) {
         self.pickable.put_back(node);
-        if let Some(tab_index) = self.tab_index {
-            node.insert(tab_index);
-        }
-        if let Some(directional) = self.directional {
-            node.insert(directional);
-        }
+        self.tab_index.put_back(node);
+        self.directional.put_back(node);
         if self.hidden == Some(false)
             && let Some(mut a11y) = node.get_mut::<AccessibilityNode>()
         {
@@ -224,6 +225,8 @@ impl Plugin for AnimPlugin {
         app.register_type::<FadeOut>()
             .add_observer(start_fade)
             .add_observer(stop_fade)
+            .add_observer(hold_off::<TabIndex>)
+            .add_observer(hold_off::<AutoDirectionalNavigation>)
             .add_systems(Update, tick_fades)
             .add_systems(
                 PostUpdate,

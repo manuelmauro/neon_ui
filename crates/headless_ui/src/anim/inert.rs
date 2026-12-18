@@ -347,4 +347,60 @@ mod tests {
         tap(&mut app, KeyCode::Enter, Key::Enter);
         assert_eq!(activations(&app, b), 1, "and takes keys");
     }
+
+    fn tab(app: &mut App) {
+        tap(app, KeyCode::Tab, Key::Tab);
+    }
+
+    /// A tab index put on a faded node meanwhile is held off it too, and
+    /// the latest one written is the node's once the fade is taken away.
+    ///
+    /// Wrong answers: taking the tab index off only as the fade begins,
+    /// which leaves one put there later live; and putting back the one
+    /// from before the fade. Ruled out by: Tab from `a` going to `c` past
+    /// `b` given index 2 under the fade, and, once `b` is given 5 and the
+    /// fade taken away, Tab from `c` (3) going on to `b`, not round to `a`
+    /// as with the 2 from before.
+    #[test]
+    fn a_tab_index_put_on_a_faded_node_is_held_off_then_put_back() {
+        let (mut app, Row { a, card, b, c }) = app();
+        fade(&mut app, card, 0.0);
+        app.update();
+        app.world_mut().entity_mut(b).insert(TabIndex(2));
+        focus(&mut app, a);
+        tab(&mut app);
+        assert_eq!(focused(&app), Some(c), "held off");
+        app.world_mut().entity_mut(b).insert(TabIndex(5));
+        app.world_mut().entity_mut(card).remove::<FadeOut>();
+        app.update();
+        focus(&mut app, c);
+        tab(&mut app);
+        assert_eq!(focused(&app), Some(b), "the latest written");
+    }
+
+    /// A node put on the arrows under a fade is held off them, and on them
+    /// once the fade is taken away.
+    ///
+    /// Wrong answers: taking it off the arrows only as the fade begins,
+    /// and putting back only what it had then (nothing). Ruled out by: the
+    /// card around `b`, given `AutoDirectionalNavigation` under the fade,
+    /// passed by east of `a`, and on the arrows after.
+    #[test]
+    fn a_node_put_on_the_arrows_under_a_fade_is_held_off_then_put_back() {
+        let (mut app, Row { a, card, c, .. }) = app();
+        fade(&mut app, card, 0.0);
+        app.update();
+        app.world_mut()
+            .entity_mut(card)
+            .insert(AutoDirectionalNavigation::default());
+        focus(&mut app, a);
+        east(&mut app);
+        assert_eq!(focused(&app), Some(c), "held off");
+        app.world_mut().entity_mut(card).remove::<FadeOut>();
+        app.update();
+        assert!(
+            app.world().get::<AutoDirectionalNavigation>(card).is_some(),
+            "put back"
+        );
+    }
 }
