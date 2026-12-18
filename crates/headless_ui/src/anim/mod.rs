@@ -68,7 +68,8 @@ pub enum AfterFade {
 /// - Under the node is what is under it in the tree and the popups of all
 ///   that, and theirs (see [`PopupOf`]): an open dropdown's list fades and
 ///   is inert with the screen the dropdown is on, though it is a UI root
-///   of its own, drawn over the window.
+///   of its own, drawn over the window. A popup given a parent is under
+///   that parent instead.
 /// - What is spawned or moved under the node while it fades, or after it
 ///   has faded and stayed, a popup opened there included, fades with it,
 ///   and is inert as it comes there; what is moved out from under it is
@@ -235,6 +236,7 @@ impl Plugin for AnimPlugin {
             .add_observer(stop_fade)
             .add_observer(adopt_newcomer::<ChildOf>)
             .add_observer(adopt_newcomer::<PopupOf>)
+            .add_observer(adopt_orphaned_popup)
             .add_observer(hold_off::<TabIndex>)
             .add_observer(hold_off::<AutoDirectionalNavigation>)
             .add_observer(hide_new_node)
@@ -319,6 +321,27 @@ fn adopt_newcomer<R: Component>(
 ) {
     let entity = insert.entity;
     if unfaded.contains(entity) && tree.up(entity).skip(1).any(|e| fades.contains(e)) {
+        mark_faded(entity, &tree, &unfaded, &mut commands);
+    }
+}
+
+/// Marks a popup that loses its parent as fading if a fade is around its
+/// owner, which it is under from then on (see [`PopupOf`]), so it is inert
+/// before anything reads it, as [`adopt_newcomer`] does what is put under
+/// a fade.
+fn adopt_orphaned_popup(
+    remove: On<Remove<ChildOf>>,
+    owners: Query<&PopupOf>,
+    tree: UiTree,
+    fades: Query<(), With<FadeOut>>,
+    unfaded: Query<(), Without<Faded>>,
+    mut commands: Commands,
+) {
+    let entity = remove.entity;
+    if unfaded.contains(entity)
+        && let Ok(&PopupOf(owner)) = owners.get(entity)
+        && tree.up(owner).any(|e| fades.contains(e))
+    {
         mark_faded(entity, &tree, &unfaded, &mut commands);
     }
 }

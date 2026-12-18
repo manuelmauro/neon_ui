@@ -15,8 +15,10 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 /// A popup of the node it names: a UI root of its own, drawn for that
 /// node, its owner, and under it for what lies under a node (see the
-/// [module](self)). It is despawned with its owner. Should it be given a
-/// parent too, it is still under its owner, not under that parent.
+/// [module](self)). It is despawned with its owner. Given a parent too, it
+/// is no root: Bevy lays it out, draws it and sends its input in that
+/// parent, and it is under that parent for the kit as well, its owner
+/// only despawning it.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[relationship(relationship_target = Popups)]
 pub struct PopupOf(#[entities] pub Entity);
@@ -54,12 +56,12 @@ pub(crate) struct UiTree<'w, 's> {
 }
 
 impl UiTree<'_, '_> {
-    /// What `entity` is directly under: the owner of a popup, the parent
-    /// of anything else.
+    /// What `entity` is directly under: its parent, or the owner of a
+    /// popup that has none.
     fn above(&self, entity: Entity) -> Option<Entity> {
-        match self.owners.get(entity) {
-            Ok(owner) => Some(owner.0),
-            Err(_) => self.parents.get(entity).ok().map(ChildOf::parent),
+        match self.parents.get(entity) {
+            Ok(parent) => Some(parent.parent()),
+            Err(_) => self.owners.get(entity).ok().map(|owner| owner.0),
         }
     }
 
@@ -68,15 +70,15 @@ impl UiTree<'_, '_> {
         std::iter::successors(Some(entity), |&e| self.above(e))
     }
 
-    /// `entity`, then everything under it: its children but its popups
-    /// among them, which are under their owner; its popups; and theirs.
+    /// `entity`, then everything under it: its children; its popups but
+    /// those with a parent, which are under that parent; and theirs.
     pub(crate) fn down(&self, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
         let mut stack = vec![entity];
         std::iter::from_fn(move || {
             let entity = stack.pop()?;
-            let children = self.children.get(entity).into_iter().flatten();
-            stack.extend(children.filter(|&&child| !self.owners.contains(child)));
-            stack.extend(self.popups.get(entity).into_iter().flatten());
+            stack.extend(self.children.get(entity).into_iter().flatten());
+            let popups = self.popups.get(entity).into_iter().flatten();
+            stack.extend(popups.filter(|&&popup| !self.parents.contains(popup)));
             Some(entity)
         })
     }
@@ -88,7 +90,8 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     /// A node with a child holding a popup, whose part holds a popup of
-    /// its own; a popup given a parent elsewhere; and a node beside.
+    /// its own; and a node beside, holding a popup of the root as its
+    /// child.
     struct Tree {
         root: Entity,
         child: Entity,
@@ -119,11 +122,11 @@ mod tests {
     }
 
     /// Up from a popup's part goes through the popup to its owner and on,
-    /// a popup in a popup included; a popup with a parent goes to its
-    /// owner, not to that parent.
+    /// a popup in a popup included; a popup with a parent goes to that
+    /// parent, not to its owner.
     ///
     /// Wrong answer: the hierarchy's own ancestors, which stop at a popup,
-    /// or take a parented popup to its parent.
+    /// or an owner that wins over a parent.
     #[test]
     fn up_goes_from_a_popup_to_its_owner() {
         let mut world = World::new();
@@ -137,15 +140,15 @@ mod tests {
             up(&mut world, t.inner),
             [t.inner, t.part, t.popup, t.child, t.root]
         );
-        assert_eq!(up(&mut world, t.stray), [t.stray, t.root]);
+        assert_eq!(up(&mut world, t.stray), [t.stray, t.elsewhere]);
     }
 
     /// Down from a node goes into its children and their popups, and
-    /// theirs, each once; a popup parented elsewhere is under its owner,
-    /// not under its parent.
+    /// theirs, each once; a popup parented elsewhere is under its parent,
+    /// not under its owner.
     ///
     /// Wrong answer: the hierarchy's descendants, which leave the popups
-    /// out, or a walk that takes a parented popup in twice.
+    /// out, or a walk that takes a parented popup in under its owner too.
     #[test]
     fn down_takes_in_popups_once() {
         let mut world = World::new();
@@ -157,9 +160,135 @@ mod tests {
             found.sort_unstable();
             found
         };
-        let mut under_root = vec![t.root, t.child, t.popup, t.part, t.inner, t.stray];
+        let mut under_root = vec![t.root, t.child, t.popup, t.part, t.inner];
         under_root.sort_unstable();
         assert_eq!(down(&mut world, t.root), under_root);
-        assert_eq!(down(&mut world, t.elsewhere), [t.elsewhere]);
+        let mut elsewhere = vec![t.elsewhere, t.stray];
+        elsewhere.sort_unstable();
+        assert_eq!(down(&mut world, t.elsewhere), elsewhere);
+    }
+
+    use crate::anim::{AfterFade, AnimPlugin, FadeOut};
+    use bevy::{picking::Pickable, time::TimeUpdateStrategy};
+    use std::time::Duration;
+
+    /// A fade a tenth of the way after a frame, and never over.
+    const FADE: FadeOut = FadeOut::new(1.0, AfterFade::Stay);
+
+    fn fade_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(AnimPlugin)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                100,
+            )));
+        app
+    }
+
+    fn node(app: &mut App) -> Entity {
+        app.world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id()
+    }
+
+    fn alpha(app: &App, entity: Entity) -> f32 {
+        app.world()
+            .get::<BackgroundColor>(entity)
+            .unwrap()
+            .0
+            .alpha()
+    }
+
+    /// Whether `entity` is inert: held off the pointer, as a fade does.
+    fn inert(app: &App, entity: Entity) -> bool {
+        app.world().get::<Pickable>(entity) == Some(&Pickable::IGNORE)
+    }
+
+    fn frames(app: &mut App, n: usize) {
+        for _ in 0..n {
+            app.update();
+        }
+    }
+
+    /// A popup given a parent is that parent's child, where Bevy lays it
+    /// out, draws it and sends its input: a fade over the parent covers it,
+    /// whether it was spawned there or moved there, and it stays covered as
+    /// its `PopupOf` is taken off.
+    ///
+    /// Wrong answer: the owner wins, leaving the popup lit and live in the
+    /// parent fading around it. Ruled out by the owner, under no fade,
+    /// staying lit.
+    #[test]
+    fn a_popup_with_a_parent_is_under_the_parent() {
+        let mut app = fade_app();
+        let screen = node(&mut app);
+        let owner = node(&mut app);
+        let spawned = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                PopupOf(owner),
+                ChildOf(screen),
+            ))
+            .id();
+        let moved = node(&mut app);
+        app.world_mut().entity_mut(moved).insert(PopupOf(owner));
+        app.world_mut().entity_mut(screen).insert(FADE);
+        app.world_mut().entity_mut(moved).insert(ChildOf(screen));
+        frames(&mut app, 3);
+        let faint = alpha(&app, screen);
+        assert!(faint < 1.0, "the screen fades: {faint}");
+        for popup in [spawned, moved] {
+            assert_eq!(alpha(&app, popup), faint);
+            assert!(inert(&app, popup));
+        }
+        assert_eq!(alpha(&app, owner), 1.0);
+        assert!(!inert(&app, owner));
+
+        app.world_mut().entity_mut(spawned).remove::<PopupOf>();
+        frames(&mut app, 3);
+        assert_eq!(alpha(&app, spawned), alpha(&app, screen));
+        assert!(inert(&app, spawned));
+    }
+
+    /// A popup whose parent is taken away is a root again, under its
+    /// owner: one whose owner is under a fade comes under it as it loses
+    /// its parent.
+    ///
+    /// Wrong answer: only an inserted `ChildOf` or `PopupOf` takes in a
+    /// newcomer, leaving it lit under its fading owner. Ruled out against
+    /// the popup's parent, under no fade.
+    #[test]
+    fn a_popup_losing_its_parent_comes_under_its_owner() {
+        let mut app = fade_app();
+        let screen = node(&mut app);
+        let owner = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ChildOf(screen),
+            ))
+            .id();
+        let host = node(&mut app);
+        let popup = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                PopupOf(owner),
+                ChildOf(host),
+            ))
+            .id();
+        app.world_mut().entity_mut(screen).insert(FADE);
+        frames(&mut app, 2);
+        assert_eq!(alpha(&app, popup), 1.0, "lit in its parent");
+        app.world_mut().entity_mut(popup).remove::<ChildOf>();
+        assert!(inert(&app, popup), "inert as it comes under the fade");
+        frames(&mut app, 2);
+        assert_eq!(alpha(&app, popup), alpha(&app, owner));
+        assert!(alpha(&app, owner) < 1.0);
+        assert_eq!(alpha(&app, host), 1.0);
     }
 }
