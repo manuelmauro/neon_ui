@@ -32,8 +32,10 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   `skinned` and `interactive`; a fix for quick taps that would otherwise
   leave buttons stuck pressed.
 - `anim`: `FadeOut`, which takes a node and everything under it
-  (including what is spawned there later) to transparent and off the
-  pointer, then leaves it or despawns it. Fades inside fades multiply;
+  (including what is spawned there later) to transparent and makes them
+  inert, as HTML's `inert` does (off the pointer, out of the tab order and
+  directional navigation, focus on them let go, hidden from screen
+  readers), then leaves it or despawns it. Fades inside fades multiply;
   removing one puts the node back. `AnimPlugin` adds the fades alone, for
   a test, and may be added next to the kit's plugins too.
 - `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox`, `NeonPager`

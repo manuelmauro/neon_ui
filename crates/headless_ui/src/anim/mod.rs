@@ -2,8 +2,15 @@
 
 mod colours;
 mod held;
+mod inert;
 
-use bevy::{picking::Pickable, prelude::*};
+use bevy::{
+    a11y::AccessibilityNode,
+    input_focus::tab_navigation::TabIndex,
+    picking::Pickable,
+    prelude::*,
+    ui::{UiSystems, auto_directional_navigation::AutoDirectionalNavigation},
+};
 
 use colours::{ColourTracks, Painted};
 use held::{Holder, hold_back, pass_our_tick};
@@ -61,15 +68,25 @@ pub enum AfterFade {
 ///   is put back, as if the fade were taken away.
 /// - A fade inside a fade multiplies: the inner node is as faint as both
 ///   make it.
-/// - The node and everything under it take no pointer from the moment the
-///   fade begins: the fade holds each at [`Pickable::IGNORE`], so nothing
-///   hovers or presses a node on its way out, nor one left faded with
-///   [`AfterFade::Stay`]. A `Pickable` anyone else puts on such a node,
-///   writes or takes away meanwhile, even `IGNORE` itself, is recorded,
-///   and the node is held off the pointer again in that frame's
-///   [`FadeSystems`] (written after the frame's picking, as in `Update`,
-///   it is never picked): what was written comes back when the fade is
-///   taken away.
+/// - The node and everything under it are inert from the moment the fade
+///   begins, as HTML's `inert` makes them, so nothing hovers, presses,
+///   focuses or reads out a node on its way out, nor one left faded with
+///   [`AfterFade::Stay`]:
+///   - they take no pointer: the fade holds each at [`Pickable::IGNORE`].
+///     A `Pickable` anyone else puts on such a node, writes or takes away
+///     meanwhile, even `IGNORE` itself, is recorded, and the node is held
+///     off the pointer again in that frame's [`FadeSystems`] (written
+///     after the frame's picking, as in `Update`, it is never picked):
+///     what was written comes back when the fade is taken away;
+///   - they leave the tab order and directional navigation (their
+///     [`TabIndex`] and [`AutoDirectionalNavigation`] are taken off);
+///   - [`InputFocus`](bevy::input_focus::InputFocus) on one is let go, as
+///     a fade begins or takes it in, or whenever it is put there, before
+///     the focus rings are drawn and before the next key is sent, so no
+///     key reaches them; nothing is focused after, as in HTML when what
+///     has focus can no longer take it;
+///   - screen readers don't see them (their `AccessibilityNode` is
+///     hidden).
 /// - Inserting it again on a node already fading keeps the time it has
 ///   faded for, not how far it got: the new `seconds` and `then` apply to
 ///   that time, so the fade never starts over, but a longer `seconds`
@@ -77,9 +94,10 @@ pub enum AfterFade {
 ///   quarter of the way), a shorter one darkens it, and one lengthened
 ///   past its end, even after it ended, picks up from there.
 /// - Removing it puts the node back, in that frame's [`FadeSystems`]: its
-///   colours unfaded, and on the pointer as it was, or as last written
-///   while it faded. A write made before then, as one made along with
-///   the removal, stands.
+///   colours unfaded, on the pointer as it was, or as last written while
+///   it faded, and in the tab order, on the arrows and before screen
+///   readers as it was. A write made before then, as one made along with
+///   the removal, stands. Focus is not given back.
 ///
 /// Once a fade that stays is over, it writes nothing more unless something
 /// else repaints the node or writes its `Pickable`.
@@ -129,6 +147,13 @@ struct Fading {
 struct Faded {
     /// How it takes the pointer.
     pickable: Holder<Pickable>,
+    /// Where it was in the tab order.
+    tab_index: Option<TabIndex>,
+    /// Whether it was on the arrows.
+    directional: Option<AutoDirectionalNavigation>,
+    /// Whether it was hidden from screen readers, if it is shown to them
+    /// at all.
+    hidden: Option<bool>,
     /// Each colour it draws.
     colours: ColourTracks,
 }
@@ -137,8 +162,18 @@ impl Faded {
     /// Takes `node` over as a fade comes to cover it. Called from a
     /// command, which then calls [`pass_our_tick`].
     fn seize(node: &mut EntityWorldMut) -> Self {
+        let hidden = node.get_mut::<AccessibilityNode>().map(|mut a11y| {
+            let hidden = a11y.is_hidden();
+            if !hidden {
+                a11y.set_hidden();
+            }
+            hidden
+        });
         Faded {
             pickable: Holder::seize(node),
+            tab_index: node.take::<TabIndex>(),
+            directional: node.take::<AutoDirectionalNavigation>(),
+            hidden,
             colours: ColourTracks::default(),
         }
     }
@@ -147,6 +182,17 @@ impl Faded {
     /// back of it but its colours.
     fn put_back_held(self, node: &mut EntityWorldMut) {
         self.pickable.put_back(node);
+        if let Some(tab_index) = self.tab_index {
+            node.insert(tab_index);
+        }
+        if let Some(directional) = self.directional {
+            node.insert(directional);
+        }
+        if self.hidden == Some(false)
+            && let Some(mut a11y) = node.get_mut::<AccessibilityNode>()
+        {
+            a11y.clear_hidden();
+        }
     }
 }
 
@@ -180,8 +226,17 @@ impl Plugin for AnimPlugin {
             .add_observer(stop_fade)
             .add_systems(Update, tick_fades)
             .add_systems(
+                PostUpdate,
+                inert::let_go_of_faded_focus.before(UiSystems::Content),
+            )
+            .add_systems(
                 Last,
-                (adopt_newcomers, hold_back::<Pickable>, fade)
+                (
+                    adopt_newcomers,
+                    inert::let_go_of_faded_focus,
+                    hold_back::<Pickable>,
+                    fade,
+                )
                     .chain()
                     .in_set(FadeSystems),
             );
@@ -193,7 +248,7 @@ impl Plugin for AnimPlugin {
 }
 
 /// Marks `entity` and everything under it as fading, and holds back what
-/// a fade holds: they are off the pointer from then on. A node already
+/// a fade holds: they are inert from then on. A node already
 /// under another fade keeps what it had.
 fn mark_faded(
     entity: Entity,
