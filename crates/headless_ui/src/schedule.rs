@@ -129,93 +129,150 @@ pub(crate) fn add_phases(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use bevy::ecs::schedule::ScheduleLabel;
+    use bevy::ecs::{component::ComponentId, schedule::ScheduleLabel};
 
     use super::*;
     use crate::HeadlessUiPlugin;
 
+    /// The probes in the order they ran: each by its pair, and whether it
+    /// is the pair's later one.
     #[derive(Resource, Default)]
-    struct Ran(Vec<&'static str>);
+    struct Ran(Vec<(usize, bool)>);
 
-    fn probe(app: &mut App, schedule: impl ScheduleLabel, set: impl SystemSet, name: &'static str) {
-        app.add_systems(
-            schedule,
-            (move |mut ran: ResMut<Ran>| ran.0.push(name)).in_set(set),
-        );
+    /// What the two probes of pair `N` both write: unless the schedule
+    /// orders them, Bevy reports them as conflicting on it.
+    #[derive(Resource, Default)]
+    struct Pair<const N: usize>;
+
+    fn probe<const N: usize, const LATER: bool>(_: ResMut<Pair<N>>, mut ran: ResMut<Ran>) {
+        ran.0.push((N, LATER));
     }
 
-    /// The phases run in their order, each where it is placed against
-    /// Bevy's sets, in an app with the kit and Bevy's input, picking,
-    /// focus, widgets and UI.
+    /// Puts a probe of pair `N` in `before` and one in `after`, both in
+    /// `schedule`. Gives back `N` and what the two share.
+    fn pair<const N: usize>(
+        app: &mut App,
+        schedule: impl ScheduleLabel + Clone,
+        before: impl SystemSet,
+        after: impl SystemSet,
+    ) -> (usize, ComponentId) {
+        app.add_systems(schedule.clone(), probe::<N, false>.in_set(before));
+        app.add_systems(schedule, probe::<N, true>.in_set(after));
+        (N, app.world_mut().init_resource::<Pair<N>>())
+    }
+
+    /// Each phase is ordered after the one before it and against each
+    /// Bevy set it is placed against, in an app with the kit and Bevy's
+    /// input, picking, focus, widgets and UI.
     ///
-    /// Wrong answer: phases chained among themselves but not placed
-    /// against Bevy (`Ready` after picking, `FocusRings` before the menus, or
-    /// `AfterLayout` before layout). Ruled out by: a probe in each Bevy set
-    /// the phases are placed against, beside one in each phase.
+    /// Wrong answer: a placement left out that the executor happens to
+    /// keep anyway (`Ready` after `InputSystems`, `AfterLayout` before the
+    /// accessibility tree), which a check of the order the probes ran in
+    /// alone passes. Ruled out by: each pair's two probes write a resource
+    /// of their own, so a pair the schedule leaves unordered conflicts.
+    /// `FocusRings` after `MenuFocusSystem` and before `FocusChangeEvents`
+    /// can't fail here: Bevy's own orderings imply both in this app.
     #[test]
-    fn the_phases_run_in_order_where_they_are_placed() {
+    fn each_phase_is_ordered_where_it_is_placed() {
         use UiPhase::*;
         let mut app = ui_testkit::layout_app(400, 800, HeadlessUiPlugin);
         app.init_resource::<Ran>();
-        probe(&mut app, PreUpdate, InputSystems, "input systems");
-        probe(&mut app, PreUpdate, Ready, "Ready");
-        probe(&mut app, PreUpdate, PickingSystems::Hover, "picking hover");
-        probe(&mut app, PreUpdate, PickingSystems::Last, "picking last");
-        probe(&mut app, PreUpdate, InputFocusSystems::Dispatch, "dispatch");
-        probe(&mut app, PreUpdate, Input, "Input");
-        probe(&mut app, Update, Parts, "Parts");
-        probe(&mut app, Update, VisualStates, "VisualStates");
-        probe(&mut app, Update, Behaviour, "Behaviour");
-        probe(&mut app, Update, Looks, "Looks");
-        probe(&mut app, PostUpdate, Structure, "Structure");
-        probe(&mut app, PostUpdate, UiSystems::Prepare, "prepare");
-        let propagate = VisibilitySystems::VisibilityPropagate;
-        probe(&mut app, PostUpdate, propagate, "visibility");
-        probe(&mut app, PostUpdate, MenuFocusSystem, "menu focus");
-        probe(&mut app, PostUpdate, FocusRings, "FocusRings");
-        let events = InputFocusSystems::FocusChangeEvents;
-        probe(&mut app, PostUpdate, events, "focus events");
-        probe(&mut app, PostUpdate, UiSystems::Layout, "layout");
-        probe(&mut app, PostUpdate, AfterLayout, "AfterLayout");
-        probe(&mut app, PostUpdate, AccessibilitySystems::Update, "a11y");
-        probe(&mut app, Last, FinalPaint, "FinalPaint");
-        app.update();
-        let ran = &app.world().resource::<Ran>().0;
-        let at = |name: &str| {
-            ran.iter()
-                .position(|&r| r == name)
-                .unwrap_or_else(|| panic!("{name} didn't run: {ran:?}"))
-        };
-        let phases = [
-            "Ready",
-            "Input",
-            "Parts",
-            "VisualStates",
-            "Behaviour",
-            "Looks",
-            "Structure",
-            "FocusRings",
-            "AfterLayout",
-            "FinalPaint",
+        let (focus_events, propagate) = (
+            InputFocusSystems::FocusChangeEvents,
+            VisibilitySystems::VisibilityPropagate,
+        );
+        let pairs = [
+            (
+                pair::<0>(&mut app, PreUpdate, InputSystems, Ready),
+                "input, Ready",
+            ),
+            (
+                pair::<1>(&mut app, PreUpdate, Ready, PickingSystems::Hover),
+                "Ready, hover",
+            ),
+            (
+                pair::<2>(&mut app, PreUpdate, Ready, InputFocusSystems::Dispatch),
+                "Ready, dispatch",
+            ),
+            (pair::<3>(&mut app, PreUpdate, Ready, Input), "Ready, Input"),
+            (
+                pair::<4>(&mut app, PreUpdate, PickingSystems::Last, Input),
+                "picking, Input",
+            ),
+            (
+                pair::<5>(&mut app, PreUpdate, InputFocusSystems::Dispatch, Input),
+                "dispatch, Input",
+            ),
+            (
+                pair::<6>(&mut app, Update, Parts, VisualStates),
+                "Parts, VisualStates",
+            ),
+            (
+                pair::<7>(&mut app, Update, VisualStates, Behaviour),
+                "VisualStates, Behaviour",
+            ),
+            (
+                pair::<8>(&mut app, Update, Behaviour, Looks),
+                "Behaviour, Looks",
+            ),
+            (
+                pair::<9>(&mut app, PostUpdate, Structure, UiSystems::Prepare),
+                "Structure, prepare",
+            ),
+            (
+                pair::<10>(&mut app, PostUpdate, Structure, propagate),
+                "Structure, visibility",
+            ),
+            (
+                pair::<11>(&mut app, PostUpdate, Structure, FocusRings),
+                "Structure, FocusRings",
+            ),
+            (
+                pair::<12>(&mut app, PostUpdate, MenuFocusSystem, FocusRings),
+                "menus, FocusRings",
+            ),
+            (
+                pair::<13>(&mut app, PostUpdate, FocusRings, focus_events),
+                "FocusRings, events",
+            ),
+            (
+                pair::<14>(&mut app, PostUpdate, FocusRings, UiSystems::Layout),
+                "FocusRings, layout",
+            ),
+            (
+                pair::<15>(&mut app, PostUpdate, FocusRings, AfterLayout),
+                "FocusRings, AfterLayout",
+            ),
+            (
+                pair::<16>(&mut app, PostUpdate, UiSystems::Layout, AfterLayout),
+                "layout, AfterLayout",
+            ),
+            (
+                pair::<17>(
+                    &mut app,
+                    PostUpdate,
+                    AfterLayout,
+                    AccessibilitySystems::Update,
+                ),
+                "AfterLayout, a11y",
+            ),
         ];
-        for pair in phases.windows(2) {
-            assert!(at(pair[0]) < at(pair[1]), "{pair:?} in {ran:?}");
+        app.update();
+        for (label, schedule) in app.world().resource::<Schedules>().iter() {
+            for (_, _, on) in schedule.graph().conflicting_systems().iter() {
+                for ((_, shared), name) in &pairs {
+                    assert!(!on.contains(shared), "{name}: unordered in {label:?}");
+                }
+            }
         }
-        for (before, after) in [
-            ("input systems", "Ready"),
-            ("Ready", "picking hover"),
-            ("Ready", "dispatch"),
-            ("picking last", "Input"),
-            ("dispatch", "Input"),
-            ("Structure", "prepare"),
-            ("Structure", "visibility"),
-            ("menu focus", "FocusRings"),
-            ("FocusRings", "focus events"),
-            ("FocusRings", "layout"),
-            ("layout", "AfterLayout"),
-            ("AfterLayout", "a11y"),
-        ] {
-            assert!(at(before) < at(after), "{before} before {after} in {ran:?}");
+        let ran = &app.world().resource::<Ran>().0;
+        for ((n, _), name) in pairs {
+            let at = |later| {
+                ran.iter()
+                    .position(|&probe| probe == (n, later))
+                    .unwrap_or_else(|| panic!("{name}: a probe didn't run"))
+            };
+            assert!(at(false) < at(true), "{name}: run the other way round");
         }
     }
 }
