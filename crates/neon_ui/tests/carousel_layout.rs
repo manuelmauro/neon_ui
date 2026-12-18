@@ -116,18 +116,20 @@ fn tree(app: &App, carousel: Entity) -> String {
             "Node".to_owned()
         };
         let mut notes = Vec::new();
-        let hidden = e.get::<Visibility>() == Some(&Visibility::Hidden);
         if e.contains::<CarouselShield>() {
-            // A shield is hidden to let taps through.
+            // What Bevy's UI picking goes by: whether it is drawn, and its
+            // `Pickable`.
+            let takes = e.get::<InheritedVisibility>().is_some_and(|v| v.get())
+                && e.get::<Pickable>().is_none_or(|p| p.is_hoverable);
             notes.push(
-                if hidden {
-                    "lets taps through"
-                } else {
+                if takes {
                     "takes taps"
+                } else {
+                    "lets taps through"
                 }
                 .to_owned(),
             );
-        } else if hidden {
+        } else if e.get::<Visibility>() == Some(&Visibility::Hidden) {
             notes.push("hidden".to_owned());
         }
         if e.contains::<CarouselPage>() && e.get::<TabGroup>().is_some_and(|tabs| tabs.modal) {
@@ -193,23 +195,17 @@ fn press_on(app: &mut App, pages: [Entity; 3], index: usize) -> Vec<Entity> {
 
 /// Presses `at`, and gives what the press reached.
 fn press_at(app: &mut App, at: Vec2) -> Vec<Entity> {
-    app.init_resource::<Pressed>();
-    if !app.world().contains_resource::<PressedWatched>() {
-        app.insert_resource(PressedWatched).add_observer(
+    if !app.world().contains_resource::<Pressed>() {
+        app.init_resource::<Pressed>().add_observer(
             |press: On<PointerPress>, mut pressed: ResMut<Pressed>| pressed.0.push(press.entity),
         );
     }
-    app.world_mut().resource_mut::<Pressed>().0.clear();
     touch(app, TouchPhase::Started, at);
     app.update();
     touch(app, TouchPhase::Ended, at);
     app.update();
     std::mem::take(&mut app.world_mut().resource_mut::<Pressed>().0)
 }
-
-/// That [`Pressed`] is filled.
-#[derive(Resource)]
-struct PressedWatched;
 
 fn carousel_of(app: &App, pages: [Entity; 3]) -> Entity {
     app.world().get::<ChildOf>(pages[0]).unwrap().parent()
@@ -247,7 +243,7 @@ fn toward_page_1(app: &mut App, carousel: Entity) {
 /// longer committed: ruled out by committing the second page after the
 /// fade began.
 #[test]
-fn a_press_beside_the_page_reaches_nothing_while_the_carousel_fades() {
+fn a_press_on_a_page_sliding_out_reaches_nothing_while_the_carousel_fades() {
     for fading in [false, true] {
         let mut app = app();
         let (carousel, pages) = carousel(&mut app);

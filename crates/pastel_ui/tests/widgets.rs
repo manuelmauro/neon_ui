@@ -685,26 +685,33 @@ fn what_the_kit_keeps_off_the_pointer_stays_off_it_after_a_fade() {
         ]
     });
     frames(&mut app, 3);
-    let layer = app.world().get::<Children>(widget).unwrap()[0];
-    assert!(app.world().entity(layer).contains::<PatternLayer>());
+    let world = app.world();
+    let kids = |e: Entity| world.get::<Children>(e).map_or(Vec::new(), |c| c.to_vec());
+    let layer = kids(widget)[0];
+    let holder = kids(faded).into_iter().find(|&e| e != widget).unwrap();
+    let [tape, swash] = kids(holder)[..] else {
+        panic!("the tape and the swash");
+    };
+    let tape_layer = kids(tape)[0];
+    for e in [layer, tape_layer] {
+        assert!(world.entity(e).contains::<PatternLayer>(), "{e}");
+    }
     app.world_mut().entity_mut(faded).remove::<FadeOut>();
     app.update();
-    let still = all::<With<Pickable>>(&mut app);
-    assert_eq!(
-        app.world().get::<Pickable>(widget),
-        None,
-        "back on the pointer"
-    );
-    // The layer on the widget, the tape and its layer, and the swash.
-    assert_eq!(still.len(), 4, "{still:?}");
-    assert!(still.contains(&layer));
-    for e in still {
-        assert_eq!(
-            app.world().get::<Pickable>(e),
-            Some(&Pickable::IGNORE),
-            "{e}"
-        );
+    let world = app.world();
+    let mut tree = vec![faded];
+    let mut off = Vec::new();
+    while let Some(e) = tree.pop() {
+        tree.extend(world.get::<Children>(e).into_iter().flatten());
+        if let Some(pickable) = world.get::<Pickable>(e) {
+            assert_eq!(pickable, &Pickable::IGNORE, "{e}");
+            off.push(e);
+        }
     }
+    off.sort();
+    let mut kept = vec![layer, tape, tape_layer, swash];
+    kept.sort();
+    assert_eq!(off, kept, "only what the kit put off the pointer is off it");
 }
 
 /// A printed widget whose children are replaced is printed again in the
