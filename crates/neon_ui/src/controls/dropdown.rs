@@ -10,7 +10,7 @@ use bevy::{
 use crate::{
     headless::{
         Dropdown, DropdownLayer, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
-        DropdownPopupSpawned, DropdownSystems, SelectedOption,
+        DropdownPopupSpawned, SelectedOption,
     },
     popup::Popups,
     scroll::{HeldByScroll, NeonScroll, TapToActivate},
@@ -515,13 +515,10 @@ fn relabel_popups(
     }
 }
 
-/// Where the dropdowns relabel their button and open popups.
-#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct DropdownLabelling;
-
 /// Dropdowns and their headless parts agree, and show it, and open popups
-/// take in new options, before the headless part opens, closes or updates
-/// their popups.
+/// take in new options, as the parts' phase: before the states follow the
+/// lock, and before the headless part opens, closes or updates their
+/// popups.
 pub(super) fn plugin(app: &mut App) {
     app.register_type::<NeonDropdown>()
         .register_type::<DropdownOptions>()
@@ -531,9 +528,10 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(unlight_unselected)
         .add_systems(
             Update,
+            // A row added for a new option is marked selected if it is
+            // the choice the sync has just moved into the options' range.
             (sync_dropdowns, relabel_popups)
                 .chain()
-                .in_set(DropdownLabelling)
-                .before(DropdownSystems),
+                .in_set(headless_ui::schedule::UiPhase::Parts),
         );
 }
