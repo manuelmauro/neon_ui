@@ -60,10 +60,13 @@ pub enum UiPhase {
     /// before the frame's focus events and layout: focus under a fade is
     /// let go, and focus rings (outlines, which layout reads) are drawn.
     FocusRings,
-    /// In `PostUpdate`, after layout and before the accessibility tree is
-    /// built: writes only for drawing, past layout's change detection.
-    /// Pattern layers are cut and fitted to their nodes, and a faded node
-    /// is hidden again from screen readers.
+    /// In `PostUpdate`, after layout and what Bevy works out from it
+    /// (`UiSystems::PostLayout`: clipping, text, the accessibility nodes'
+    /// labels and bounds), and before the accessibility tree is built:
+    /// writes only for drawing or the accessibility tree, past layout's
+    /// change detection, with the last word over Bevy's. Pattern layers are
+    /// cut and fitted to their laid-out nodes, and a faded node is hidden
+    /// again from screen readers.
     AfterLayout,
     /// In `Last`: the fades, which hold back a node's `Pickable`, dim its
     /// colours and put back what no fade covers any more, after everything
@@ -112,6 +115,7 @@ impl Plugin for PhasesPlugin {
                     .before(UiSystems::Layout),
                 AfterLayout
                     .after(UiSystems::Layout)
+                    .after(UiSystems::PostLayout)
                     .before(AccessibilitySystems::Update),
             )
                 .chain(),
@@ -255,6 +259,10 @@ mod tests {
                     AccessibilitySystems::Update,
                 ),
                 "AfterLayout, a11y",
+            ),
+            (
+                pair::<18>(&mut app, PostUpdate, UiSystems::PostLayout, AfterLayout),
+                "post-layout, AfterLayout",
             ),
         ];
         app.update();
