@@ -711,10 +711,10 @@ mod tests {
         assert_eq!(app.world().get::<Pickable>(moved), None);
     }
 
-    /// A white node fading over a second, half way through it: a third of
-    /// a second here, a sixth there, and the rest in the frame `app` is
-    /// about to run.
-    fn half_faded(app: &mut App) -> Entity {
+    /// A white node 0.3 s into a fade of 1 s: a test app's first frame
+    /// moves the clock on by nothing, each after by 0.1 s. The frame `app`
+    /// runs next takes it to 0.4 s, where its alpha is 0.648.
+    fn fading_white_node(app: &mut App) -> Entity {
         let root = app
             .world_mut()
             .spawn((Node::default(), BackgroundColor(Color::WHITE)))
@@ -728,9 +728,9 @@ mod tests {
         root
     }
 
-    /// What is spawned under a fading node late in a frame, after the
-    /// kits' looks and as late as a system before the UI is laid out, is
-    /// as faint as the node in that very frame.
+    /// What is spawned under a fading node late in a frame, in
+    /// `PostUpdate`, after `Update`, is as faint as the node in that very
+    /// frame, and takes no pointer.
     ///
     /// Wrong answer: adopting newcomers at a point in the frame before the
     /// last system that spawns them, which draws them unfaded for a frame.
@@ -739,7 +739,7 @@ mod tests {
     #[test]
     fn what_comes_under_a_fade_late_in_a_frame_fades_in_that_frame() {
         let mut app = app();
-        let root = half_faded(&mut app);
+        let root = fading_white_node(&mut app);
         app.add_systems(
             PostUpdate,
             move |mut commands: Commands, mut once: Local<bool>| {
@@ -756,20 +756,20 @@ mod tests {
         app.update();
         let late = single::<Late>(&mut app);
         let faint = alpha(&app, root);
-        assert!(faint > 0.0 && faint < 1.0, "half way: {faint}");
+        assert!(faint > 0.0 && faint < 1.0, "fading: {faint}");
         assert_eq!(alpha(&app, late), faint, "as faint as its fade");
         assert_eq!(app.world().get::<Pickable>(late), Some(&Pickable::IGNORE));
     }
 
-    /// A node moved under a fading node late in a frame is as faint as the
-    /// node in that frame.
+    /// A node moved under a fading node late in a frame, in `PostUpdate`,
+    /// is as faint as the node in that frame.
     ///
     /// Wrong answer: looking for nodes moved under a fade before the last
     /// system that moves them. Ruled out by: the move made after `Update`.
     #[test]
     fn a_node_moved_under_a_fade_late_in_a_frame_fades_in_that_frame() {
         let mut app = app();
-        let root = half_faded(&mut app);
+        let root = fading_white_node(&mut app);
         let moved = app
             .world_mut()
             .spawn((Node::default(), BackgroundColor(Color::WHITE)))
@@ -784,7 +784,7 @@ mod tests {
         );
         app.update();
         let faint = alpha(&app, root);
-        assert!(faint < 1.0, "half way: {faint}");
+        assert!(faint < 1.0, "fading: {faint}");
         assert_eq!(alpha(&app, moved), faint);
     }
 
@@ -798,7 +798,7 @@ mod tests {
     #[test]
     fn a_colour_written_under_a_fade_late_in_a_frame_is_faded() {
         let mut app = app();
-        let root = half_faded(&mut app);
+        let root = fading_white_node(&mut app);
         let child = app
             .world_mut()
             .spawn((
