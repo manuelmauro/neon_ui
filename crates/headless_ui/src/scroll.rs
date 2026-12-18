@@ -573,8 +573,11 @@ fn tap_where_scrolled(world: &mut World, root: Entity) {
             stack.extend(children.iter().map(|child| (child, below)));
         }
     }
+    // Holding one may run a game's observers, which may despawn another.
     for (entity, in_scroll) in turned {
-        hold::holding::<TapsInScroll>(in_scroll)(world.entity_mut(entity));
+        if let Ok(node) = world.get_entity_mut(entity) {
+            hold::holding::<TapsInScroll>(in_scroll)(node);
+        }
     }
 }
 
@@ -1024,6 +1027,45 @@ mod tests {
         app.world_mut().entity_mut(scroll).insert(Scroll);
         app.update();
         assert_eq!(activates_on(&app, control), (false, true), "a scroll again");
+    }
+
+    /// A control a game despawns as another is held to a tap, in the same
+    /// move into a scroll, is passed by: the walk holds the rest.
+    ///
+    /// Wrong answer: a walk that holds every control it collected, gone
+    /// or not, which panics on the one despawned. Ruled out by: the move
+    /// made, and the control left held.
+    #[test]
+    fn a_control_despawned_as_its_row_comes_into_a_scroll_is_passed_by() {
+        let mut app = app();
+        let (scroll, _) = scroll_and_control_on_press(&mut app);
+        let world = app.world_mut();
+        let row = world.spawn(Node::default()).id();
+        let first = world.spawn((Button, ActivateOnPress, ChildOf(row))).id();
+        let second = world.spawn((Button, ActivateOnPress, ChildOf(row))).id();
+        world.add_observer(
+            move |remove: On<Remove<ActivateOnPress>>,
+                  mut commands: Commands,
+                  mut once: Local<bool>| {
+                if !std::mem::replace(&mut *once, true) {
+                    let other = if remove.entity == first {
+                        second
+                    } else {
+                        first
+                    };
+                    commands.entity(other).try_despawn();
+                }
+            },
+        );
+        app.update();
+        app.world_mut().entity_mut(row).insert(ChildOf(scroll));
+        app.update();
+        let left: Vec<_> = [first, second]
+            .into_iter()
+            .filter(|&e| app.world().get_entity(e).is_ok())
+            .collect();
+        assert_eq!(left.len(), 1, "one despawned");
+        assert_eq!(activates_on(&app, left[0]), (false, true), "held");
     }
 
     /// A tap too quick for picking to click still activates its control,
