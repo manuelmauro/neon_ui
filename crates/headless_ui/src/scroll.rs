@@ -3599,6 +3599,35 @@ mod tests {
             assert_eq!(activated(&app), 0);
         }
 
+        /// A finger the drag doesn't follow cancelled: the control it held
+        /// off is let go then, untapped, and the drag goes on, for a touch
+        /// (lost to the platform) as for any pointer picking cancels.
+        ///
+        /// Wrong-answer: only the finger followed is watched for a cancel,
+        /// leaving the other's control held until the drag ends.
+        /// Ruled-out-by: B let go as its finger is cancelled, with A still
+        /// held and the list scrolling on.
+        #[test]
+        fn a_cancelled_second_finger_lets_go_of_its_control() {
+            for second in [finger(2), PointerId::Touch(2)] {
+                let mut app = app();
+                let (scroll, a, b) = two_buttons(&mut app);
+                let first = finger(1);
+                let mut fingers = Fingers::new(&mut app, &[first, second]);
+                fingers.frame(&mut app, &[(first, Down(a))]);
+                fingers.frame(&mut app, &[(first, dy(-20.0))]);
+                fingers.frame(&mut app, &[(second, Down(b))]);
+                assert!(held(&app, b), "{second:?}: held");
+                fingers.frame(&mut app, &[(second, Cancel)]);
+                assert!(!held(&app, b), "{second:?}: let go");
+                assert!(held(&app, a), "{second:?}: the drag's own");
+                fingers.frame(&mut app, &[(first, dy(-5.0))]);
+                assert_eq!(scrolled(&app, scroll), 25.0, "{second:?}: on");
+                fingers.frame(&mut app, &[(first, Up)]);
+                assert_eq!(activated(&app), 0, "{second:?}: nothing tapped");
+            }
+        }
+
         /// The same for a swipe: the touch left carries it on, and it
         /// turns the page as that touch lifts.
         ///
