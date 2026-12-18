@@ -1973,4 +1973,30 @@ mod tests {
         assert!(!locked(&app), "the game's unlock sticks");
         assert!(app.world().get_entity(scroll).is_ok());
     }
+
+    /// A scroll's hold on a control lets go as the scroll stops being one,
+    /// though a swipe area around it still is: only an area that holds
+    /// the control keeps it held.
+    ///
+    /// Wrong answer: a hold kept by any swipe area around the control.
+    /// Ruled out by the control unlocked under the swipe, which holds
+    /// nothing.
+    #[test]
+    fn a_hold_lets_go_with_its_scroll_inside_a_swipe() {
+        let mut app = app();
+        let button = button(&mut app);
+        let scroll = app.world().get::<ChildOf>(button).unwrap().parent();
+        let swipe = app
+            .world_mut()
+            .spawn(crate::headless::PageSwipe::default())
+            .id();
+        app.world_mut().entity_mut(scroll).insert(ChildOf(swipe));
+        hold_in_scroll(&mut app, button);
+        app.update();
+        let locked = |app: &App| app.world().entity(button).contains::<InteractionDisabled>();
+        assert!(locked(&app), "held by its scroll");
+        app.world_mut().entity_mut(scroll).remove::<ScrollDrag>();
+        app.update();
+        assert!(!locked(&app), "its scroll no longer one");
+    }
 }
