@@ -1100,9 +1100,12 @@ fn the_focus_goes_only_to_a_target_on_the_page_taking_the_keys() {
 
 /// The nodes a screen reader meets, as Bevy last built the accessibility
 /// tree in `PostUpdate`: each with an `AccessibilityNode` that is not
-/// hidden, nor any node above it there. Bevy hangs a node under its
-/// parent when that has a node, and under the window if not; AccessKit
-/// leaves out a hidden node with all under it.
+/// hidden, nor any node above it there, and the focused one whatever it
+/// is. Bevy hangs a node under its parent when that has a node, and under
+/// the window if not, and gives AccessKit `InputFocus` as the tree's
+/// focus; AccessKit leaves out a hidden node with all under it, but
+/// keeps the focused node, hidden or not (accesskit_consumer,
+/// `filters.rs`, `common_filter_base`).
 #[derive(Resource, Default)]
 struct ReadOut(Vec<Entity>);
 
@@ -1114,10 +1117,14 @@ fn read_app() -> App {
         PostUpdate,
         (|nodes: Query<(Entity, &AccessibilityNode, Option<&ChildOf>)>,
           all: Query<(&AccessibilityNode, Option<&ChildOf>)>,
+          focus: Res<InputFocus>,
           mut read: ResMut<ReadOut>| {
             read.0 = nodes
                 .iter()
-                .filter(|&(_, node, parent)| {
+                .filter(|&(entity, node, parent)| {
+                    if focus.get() == Some(entity) {
+                        return true;
+                    }
                     let mut hidden = node.is_hidden();
                     let mut up = parent.map(ChildOf::parent);
                     while let Some(Ok((node, parent))) = up.map(|e| all.get(e)) {
@@ -1228,6 +1235,33 @@ fn the_one_read(app: &App, k: &Keyed) -> usize {
     let index = read.iter().position(|&r| r).unwrap();
     assert!(shows(app, k.keys[index]), "page {index} read, on show");
     index
+}
+
+/// Frame by frame as the carousel slides to page 1, and back before it
+/// gets there, screen readers meet exactly one page, the one with the
+/// keys, on show, and it changes only once each way.
+///
+/// Wrong answer: the reader moved a frame apart from the keys, or one
+/// page parked a frame late, which three moments alone pass. Ruled out
+/// by: every frame, read as keyed, and one page read.
+#[test]
+fn every_frame_screen_readers_meet_one_page_on_show() {
+    let mut app = read_app();
+    let k = read_keyed(&mut app);
+    let mut seen = vec![the_one_read(&app, &k)];
+    let pan = |app: &App| app.world().get::<Carousel>(k.carousel).unwrap().pan();
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 1;
+    while pan(&app) < 0.8 {
+        app.update();
+        seen.push(the_one_read(&app, &k));
+    }
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 0;
+    for _ in 0..60 {
+        app.update();
+        seen.push(the_one_read(&app, &k));
+    }
+    seen.dedup();
+    assert_eq!(seen, [0, 1, 0]);
 }
 
 /// A jump of two pages hands the keys, and screen readers, on to each
