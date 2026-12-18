@@ -9,6 +9,7 @@ use bevy::{
 };
 
 use super::pager::{FLICK_VELOCITY, PageSwipe, Pager, pager_of};
+use crate::a11y::Hidden;
 use crate::hold::{self, Holder, Keys};
 use crate::overscroll::{Edge, Overscroll};
 use crate::popup::{PopupOf, UiTree, below_in, up_in};
@@ -60,10 +61,11 @@ const STILL_PAGES: f32 = 5e-2;
 ///   as far off as the pan is from it: nothing is laid out again as it
 ///   pans. A page fully off it is hidden; one sliding in or out, other
 ///   than the committed page, is shielded from taps (a drag on it still
-///   pans). Only the page with the focus is on the keys, the others out
-///   of the tab order and off the arrows, whatever tab groups are on them
-///   or in them: the committed page once the pan is half way to it, and
-///   until then the page it is leaving. The game spawns the pages,
+///   pans). Only the page with the focus is on the keys and read by
+///   screen readers, the others out of the tab order, off the arrows and
+///   hidden from screen readers, whatever tab groups are on them or in
+///   them, though one sliding in or out shows: the committed page once
+///   the pan is half way to it, and until then the page it is leaving. The game spawns the pages,
 ///   all at once or only those near the pan, and may rebuild them at any
 ///   time.
 ///   Clip the carousel (`overflow: Overflow::clip_x()`) if pages should
@@ -286,13 +288,24 @@ pub(super) fn release_target(pan: f32, dx: f32, vx: f32, page: usize, last: usiz
 /// [`AutoDirectionalNavigation`] off each node on it, the page included,
 /// whenever it comes there, so that neither Tab nor the arrows reach it;
 /// tab groups it leaves alone. On it is under it as the kit has it: the
-/// popups of its nodes ([`PopupOf`]) are on it too. One put on such a node meanwhile is recorded and taken off again as it is
-/// put there, and the latest is the node's once the page is on the keys,
-/// or the node leaves the page (or the page its carousel). One taken off
+/// popups of its nodes ([`PopupOf`]) are on it too. One put on such a
+/// node meanwhile is recorded and taken off again as it is put there,
+/// and the latest is the node's once the page is on the keys, or the
+/// node leaves the page (or the page its carousel). One taken off
 /// meanwhile can't be seen, as the node has none, so the one from before
-/// comes back. A [`FadeOut`](crate::anim::FadeOut) over the node holds
-/// them off too, and the node has them back once neither does. Focus on
-/// such a node is let go.
+/// comes back. Focus on such a node is let go.
+///
+/// It holds each such node hidden from screen readers too, as a
+/// [`Decoration`](crate::a11y::Decoration) does: its `AccessibilityNode`,
+/// whenever it has one, is hidden, and once the page is on the keys, or
+/// the node leaves it, is shown or left hidden as the node would be
+/// without the carousel (a node the game hid stays hidden). A node shown
+/// by the game meanwhile, or given a new accessibility node, is hidden
+/// again before the accessibility tree is built.
+///
+/// A [`FadeOut`](crate::anim::FadeOut) over the node holds the keys off
+/// and the node hidden too, and the node has them back once neither
+/// does.
 ///
 /// [`TabIndex`]: bevy::input_focus::tab_navigation::TabIndex
 /// [`AutoDirectionalNavigation`]: bevy::ui::auto_directional_navigation::AutoDirectionalNavigation
@@ -329,26 +342,27 @@ pub struct CarouselShield;
 #[reflect(Resource, Clone, Default)]
 pub struct ReducedMotion(pub bool);
 
-/// A page off the keys: everything on it is ([`OffTheKeys`]).
+/// A page off the keys: everything on it is ([`OnParkedPage`]).
 #[derive(Component, Clone, Copy, Debug)]
 struct Parked;
 
 /// A node on a page off the keys, of any carousel: the carousel holds
-/// its keys off it ([`Keys`], by the rule of [`crate::hold`]), so that
-/// neither Tab nor the arrows reach it, until it is on no such page. Tab
-/// groups are left alone: Bevy tabs through every group that isn't
-/// modal, wherever it is, so a group can't take what is in it out of the
-/// order.
+/// its keys off it ([`Keys`]), so that neither Tab nor the arrows reach
+/// it, and its hidden flag set ([`Hidden`]), so that screen readers
+/// don't meet it, by the rule of [`crate::hold`], until it is on no such
+/// page. Tab groups are left alone: Bevy tabs through every group that
+/// isn't modal, wherever it is, so a group can't take what is in it out
+/// of the order.
 #[derive(Component, Debug, Default)]
 #[component(on_remove = hold::released::<Self>)]
-struct OffTheKeys;
+struct OnParkedPage;
 
-impl Holder for OffTheKeys {
-    type Holds = Keys;
+impl Holder for OnParkedPage {
+    type Holds = (Keys, Hidden);
 }
 
 pub(super) fn plugin(app: &mut App) {
-    hold::register::<OffTheKeys>(app);
+    hold::register::<OnParkedPage>(app);
     app.register_type::<Carousel>()
         .register_type::<CarouselPage>()
         .register_type::<CarouselFocus>()
@@ -471,7 +485,7 @@ fn adopt_moved<R: Relationship>(
     insert: On<Insert<R>>,
     tree: UiTree,
     parked: Query<(), With<Parked>>,
-    held: Query<(), With<OffTheKeys>>,
+    held: Query<(), With<OnParkedPage>>,
     mut commands: Commands,
 ) {
     let node = insert.entity;
@@ -489,7 +503,7 @@ fn release_orphan(
     tree: UiTree,
     owners: Query<&PopupOf>,
     parked: Query<(), With<Parked>>,
-    held: Query<(), With<OffTheKeys>>,
+    held: Query<(), With<OnParkedPage>>,
     mut commands: Commands,
 ) {
     let node = remove.entity;
@@ -504,7 +518,7 @@ fn release_orphan(
 /// Puts a popup that is no longer anyone's back on the keys.
 fn release_disowned(
     remove: On<Remove<PopupOf>>,
-    held: Query<(), With<OffTheKeys>>,
+    held: Query<(), With<OnParkedPage>>,
     mut commands: Commands,
 ) {
     let node = remove.entity;
@@ -530,9 +544,9 @@ fn hold_where_parked(world: &mut World, root: Entity) {
         };
         let on_parked = above || node.contains::<Parked>();
         if on_parked {
-            hold::hold::<OffTheKeys>(&mut node);
+            hold::hold::<OnParkedPage>(&mut node);
         } else {
-            hold::let_go::<OffTheKeys>(&mut node);
+            hold::let_go::<OnParkedPage>(&mut node);
         }
         // A walk down meets a loop only from a node on it, and ends back
         // at `root` (see `PopupOf`).
@@ -702,7 +716,7 @@ fn focus_committed(
 /// are placed and before Bevy sends the frame's focus events and the
 /// rings are drawn, and in `PreUpdate`, before keys are sent to what has
 /// focus.
-fn let_go_of_parked_focus(focus: Option<ResMut<InputFocus>>, held: Query<(), With<OffTheKeys>>) {
+fn let_go_of_parked_focus(focus: Option<ResMut<InputFocus>>, held: Query<(), With<OnParkedPage>>) {
     if let Some(mut focus) = focus
         && focus.get().is_some_and(|focused| held.contains(focused))
     {

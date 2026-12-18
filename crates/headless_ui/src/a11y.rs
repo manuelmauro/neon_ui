@@ -13,8 +13,8 @@
 //!
 //! What screen readers skip is held from them by the rule of
 //! [`crate::hold`]: each holder of a node's hidden flag ([`Hidden`]), a
-//! decoration and a fade over the node, holds it set, and the node is
-//! met only once none does.
+//! decoration, a fade over the node, a carousel page off the keys, holds
+//! it set, and the node is met only once none does.
 
 use crate::hold::{self, Holder, Holders, Holds};
 use crate::schedule::UiPhase;
@@ -28,8 +28,8 @@ use bevy::{a11y::AccessibilityNode, ecs::component::ComponentId, prelude::*};
 /// whenever it is put in. A node that is hidden stays so as Bevy makes it
 /// an image again whenever its image changes, setting its role and label.
 /// The mark holds the node's hidden flag, as a
-/// [`FadeOut`](crate::anim::FadeOut) over it does, and the node is shown
-/// only when neither does: taking the mark
+/// [`FadeOut`](crate::anim::FadeOut) over it and a carousel page off the
+/// keys do, and the node is shown only when none does: taking the mark
 /// off puts the flag back as the node would have it without the mark.
 ///
 /// Mark a leaf: a decoration holds nothing to read. Bevy hangs a node's

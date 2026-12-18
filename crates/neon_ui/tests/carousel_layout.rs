@@ -1097,3 +1097,227 @@ fn the_focus_goes_only_to_a_target_on_the_page_taking_the_keys() {
     ui_testkit::frames(&mut app, 60);
     assert_eq!(focused(&app), None);
 }
+
+/// The nodes a screen reader meets, as Bevy last built the accessibility
+/// tree in `PostUpdate`: each with an `AccessibilityNode` that is not
+/// hidden, nor any node above it there. Bevy hangs a node under its
+/// parent when that has a node, and under the window if not; AccessKit
+/// leaves out a hidden node with all under it.
+#[derive(Resource, Default)]
+struct ReadOut(Vec<Entity>);
+
+/// A [`keys_app`] that notes what screen readers meet each frame.
+fn read_app() -> App {
+    use bevy::a11y::{AccessibilityNode, AccessibilitySystems};
+    let mut app = keys_app();
+    app.init_resource::<ReadOut>().add_systems(
+        PostUpdate,
+        (|nodes: Query<(Entity, &AccessibilityNode, Option<&ChildOf>)>,
+          all: Query<(&AccessibilityNode, Option<&ChildOf>)>,
+          mut read: ResMut<ReadOut>| {
+            read.0 = nodes
+                .iter()
+                .filter(|&(_, node, parent)| {
+                    let mut hidden = node.is_hidden();
+                    let mut up = parent.map(ChildOf::parent);
+                    while let Some(Ok((node, parent))) = up.map(|e| all.get(e)) {
+                        hidden |= node.is_hidden();
+                        up = parent.map(ChildOf::parent);
+                    }
+                    !hidden
+                })
+                .map(|(entity, ..)| entity)
+                .collect();
+        })
+        .after(AccessibilitySystems::Update),
+    );
+    app
+}
+
+/// A [`keyed`] carousel whose keys, and `before` and `after`, are buttons
+/// to screen readers, each with the accessibility node Bevy gives one.
+fn read_keyed(app: &mut App) -> Keyed {
+    let k = keyed(app);
+    for key in k.keys.into_iter().chain([k.before, k.after]) {
+        app.world_mut()
+            .entity_mut(key)
+            .insert(bevy::ui_widgets::Button);
+    }
+    app.update();
+    k
+}
+
+/// Which of `entities` screen readers met as the last frame's tree was
+/// built.
+fn read<const N: usize>(app: &App, entities: [Entity; N]) -> [bool; N] {
+    let read = &app.world().resource::<ReadOut>().0;
+    entities.map(|entity| read.contains(&entity))
+}
+
+/// Sets `carousel` on its way to page 1, short of half way: page 1
+/// slides in, on show, and page 0 still has the keys.
+fn short_of_page_1(app: &mut App, carousel: Entity) {
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
+    app.update();
+    app.update();
+    let pan = app.world().get::<Carousel>(carousel).unwrap().pan();
+    assert!(pan > 0.0 && pan < 0.5, "on its way, short of half: {pan}");
+}
+
+/// Screen readers meet only the page with the keys, as Tab and the
+/// arrows do: at rest, the page on show; while the carousel slides to the
+/// next page, the page it is leaving until the pan is half way, and the
+/// one it goes to from then on, though both show throughout. A popup of a
+/// node on a page they don't meet is not met either; what is beside the
+/// carousel is met throughout.
+///
+/// Wrong answers: hiding only the pages off the carousel, which leaves
+/// the page sliding in, and then the one sliding out, read, both on show
+/// (ruled out by `keys[1]` short of half way and `keys[0]` past it); going
+/// by the committed page, which hands the reader the page sliding in at
+/// once (ruled out by `keys[0]` read, `keys[1]` not, short of half way);
+/// hiding the page and not each node on it, which Bevy hangs under the
+/// window, the page having no node of its own (ruled out by every key);
+/// and going by `ChildOf` alone, which stops at the popup, a root of its
+/// own (ruled out by the popup's option).
+#[test]
+fn screen_readers_meet_only_the_page_with_the_keys() {
+    use neon_ui::popup::PopupOf;
+    let mut app = read_app();
+    let k = read_keyed(&mut app);
+    let popup = app
+        .world_mut()
+        .spawn((Node::default(), PopupOf(k.keys[0])))
+        .id();
+    let option = key(app.world_mut(), popup);
+    app.world_mut()
+        .entity_mut(option)
+        .insert(bevy::ui_widgets::Button);
+    app.update();
+    let all = |k: &Keyed| [k.keys[0], k.keys[1], k.keys[2], option, k.before, k.after];
+    assert_eq!(
+        read(&app, all(&k)),
+        [true, false, false, true, true, true],
+        "at rest on page 0"
+    );
+    short_of_page_1(&mut app, k.carousel);
+    assert!(shows(&app, k.keys[1]), "page 1 slides in");
+    assert_eq!(
+        read(&app, all(&k)),
+        [true, false, false, true, true, true],
+        "short of half way"
+    );
+    toward_page_1(&mut app, k.carousel);
+    assert!(shows(&app, k.keys[0]), "page 0 slides out");
+    assert_eq!(
+        read(&app, all(&k)),
+        [false, true, false, false, true, true],
+        "past half way"
+    );
+}
+
+/// The carousel puts back, as a page takes the keys, what each node on
+/// it would be to screen readers without the carousel: a node the game
+/// hid stays hidden, as does a decoration; one the game showed, or gave
+/// a new node, while the carousel hid it, is hidden meanwhile and met
+/// after.
+///
+/// Wrong answers: a carousel that shows every node on a page as it takes
+/// the keys (ruled out by the key the game hid, and by the decoration);
+/// and one that hides a page only as it stops having the keys (ruled out
+/// by the key the game showed, and the one given a new node, while their
+/// page was off the keys, not met in that frame).
+#[test]
+fn a_page_given_the_keys_is_to_screen_readers_as_the_game_has_it() {
+    use bevy::a11y::AccessibilityNode;
+    use headless_ui::a11y::Decoration;
+    let mut app = read_app();
+    let k = read_keyed(&mut app);
+    let ornament = app
+        .world_mut()
+        .spawn((
+            Node::default(),
+            ImageNode::default(),
+            Decoration,
+            ChildOf(k.pages[1]),
+        ))
+        .id();
+    app.world_mut()
+        .get_mut::<AccessibilityNode>(k.keys[0])
+        .unwrap()
+        .set_hidden();
+    let renewed = key(app.world_mut(), k.pages[1]);
+    app.update();
+    // Off the keys, the game shows one key and gives another a new node.
+    app.world_mut()
+        .get_mut::<AccessibilityNode>(k.keys[1])
+        .unwrap()
+        .clear_hidden();
+    app.world_mut()
+        .entity_mut(renewed)
+        .insert(bevy::ui_widgets::Button);
+    app.update();
+    assert_eq!(
+        read(&app, [k.keys[0], k.keys[1], renewed, ornament]),
+        [false; 4],
+        "on page 0"
+    );
+    toward_page_1(&mut app, k.carousel);
+    assert_eq!(
+        read(&app, [k.keys[0], k.keys[1], renewed, ornament]),
+        [false, true, true, false],
+        "page 1 given the keys"
+    );
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 0;
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(
+        read(&app, [k.keys[0], k.keys[1]]),
+        [false, false],
+        "page 0 given the keys back: the key the game hid, still hidden"
+    );
+}
+
+/// A fade around the carousel and the carousel each keep a node from
+/// screen readers while either holds it: the fade taken away from a page
+/// the carousel still keeps from them, and a page given the keys under a
+/// fade, leave its key unmet; it is met once both have let go.
+///
+/// Wrong answers: a fade that, taken away, shows a node the carousel
+/// still hides, and a carousel that shows one as its page takes the keys
+/// under a fade. Ruled out by: what is met after each, then after both.
+#[test]
+fn a_fade_and_the_carousel_each_keep_a_node_from_screen_readers() {
+    let mut app = read_app();
+    let k = read_keyed(&mut app);
+    let fade = |app: &mut App, on: bool| {
+        let mut carousel = app.world_mut().entity_mut(k.carousel);
+        if on {
+            carousel.insert(FadeOut::new(10.0, AfterFade::Stay));
+        } else {
+            carousel.remove::<FadeOut>();
+        }
+        app.update();
+        app.update();
+    };
+    fade(&mut app, true);
+    toward_page_1(&mut app, k.carousel);
+    fade(&mut app, false);
+    assert_eq!(
+        read(&app, [k.keys[0], k.keys[1], k.after]),
+        [false, true, true],
+        "the fade gone, page 0 sliding out"
+    );
+    fade(&mut app, true);
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 0;
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(
+        read(&app, [k.keys[0], k.keys[1], k.after]),
+        [false, false, true],
+        "page 0 given the keys under the fade"
+    );
+    fade(&mut app, false);
+    assert_eq!(
+        read(&app, [k.keys[0], k.keys[1], k.after]),
+        [true, false, true]
+    );
+}
