@@ -131,6 +131,38 @@ fn a_settled_screen_with_a_focused_control_writes_nothing() {
     }
 }
 
+/// A palette change that leaves the focus ring's colour alone doesn't put
+/// the ring on again, which would lay its node out again for nothing.
+///
+/// Wrong answer: the kit's ring set from the palette on every change of
+/// it, a write with the value it had, which change detection still sees.
+/// Ruled out by: the backdrop changed, with a ring shown.
+#[test]
+fn a_palette_change_leaves_the_focus_ring_alone() {
+    for (name, mut app) in tea_parties(900) {
+        let button = all::<With<Button>>(&mut app)[0];
+        app.insert_resource(InputFocus::from_entity(button));
+        app.insert_resource(InputFocusVisible(true));
+        app.update();
+        settle(&mut app, 1);
+        let ring = all::<With<Outline>>(&mut app);
+        assert_eq!(ring.len(), 1, "{name}");
+        match name {
+            "neon" => {
+                let mut palette = app.world_mut().resource_mut::<neon_ui::theme::Palette>();
+                palette.backdrop = Color::BLACK;
+            }
+            _ => {
+                let mut palette = app.world_mut().resource_mut::<pastel_ui::theme::Palette>();
+                palette.backdrop = Color::BLACK;
+            }
+        }
+        let written = written_in_a_frame(&mut app);
+        assert_eq!(written.get("Outline"), None, "{name}");
+        assert_eq!(all::<With<Outline>>(&mut app), ring, "{name}");
+    }
+}
+
 /// `counts` by component, as the testkit gives them.
 fn counts(counts: &[(&str, usize)]) -> BTreeMap<String, usize> {
     counts.iter().map(|&(c, n)| (c.to_owned(), n)).collect()
