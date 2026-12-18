@@ -13,6 +13,7 @@ use bevy::{
 };
 
 use crate::{
+    anim::Faded,
     popup::{PopupOf, Popups, UiTree},
     safe_area::SafeAreaRoot,
 };
@@ -172,7 +173,9 @@ pub struct SelectedOption;
 
 /// The open [`Dropdown`]s, for a game's Back to close before it goes back:
 /// a platform's Back (Android's gesture or button) doesn't reach the
-/// focused popup the way Esc does.
+/// focused popup the way Esc does. A dropdown under a
+/// [`FadeOut`](crate::anim::FadeOut) is inert, and left out: on a screen
+/// on its way out, it is not what Back closes.
 ///
 /// ```ignore
 /// fn back(mut dropdowns: OpenDropdowns, mut commands: Commands) {
@@ -184,7 +187,7 @@ pub struct SelectedOption;
 /// ```
 #[derive(SystemParam)]
 pub struct OpenDropdowns<'w, 's> {
-    dropdowns: Query<'w, 's, &'static mut Dropdown>,
+    dropdowns: Query<'w, 's, &'static mut Dropdown, Without<Faded>>,
 }
 
 impl OpenDropdowns<'_, '_> {

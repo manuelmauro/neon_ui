@@ -4,14 +4,14 @@
 //! inert with it.
 
 use bevy::{
-    a11y::AccessibilityNode, input::touch::TouchPhase, input_focus::InputFocus, picking::Pickable,
-    picking::events::PointerPress, prelude::*,
+    a11y::AccessibilityNode, ecs::system::RunSystemOnce, input::touch::TouchPhase,
+    input_focus::InputFocus, picking::Pickable, picking::events::PointerPress, prelude::*,
 };
 use neon_ui::{
     NeonUiPlugin,
     anim::{AfterFade, FadeOut},
     controls::NeonDropdown,
-    headless::{Dropdown, DropdownOption, DropdownPopup},
+    headless::{Dropdown, DropdownOption, DropdownPopup, OpenDropdowns},
     popup::PopupOf,
 };
 use ui_testkit::{frames, layout_app, rect, touch};
@@ -339,4 +339,36 @@ fn a_popup_goes_with_its_screen() {
     frames(&mut app, 10);
     assert!(app.world().get_entity(gone).is_err());
     assert!(layer(&mut app, dropdowns[1]).is_some());
+}
+
+/// A game's Back leaves alone a dropdown open on a screen that is fading,
+/// inert as it is: `OpenDropdowns` doesn't count it, and closes only the
+/// one on the other screen.
+///
+/// Wrong answer: every open dropdown counted, so Back is spent closing a
+/// popup the user can't reach, on a screen on its way out. Ruled out
+/// against the other screen's dropdown, counted and closed.
+#[test]
+fn back_leaves_a_fading_screens_dropdown_alone() {
+    let mut app = app();
+    let (screens, dropdowns) = two_screens(&mut app, true);
+    app.world_mut().entity_mut(screens[0]).insert(FADE);
+    app.update();
+    let open = |app: &App| dropdowns.map(|d| app.world().get::<Dropdown>(d).unwrap().open);
+    let any = |app: &mut App| {
+        app.world_mut()
+            .run_system_once(|dropdowns: OpenDropdowns| dropdowns.any())
+            .unwrap()
+    };
+    let close_all = |app: &mut App| {
+        app.world_mut()
+            .run_system_once(|mut dropdowns: OpenDropdowns| dropdowns.close_all())
+            .unwrap()
+    };
+    assert!(any(&mut app));
+    assert!(close_all(&mut app));
+    assert_eq!(open(&app), [true, false]);
+    assert!(!any(&mut app));
+    assert!(!close_all(&mut app));
+    assert_eq!(open(&app), [true, false]);
 }
