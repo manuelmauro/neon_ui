@@ -539,4 +539,67 @@ pub(crate) mod tests {
         focus(&mut unfaded, None);
         assert_eq!(outline(&unfaded, w.ringed), Some(written), "without one");
     }
+
+    /// A ring held under a fade for as long as it runs: restyled, it is
+    /// dimmed in the new style; the fade over while it shows, it is the
+    /// ring in full; gone while the fade runs, the part's own outline is
+    /// dimmed in its place; and an outline taken away under the fade is
+    /// held anew, and is gone once the ring goes. The part's own outline
+    /// is its own after each.
+    ///
+    /// Wrong answers: the fade's put back of the ring as it ends taken for
+    /// the game's write (ruled out by the gold outline after the fade
+    /// ends first); the fade's dimming of a restyled ring taken for the
+    /// game's (ruled out by the gold outline after the restyle); and the
+    /// fade going on with the ring's colour once the ring goes (ruled out
+    /// by the gold, dimmed, in its place).
+    #[test]
+    fn a_ring_held_under_a_long_fade_follows_the_ring_and_the_fade() {
+        let gold_back = |app: &App, part, what: &str| {
+            assert_eq!(outline(app, part), Some(own()), "{what}: the part's own");
+        };
+
+        // Restyled under the fade.
+        let (mut app, _, part) = fading_part();
+        let restyled = FocusRing {
+            width: px(6),
+            offset: px(1),
+            color: GREEN,
+        };
+        app.insert_resource(restyled);
+        app.update();
+        assert_dimmed_ring(&app, part, "restyled");
+        ring_and_fade_go(&mut app, part);
+        gold_back(&app, part, "restyled");
+
+        // The fade over first.
+        let (mut app, _, part) = fading_part();
+        app.world_mut().entity_mut(part).remove::<FadeOut>();
+        app.update();
+        assert_eq!(outline(&app, part), Some(ring(&app)), "the fade over");
+        focus(&mut app, None);
+        gold_back(&app, part, "the fade over");
+
+        // The ring gone first.
+        let (mut app, _, part) = fading_part();
+        focus(&mut app, None);
+        let found = outline(&app, part).unwrap();
+        assert_eq!((found.width, found.offset), (own().width, own().offset));
+        let alpha = found.color.alpha();
+        assert!(
+            alpha < GOLD.alpha() && alpha > 0.0,
+            "the gold dimmed: {alpha}"
+        );
+        app.world_mut().entity_mut(part).remove::<FadeOut>();
+        app.update();
+        gold_back(&app, part, "the ring gone");
+
+        // Taken away under the fade.
+        let (mut app, _, part) = fading_part();
+        app.world_mut().entity_mut(part).remove::<Outline>();
+        app.update();
+        assert_dimmed_ring(&app, part, "held anew");
+        ring_and_fade_go(&mut app, part);
+        assert_eq!(outline(&app, part), None, "taken away");
+    }
 }
