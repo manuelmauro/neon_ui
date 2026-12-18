@@ -1459,6 +1459,50 @@ mod tests {
         assert!(app.world().entity(button).contains::<HeldByScroll>());
     }
 
+    /// A drag whose last finger the platform cancelled, the cancel missing
+    /// the scroll, is forgotten then and there: the pull past its edge is
+    /// let go and so is the control it held, not left until the next
+    /// touch. A cancel of one finger of two leaves the drag under way.
+    ///
+    /// Wrong-answer: the drag let go but its pull kept, lighting the edge
+    /// on.
+    /// Ruled-out-by: the pull past the top back to 0 as the cancel comes.
+    /// Wrong-answer: the drag kept until the next gesture starts.
+    /// Ruled-out-by: the control let go with no touch since.
+    /// Wrong-answer: any finger cancelled forgets it.
+    /// Ruled-out-by: the cancel with a finger still down keeps the pull
+    /// and the control held.
+    #[test]
+    fn a_cancelled_last_finger_forgets_a_drag() {
+        let pulled = |app: &App, scroll| {
+            app.world()
+                .get::<Overscroll>(scroll)
+                .unwrap()
+                .pulled(Edge::Top)
+        };
+
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        start_touch(&mut app, 1);
+        // Down at the top: past the slop, and pulled past the top.
+        drag(&mut app, button, 20.0);
+        assert_eq!(pulled(&app, scroll), 20.0, "pulled past the top");
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
+        cancel_touch(&mut app, 1);
+        assert_eq!(pulled(&app, scroll), 0.0, "the pull let go");
+        assert!(!app.world().entity(button).contains::<HeldByScroll>());
+
+        // The control: a second finger is cancelled, the first still down.
+        let mut app = self::app();
+        let (scroll, button) = self::scroll(&mut app);
+        start_touch(&mut app, 1);
+        start_touch(&mut app, 2);
+        drag(&mut app, button, 20.0);
+        cancel_touch(&mut app, 2);
+        assert_eq!(pulled(&app, scroll), 20.0, "still pulled");
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
+    }
+
     /// A drag scrolls once it passes the slop, within the content, and
     /// holds off the control it started on until it ends.
     #[test]
