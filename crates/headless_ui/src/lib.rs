@@ -81,6 +81,7 @@ impl Plugin for HeadlessUiPlugin {
         use schedule::UiPhase;
         schedule::add_phases(app);
         hold::register::<interaction::LooksDisabled>(app);
+        hold::register::<a11y::Decoration>(app);
         app.init_resource::<tokens::TextScale>()
             .register_type::<tokens::TextScale>()
             .register_type::<VisualState>()
@@ -108,7 +109,6 @@ impl Plugin for HeadlessUiPlugin {
             .add_observer(interaction::lock_put_on)
             .add_observer(interaction::lock_taken_off)
             .add_observer(interaction::track_touch_presses)
-            .add_observer(a11y::hide_new_nodes)
             .add_systems(
                 Update,
                 (

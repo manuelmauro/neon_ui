@@ -6,11 +6,11 @@ mod inert;
 
 use bevy::{ecs::relationship::Relationship, picking::Pickable, prelude::*};
 
+use crate::a11y::Hidden;
 use crate::hold::{self, Holder, Keys, hold_back};
 use crate::popup::{PopupOf, UiTree};
 use crate::schedule::UiPhase;
 use colours::{ColourTracks, Painted};
-use held::{Hidden, hide_again, hide_new_node};
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -162,21 +162,19 @@ struct Fading {
 }
 
 /// A node under a fade: the fade holds back how it takes the pointer
-/// ([`Pickable`], at [`Pickable::IGNORE`]), and its [`Keys`], off it, by
-/// the rule of [`crate::hold`]; and by rules of its own, whether screen
-/// readers see it, and each colour it draws, which it puts back as the
+/// ([`Pickable`], at [`Pickable::IGNORE`]), its [`Keys`], off it, and
+/// its hidden flag ([`Hidden`]), set, by the rule of [`crate::hold`]; and
+/// by a rule of its own, each colour it draws, which it puts back as the
 /// fade is taken away.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Default)]
 #[component(on_remove = hold::released::<Self>)]
 pub(crate) struct Faded {
-    /// Whether screen readers see it.
-    hidden: Hidden,
     /// Each colour it draws.
     colours: ColourTracks,
 }
 
 impl Holder for Faded {
-    type Holds = (Pickable, Keys);
+    type Holds = (Pickable, Keys, Hidden);
 }
 
 /// The animations alone, for a test that wants no more of the kit. Part of
@@ -200,7 +198,6 @@ impl Plugin for AnimPlugin {
             .add_observer(adopt_newcomer::<ChildOf>)
             .add_observer(adopt_newcomer::<PopupOf>)
             .add_observer(adopt_orphaned_popup)
-            .add_observer(hide_new_node)
             // Before the next key, for focus put on or moved under a fade
             // after the rings were drawn; and once a menu has put focus on
             // what it opens, for a fade begun or focus put there earlier.
@@ -211,12 +208,9 @@ impl Plugin for AnimPlugin {
             .add_systems(Update, tick_fades.in_set(UiPhase::Behaviour))
             .add_systems(
                 PostUpdate,
-                (
-                    inert::let_go_of_faded_focus
-                        .in_set(UiPhase::FocusRings)
-                        .in_set(crate::focus::LetGoOfFocus),
-                    hide_again.in_set(UiPhase::AfterLayout),
-                ),
+                inert::let_go_of_faded_focus
+                    .in_set(UiPhase::FocusRings)
+                    .in_set(crate::focus::LetGoOfFocus),
             )
             // A `Pickable` written by someone else is held back before
             // `fade` takes a node no fade covers any more off the fade's
@@ -249,10 +243,7 @@ fn mark_faded(
                 // Taken over already by a fade begun with this one, it
                 // keeps what it had.
                 if let Ok(mut node) = world.get_entity_mut(entity) {
-                    hold::hold_with(&mut node, |node| Faded {
-                        hidden: Hidden::seize(node),
-                        colours: ColourTracks::default(),
-                    });
+                    hold::hold::<Faded>(&mut node);
                 }
             });
         }
@@ -354,10 +345,8 @@ fn fade(
         // The fade has been taken away: what it held back is put back.
         faded.colours.put_back(&mut painted);
         commands.queue(move |world: &mut World| {
-            if let Ok(mut node) = world.get_entity_mut(entity)
-                && let Some(faded) = hold::let_go::<Faded>(&mut node)
-            {
-                faded.hidden.put_back(&mut node);
+            if let Ok(mut node) = world.get_entity_mut(entity) {
+                hold::let_go::<Faded>(&mut node);
             }
         });
     }

@@ -22,9 +22,13 @@
 //! [`hold`] and taken off by [`let_go`]; taken off by anyone, or with the
 //! node, it lets go as it goes ([`released`], its `on_remove` hook). What
 //! it holds a node for is its own; what counts as under a node is the
-//! kit's [`UiTree`](crate::popup::UiTree). Fields of a component (the
-//! screen readers' hidden flag) are held by rules of their own, outside
-//! this module.
+//! kit's [`UiTree`](crate::popup::UiTree). A holder put on by others, a
+//! public marker, holds as it is put on ([`seized`], its `on_add` hook).
+//!
+//! What is held needn't be a whole component: the screen readers' hidden
+//! flag, a field of a node's `AccessibilityNode`, is held by the same
+//! rule ([`Hidden`](crate::a11y::Hidden)), its holders sharing one record
+//! of it, with the set of them kept as here ([`Holders`]).
 //!
 //! [`FadeOut`]: crate::anim::FadeOut
 //! [`Carousel`]: crate::headless::Carousel
@@ -120,12 +124,12 @@ pub(crate) type Keys = (TabIndex, AutoDirectionalNavigation);
 /// taken off by [`let_go`]. Its `on_remove` hook is [`released`], so that
 /// it lets go however it goes: `#[component(on_remove =
 /// hold::released::<Self>)]`.
-pub(crate) trait Holder: Component<Mutability = Mutable> {
+pub(crate) trait Holder: Component {
     /// The components it holds: one, or a tuple of them.
     type Holds: Holds;
 }
 
-/// The components a holder holds.
+/// What a holder holds: components, or a field of one.
 pub(crate) trait Holds {
     /// Readies them to be held: see [`register`].
     fn register(app: &mut App);
@@ -162,8 +166,7 @@ impl<T: Holdable> Holds for T {
             core::any::type_name::<T>()
         );
         if let Some(mut held) = node.get_mut::<Held<T>>() {
-            if !held.holders.contains(&holder) {
-                held.holders.push(holder);
+            if held.holders.add(holder) {
                 T::holders_changed(node);
             }
             return;
@@ -179,7 +182,7 @@ impl<T: Holdable> Holds for T {
         node.insert(Held {
             without,
             ours,
-            holders: vec![holder],
+            holders: Holders::of(holder),
         });
         T::holders_changed(node);
     }
@@ -188,14 +191,13 @@ impl<T: Holdable> Holds for T {
         let Some(mut held) = node.get_mut::<Held<T>>() else {
             return;
         };
-        let before = held.holders.len();
-        held.holders.retain(|&h| h != holder);
-        if held.holders.len() == before {
-            return;
-        }
-        if !held.holders.is_empty() {
-            T::holders_changed(node);
-            return;
+        match held.holders.remove(holder) {
+            LetGo::NotAHolder => return,
+            LetGo::OthersHold => {
+                T::holders_changed(node);
+                return;
+            }
+            LetGo::Last => {}
         }
         // Taken off first, so that what is put back isn't seen as a write.
         if let Some(held) = node.take::<Held<T>>() {
@@ -213,22 +215,26 @@ impl<T: Holdable> Holds for T {
     }
 }
 
-impl<A: Holds, B: Holds> Holds for (A, B) {
-    fn register(app: &mut App) {
-        A::register(app);
-        B::register(app);
-    }
+/// What a few holds hold, each in turn.
+macro_rules! holds_all {
+    ($($held:ident),+) => {
+        impl<$($held: Holds),+> Holds for ($($held,)+) {
+            fn register(app: &mut App) {
+                $($held::register(app);)+
+            }
 
-    fn seize(node: &mut EntityWorldMut, holder: ComponentId) {
-        A::seize(node, holder);
-        B::seize(node, holder);
-    }
+            fn seize(node: &mut EntityWorldMut, holder: ComponentId) {
+                $($held::seize(node, holder);)+
+            }
 
-    fn release(node: &mut EntityWorldMut, holder: ComponentId) {
-        A::release(node, holder);
-        B::release(node, holder);
-    }
+            fn release(node: &mut EntityWorldMut, holder: ComponentId) {
+                $($held::release(node, holder);)+
+            }
+        }
+    };
 }
+holds_all!(A, B);
+holds_all!(A, B, C);
 
 /// That the observers of `T`'s writes are added: once, however many
 /// holders hold it.
@@ -243,31 +249,26 @@ pub(crate) fn register<H: Holder>(app: &mut App) {
     H::Holds::register(app);
 }
 
-/// Has `H` hold `node`, unless it holds it already, which leaves it as it
-/// is: holds what it holds, then puts on the holder `made` makes.
-pub(crate) fn hold_with<H: Holder>(
-    node: &mut EntityWorldMut,
-    made: impl FnOnce(&mut EntityWorldMut) -> H,
-) {
+/// Has `holder` hold `node`, unless one of its kind holds it already,
+/// which leaves it as it is: holds what it holds, then puts it on.
+pub(crate) fn hold_with<H: Holder>(node: &mut EntityWorldMut, holder: H) {
     if node.contains::<H>() {
         return;
     }
-    let holder = node.world_scope(World::register_component::<H>);
-    H::Holds::seize(node, holder);
-    let made = made(node);
-    node.insert(made);
+    let id = node.world_scope(World::register_component::<H>);
+    H::Holds::seize(node, id);
+    node.insert(holder);
 }
 
 /// Has `H` hold `node`, unless it holds it already.
 pub(crate) fn hold<H: Holder + Default>(node: &mut EntityWorldMut) {
-    hold_with(node, |_| H::default());
+    hold_with(node, H::default());
 }
 
 /// Has `H` let go of `node`, if it holds it: takes the holder off, which
-/// puts back what it held ([`released`]), and gives it back for what it
-/// holds by rules of its own.
-pub(crate) fn let_go<H: Holder>(node: &mut EntityWorldMut) -> Option<H> {
-    node.take::<H>()
+/// puts back what it held ([`released`]).
+pub(crate) fn let_go<H: Holder>(node: &mut EntityWorldMut) {
+    node.remove::<H>();
 }
 
 /// Has `H` hold a node if `on`, and let go of it if not: a command for
@@ -280,6 +281,25 @@ pub(crate) fn holding<H: Holder + Default>(on: bool) -> impl FnOnce(EntityWorldM
             let_go::<H>(&mut node);
         }
     }
+}
+
+/// A holder's `on_add` hook, for one put on by others (a public marker),
+/// not by [`hold`]: it holds what it holds as it is put on, at the next
+/// command flush (one the insert itself makes, from a command or from
+/// the world), unless it has been taken off again by then.
+pub(crate) fn seized<H: Holder>(mut world: DeferredWorld, context: HookContext) {
+    let HookContext {
+        entity,
+        component_id: holder,
+        ..
+    } = context;
+    world.commands().queue(move |world: &mut World| {
+        if let Ok(mut node) = world.get_entity_mut(entity)
+            && node.contains::<H>()
+        {
+            H::Holds::seize(&mut node, holder);
+        }
+    });
 }
 
 /// A holder's `on_remove` hook: it lets go of what it holds as it is
@@ -311,15 +331,65 @@ pub(crate) struct Held<T: Holdable> {
     /// component made from a command, as it takes the node over or holds
     /// it anew: a write found at that tick is the kit's own.
     ours: Option<Tick>,
-    /// The holders that hold it: each one's component id.
-    holders: Vec<ComponentId>,
+    /// The holders that hold it.
+    holders: Holders,
 }
 
 impl<T: Holdable> Held<T> {
     /// Whether the node would have the component if `holder` let go of
     /// it: by another holder, or by what it would have without any.
     pub(crate) fn has_without(&self, holder: ComponentId) -> bool {
-        self.without.is_some() || self.holders.iter().any(|&h| h != holder)
+        self.without.is_some() || self.holders.any_but(holder)
+    }
+}
+
+/// What a holder letting go leaves of a record's holders.
+pub(crate) enum LetGo {
+    /// It held nothing there: they are as they were.
+    NotAHolder,
+    /// Others still hold it.
+    OthersHold,
+    /// It was the last: none holds it any more.
+    Last,
+}
+
+/// The holders that hold one thing on one node, in its record: each one's
+/// component id, once.
+#[derive(Debug)]
+pub(crate) struct Holders(Vec<ComponentId>);
+
+impl Holders {
+    /// `holder` alone, the first to hold it.
+    pub(crate) fn of(holder: ComponentId) -> Holders {
+        Holders(vec![holder])
+    }
+
+    /// Counts `holder` in, unless it is already, and says whether it was
+    /// counted anew.
+    pub(crate) fn add(&mut self, holder: ComponentId) -> bool {
+        let new = !self.0.contains(&holder);
+        if new {
+            self.0.push(holder);
+        }
+        new
+    }
+
+    /// Counts `holder` out, and says what that leaves.
+    pub(crate) fn remove(&mut self, holder: ComponentId) -> LetGo {
+        let before = self.0.len();
+        self.0.retain(|&h| h != holder);
+        if self.0.len() == before {
+            LetGo::NotAHolder
+        } else if self.0.is_empty() {
+            LetGo::Last
+        } else {
+            LetGo::OthersHold
+        }
+    }
+
+    /// Whether any holder but `holder` holds it.
+    fn any_but(&self, holder: ComponentId) -> bool {
+        self.0.iter().any(|&h| h != holder)
     }
 }
 
