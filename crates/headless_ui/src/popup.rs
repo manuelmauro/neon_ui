@@ -399,10 +399,14 @@ mod tests {
 
     /// A `PopupOf` that would put a node under itself, its owner being
     /// under it, is taken off as it is put on, as Bevy takes off a
-    /// relationship to the entity itself; a fade on it then runs.
+    /// relationship to the entity itself; a fade on it then runs. One on a
+    /// popup with a parent, which is under that parent and so makes no
+    /// loop, is kept.
     ///
     /// Wrong answer: a walk up from the popup that goes round the loop for
     /// ever. Ruled out by the frames finishing, and the popup left a root.
+    /// Also ruled out: refusing an owner under the popup whatever its
+    /// parent, by the parented popup keeping its owner.
     #[test]
     fn a_popup_of_what_is_under_it_is_refused() {
         let mut app = fade_app();
@@ -415,13 +419,26 @@ mod tests {
                 ChildOf(popup),
             ))
             .id();
+        let host = node(&mut app);
+        let parented = app.world_mut().spawn((Node::default(), ChildOf(host))).id();
+        let its_part = app
+            .world_mut()
+            .spawn((Node::default(), ChildOf(parented)))
+            .id();
         app.world_mut().entity_mut(popup).insert(PopupOf(part));
+        app.world_mut()
+            .entity_mut(parented)
+            .insert(PopupOf(its_part));
         app.world_mut().entity_mut(popup).insert(FADE);
         frames(&mut app, 3);
         assert_eq!(app.world().get::<PopupOf>(popup), None);
         assert!(app.world().get::<Popups>(part).is_none());
         assert!(inert(&app, part));
         assert_eq!(alpha(&app, part), alpha(&app, popup));
+        assert_eq!(
+            app.world().get::<PopupOf>(parented),
+            Some(&PopupOf(its_part))
+        );
     }
 
     /// A loop that a `ChildOf` closes through a popup, an owner moved
