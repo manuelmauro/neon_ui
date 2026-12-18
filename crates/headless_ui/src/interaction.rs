@@ -26,7 +26,7 @@ use bevy::{
     window::SystemCursorIcon,
 };
 
-use crate::{focus::FocusIndicator, scroll::HeldByScroll};
+use crate::{focus::FocusIndicator, hold::Kept, scroll::HeldByScroll};
 
 /// Marks a widget made with [`interactive`].
 #[derive(Component, Clone, Copy, Default, Reflect)]
@@ -151,7 +151,8 @@ type StateQuery<'w> = (
     Has<Pressed>,
     Option<&'w PressedBy>,
     Has<InteractionDisabled>,
-    Option<&'w HeldByScroll>,
+    Has<HeldByScroll>,
+    Option<&'w Kept<InteractionDisabled>>,
 );
 
 /// Works out every widget's [`VisualState`].
@@ -164,7 +165,7 @@ pub(crate) fn update_visual_states(
     let focused = focus.get().filter(|_| focus_visible.0);
     let touched = under_touches(hover_map.as_deref(), &parents);
     let mouse_down = mouse.is_some_and(|mouse| mouse.pressed(MouseButton::Left));
-    for (entity, mut state, hovered, pressed, pressed_by, disabled, held) in &mut widgets {
+    for (entity, mut state, hovered, pressed, pressed_by, disabled, held, kept) in &mut widgets {
         let mouse_over = hovered.is_some_and(|h| h.get());
         let fingers = touched.get(&entity).map(Vec::as_slice).unwrap_or_default();
         let by = match (pressed, pressed_by) {
@@ -189,8 +190,8 @@ pub(crate) fn update_visual_states(
         // Keyboard focus looks like hover, so the keyboard user sees where they are.
         let hovered = mouse_over || focused == Some(entity);
         // A control a scroll holds off is disabled only to refuse the
-        // release: it keeps looking enabled, unless locked meanwhile.
-        let disabled = disabled && held.is_none_or(|held| held.locked);
+        // release: it looks disabled only if it would be without the hold.
+        let disabled = disabled && (!held || kept.is_none_or(Kept::without_one));
         state.set_if_neq(VisualState::of(disabled, pressed, hovered));
     }
 }

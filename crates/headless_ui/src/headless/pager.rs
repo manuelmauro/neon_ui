@@ -10,6 +10,7 @@ use bevy::{
 
 use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
+    hold::{self, Holding, Kept},
     overscroll::{Edge, Overscroll},
     scroll::{Controls, DRAG_SLOP, control_of, hold, path, release},
 };
@@ -48,8 +49,10 @@ impl Pager {
 }
 
 /// Which way a [`Pager`]'s step turns the page. A step that has nowhere to
-/// turn (back on the first page, on on the last) is disabled
-/// (`InteractionDisabled`), and enabled again once it has.
+/// turn (back on the first page, on on the last) is locked
+/// (`InteractionDisabled`), and let go of once it has, held so by the rule
+/// of [`crate::hold`]: a lock the game puts on a step, or takes off, is
+/// the step's whenever it has somewhere to turn.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub enum PagerStep {
@@ -77,16 +80,32 @@ fn turn(entity: Entity, step: PagerStep, pagers: &mut Query<&mut Pager>, command
     }
 }
 
-/// Disables each step of a new or changed pager that has nowhere to turn,
-/// and enables the others, as a stepper's keys at the ends of its range;
-/// and a step spawned into a pager (a page built again) as it comes.
+/// A pager's step with nowhere to turn: held locked.
+#[derive(Component, Debug)]
+pub(crate) struct NowhereToTurn;
+
+impl Holding for NowhereToTurn {
+    fn seize(node: &mut EntityWorldMut) -> Self {
+        Kept::<InteractionDisabled>::seize(node);
+        NowhereToTurn
+    }
+
+    fn put_back(self, node: &mut EntityWorldMut) {
+        Kept::<InteractionDisabled>::put_back(node);
+    }
+}
+
+/// Locks each step of a new or changed pager that has nowhere to turn,
+/// and lets go of the others, as a stepper's keys at the ends of its
+/// range; and a step spawned into a pager (a page built again) as it
+/// comes.
 pub(super) fn disable_pager_steps(
-    steps: Query<(Entity, Ref<PagerStep>, Has<InteractionDisabled>)>,
+    steps: Query<(Entity, Ref<PagerStep>, Has<NowhereToTurn>)>,
     parents: Query<&ChildOf>,
     pagers: Query<Ref<Pager>>,
     mut commands: Commands,
 ) {
-    for (entity, step, disabled) in &steps {
+    for (entity, step, held) in &steps {
         // The pager the step turns: the nearest around it.
         let Some(pager) = parents
             .iter_ancestors(entity)
@@ -98,10 +117,10 @@ pub(super) fn disable_pager_steps(
             continue;
         }
         let nowhere = pager.turned(*step) == pager.page;
-        if nowhere && !disabled {
-            commands.entity(entity).try_insert(InteractionDisabled);
-        } else if !nowhere && disabled {
-            commands.entity(entity).try_remove::<InteractionDisabled>();
+        if nowhere != held {
+            commands
+                .entity(entity)
+                .queue_silenced(hold::holding::<NowhereToTurn>(nowhere));
         }
     }
 }

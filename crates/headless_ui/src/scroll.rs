@@ -30,6 +30,7 @@ use bevy::{
 };
 
 use crate::{
+    hold::{self, Holding, Kept},
     interaction::TouchPress,
     overscroll::{Edge, Overscroll},
 };
@@ -166,66 +167,40 @@ fn scroll_range(node: &ComputedNode) -> f32 {
 #[reflect(Component, Clone, Default)]
 pub struct TapToActivate;
 
-/// A control a scroll or swipe took the gesture from: disabled until the
-/// drag ends, so the release doesn't activate it, but still looking
-/// enabled.
+/// A control a scroll or swipe took the gesture from: held locked
+/// (`InteractionDisabled`) until the drag ends, so the release doesn't
+/// activate it, but still looking enabled.
 ///
-/// A hold shares `InteractionDisabled` with whoever locks the control, so
-/// it never takes a lock away: it holds only an enabled control, and a
-/// lock or unlock during the hold is kept for when it lets go.
-#[derive(Component, Clone, Copy, Default, Reflect)]
-#[reflect(Component, Clone, Default)]
-pub struct HeldByScroll {
-    /// Whether the control was locked during the hold, and stays disabled
-    /// when the hold lets go.
-    pub locked: bool,
+/// The kit's own, put on and taken off only by the scroll and the swipe.
+/// The lock is held by the rule of [`crate::hold`], shared with whoever
+/// else locks the control: the game, or a part of the kit (a stepper's
+/// key at its end, a locked choice). Its lock or unlock during the hold
+/// is the control's once the hold lets go, and the control looks disabled
+/// meanwhile only if it would be locked without the hold.
+#[derive(Component, Debug)]
+pub struct HeldByScroll(());
+
+impl Holding for HeldByScroll {
+    fn seize(node: &mut EntityWorldMut) -> Self {
+        Kept::<InteractionDisabled>::seize(node);
+        HeldByScroll(())
+    }
+
+    fn put_back(self, node: &mut EntityWorldMut) {
+        Kept::<InteractionDisabled>::put_back(node);
+    }
 }
 
 /// Holds off `control`, the target of a gesture a scroll or swipe took:
-/// its release must not activate it. A locked control refuses it anyway,
-/// and isn't held.
+/// its release must not activate it.
 pub(crate) fn hold(mut control: EntityWorldMut) {
-    if control.contains::<InteractionDisabled>() {
-        return;
-    }
     control.remove::<Pressed>();
-    // The marker before the hold, so the hold's own insert doesn't read
-    // as a lock (see `lock_held`).
-    control.insert(InteractionDisabled);
-    control.insert(HeldByScroll::default());
+    hold::hold::<HeldByScroll>(&mut control);
 }
 
-/// Lets go of a held control: enabled again, unless locked meanwhile.
+/// Lets go of a held control.
 pub(crate) fn release(mut control: EntityWorldMut) {
-    if let Some(held) = control.take::<HeldByScroll>()
-        && !held.locked
-    {
-        control.remove::<InteractionDisabled>();
-    }
-}
-
-/// A control locked while held stays disabled when the hold lets go.
-fn lock_held(insert: On<Insert<InteractionDisabled>>, mut held: Query<&mut HeldByScroll>) {
-    if let Ok(mut held) = held.get_mut(insert.entity) {
-        held.locked = true;
-    }
-}
-
-/// A control unlocked while held is enabled when the hold lets go; until
-/// then the hold keeps it from activating.
-fn unlock_held(remove: On<Remove<InteractionDisabled>>, mut commands: Commands) {
-    let entity = remove.entity;
-    commands
-        .entity(entity)
-        .queue_silenced(|mut control: EntityWorldMut| {
-            // Gone: the hold let go (which removes `HeldByScroll` first), or the
-            // control was despawned.
-            if control.take::<HeldByScroll>().is_none() {
-                return;
-            }
-            control.insert(InteractionDisabled);
-            control.insert(HeldByScroll { locked: false });
-        });
+    hold::let_go::<HeldByScroll>(&mut control);
 }
 
 /// Buttons, checkboxes and radio buttons: the controls a scroll knows of.
@@ -606,7 +581,6 @@ impl Plugin for ScrollPlugin {
         app.register_type::<Scroll>()
             .register_type::<ScrollDrag>()
             .register_type::<TapToActivate>()
-            .register_type::<HeldByScroll>()
             .add_message::<PointerPress>()
             .add_message::<PointerRelease>()
             .add_message::<PointerDragEnd>()
@@ -625,9 +599,8 @@ impl Plugin for ScrollPlugin {
                         .in_set(UiPhase::Input),
                 ),
             )
-            .add_systems(Update, fling.in_set(UiPhase::Behaviour))
-            .add_observer(lock_held)
-            .add_observer(unlock_held);
+            .add_systems(Update, fling.in_set(UiPhase::Behaviour));
+        hold::keep_on::<InteractionDisabled>(app);
     }
 }
 
@@ -832,12 +805,10 @@ mod tests {
         end_touch(&mut app, 7);
         assert_eq!(app.world().resource::<Activated>().0, 1, "released");
 
-        app.world_mut().entity_mut(button).insert((
-            Pressed,
-            TouchPress(8),
-            InteractionDisabled,
-            HeldByScroll::default(),
-        ));
+        hold(app.world_mut().entity_mut(button));
+        app.world_mut()
+            .entity_mut(button)
+            .insert((Pressed, TouchPress(8)));
         end_touch(&mut app, 8);
         assert_eq!(app.world().resource::<Activated>().0, 1, "held");
     }
@@ -1232,19 +1203,27 @@ mod tests {
         assert_eq!(page(&app, pager), 1, "and it turns nothing");
     }
 
-    /// A drag never unlocks a locked control: it isn't held, and stays
-    /// locked after.
+    /// A drag never unlocks a locked control: held, it looks locked, and
+    /// stays locked after.
+    ///
+    /// Wrong answers: a hold that puts back no lock (ruled out by the lock
+    /// after), and a look that hides every lock under a hold (ruled out by
+    /// the disabled look during it).
     #[test]
     fn a_drag_leaves_a_locked_control_locked() {
+        use crate::interaction::VisualState;
+
         let mut app = app();
         let (scroll, button) = scroll(&mut app);
         app.world_mut()
             .entity_mut(button)
-            .insert(InteractionDisabled);
+            .insert((InteractionDisabled, VisualState::default()));
 
         drag(&mut app, button, -30.0);
         assert!(scrolled(&app, scroll) > 0.0, "it still scrolls");
-        assert!(!app.world().entity(button).contains::<HeldByScroll>());
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
+        let state = app.world().get::<VisualState>(button);
+        assert_eq!(state, Some(&VisualState::Disabled));
         end_drag_on(&mut app, button);
         assert!(app.world().entity(button).contains::<InteractionDisabled>());
     }
@@ -1426,23 +1405,69 @@ mod tests {
         assert_eq!(scrolled(&app, scroll), 40.0);
     }
 
-    /// The control a scroll holds off keeps its enabled look.
+    /// The control a scroll holds off keeps its enabled look, and looks
+    /// disabled while it would be locked without the hold: locked by the
+    /// game, or by another holder of the lock.
+    ///
+    /// Wrong answers: a look that follows `InteractionDisabled` (ruled out
+    /// by the enabled look under the hold alone), one that hides every
+    /// lock under a hold (ruled out by the game's lock, and the stepper's,
+    /// shown), and one that takes a lock for gone as the game takes its
+    /// own off, though the stepper still holds one (ruled out by the
+    /// disabled look after the game's unlock).
     #[test]
-    fn a_held_control_looks_enabled() {
+    fn a_held_control_looks_enabled_unless_locked() {
+        use crate::headless::{Stepper, StepperKey};
         use crate::interaction::VisualState;
 
         let mut app = app();
         let button = button(&mut app);
-        app.world_mut()
-            .entity_mut(button)
-            .insert(VisualState::default());
-        hold(app.world_mut().entity_mut(button));
+        let stepper = app
+            .world_mut()
+            .spawn(Stepper {
+                value: 1,
+                min: 0,
+                max: 1,
+            })
+            .id();
+        app.world_mut().entity_mut(button).insert((
+            VisualState::default(),
+            StepperKey::Down,
+            ChildOf(stepper),
+        ));
         app.update();
         let state = |app: &App| *app.world().get::<VisualState>(button).unwrap();
-        assert_eq!(state(&app), VisualState::Idle);
-        app.world_mut().entity_mut(button).remove::<HeldByScroll>();
+        let lock = |app: &mut App, on: bool| {
+            let mut button = app.world_mut().entity_mut(button);
+            if on {
+                button.insert(InteractionDisabled);
+            } else {
+                button.remove::<InteractionDisabled>();
+            }
+            app.update();
+        };
+        hold(app.world_mut().entity_mut(button));
         app.update();
-        assert_eq!(state(&app), VisualState::Disabled, "disabled for real");
+        assert_eq!(state(&app), VisualState::Idle, "held");
+        lock(&mut app, true);
+        assert_eq!(state(&app), VisualState::Disabled, "the game's lock");
+        lock(&mut app, false);
+        assert_eq!(state(&app), VisualState::Idle, "the game's unlock");
+
+        app.world_mut().get_mut::<Stepper>(stepper).unwrap().value = 0;
+        app.update();
+        assert_eq!(state(&app), VisualState::Disabled, "at its end");
+        lock(&mut app, true);
+        lock(&mut app, false);
+        assert_eq!(state(&app), VisualState::Disabled, "still at its end");
+
+        super::release(app.world_mut().entity_mut(button));
+        app.update();
+        assert_eq!(state(&app), VisualState::Disabled, "let go of: at its end");
+        app.world_mut().get_mut::<Stepper>(stepper).unwrap().value = 1;
+        app.update();
+        assert_eq!(state(&app), VisualState::Idle);
+        assert!(!app.world().entity(button).contains::<InteractionDisabled>());
     }
 
     /// A fling slows the same at any frame rate, and goes as far as its

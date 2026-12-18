@@ -777,6 +777,79 @@ fn a_dropdown_keeps_a_lock_it_did_not_add() {
     );
 }
 
+/// A game's own lock on a dropdown is the dropdown's whatever `disabled`
+/// does meanwhile: one put on while `disabled` locks it stays once it is
+/// cleared, and one taken off while `disabled` is set leaves it locked.
+///
+/// Wrong answers: `disabled` owning a lock it found none of when set,
+/// and taking it off when cleared (ruled out by the game's lock put on
+/// while set, there after), and a lock that follows `disabled` only as it
+/// changes (ruled out by the game's unlock while set: still locked).
+#[test]
+fn a_dropdowns_lock_and_the_games_compose() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    let locked = |app: &App| {
+        app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>()
+    };
+    let disable = |app: &mut App, disabled| {
+        app.world_mut()
+            .get_mut::<NeonDropdown>(dropdown)
+            .unwrap()
+            .disabled = disabled;
+        app.update();
+    };
+    disable(&mut app, true);
+    app.world_mut()
+        .entity_mut(dropdown)
+        .remove::<InteractionDisabled>();
+    app.update();
+    assert!(locked(&app), "`disabled` still set");
+    activate(&mut app, dropdown);
+    assert!(!state(&app, dropdown).open, "and it doesn't open");
+
+    app.world_mut()
+        .entity_mut(dropdown)
+        .insert(InteractionDisabled);
+    disable(&mut app, false);
+    assert!(locked(&app), "the game's lock, put on while set");
+    app.world_mut()
+        .entity_mut(dropdown)
+        .remove::<InteractionDisabled>();
+    app.update();
+    assert!(!locked(&app));
+}
+
+/// A dropdown locked by its `disabled` looks locked in the frame it is
+/// set, and unlocked in the frame it is cleared: the lock the headless
+/// part holds is on before the visual states follow it.
+///
+/// Wrong answer: the headless part's lock taken up after the states are
+/// worked out (or before neon's sync tells it), which shows a frame late.
+/// Ruled out by: each assert follows a single update.
+#[test]
+fn a_dropdowns_lock_shows_in_its_frame() {
+    use headless_ui::interaction::VisualState;
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    let looks = |app: &App| *app.world().get::<VisualState>(dropdown).unwrap();
+    assert_ne!(looks(&app), VisualState::Disabled);
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .disabled = true;
+    app.update();
+    assert_eq!(looks(&app), VisualState::Disabled, "locked in its frame");
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .disabled = false;
+    app.update();
+    assert_ne!(looks(&app), VisualState::Disabled, "unlocked in its frame");
+}
+
 /// Options replaced by fewer, leaving the choice past their end, move it to
 /// the last one, shown on the button, and the game is told, as of a pick.
 #[test]

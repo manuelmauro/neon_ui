@@ -7,10 +7,14 @@ use bevy::{
     ui_widgets::{RadioGroup, ValueChange},
 };
 
+use crate::hold::{self, Holding, Kept};
+
 /// Which of its options a choice has chosen. Put it with a `RadioGroup`
 /// whose children are `RadioButton`s marked [`ChoiceOption`]s: the chosen
 /// one is `Checked`, and while the choice is `disabled` every option is
-/// `InteractionDisabled`, the chosen one still checked.
+/// held `InteractionDisabled`, the chosen one still checked. A lock the
+/// game puts on an option, or takes off, is held back meanwhile, and is
+/// the option's once the choice is unlocked.
 ///
 /// Tapping an option (or the arrow keys, through the group) chooses it and
 /// triggers a [`ChoiceChanged`] on the choice. Setting
@@ -70,16 +74,31 @@ pub(super) fn choose(
     }
 }
 
+/// An option of a locked choice: held locked.
+#[derive(Component, Debug)]
+pub(crate) struct OfALockedChoice;
+
+impl Holding for OfALockedChoice {
+    fn seize(node: &mut EntityWorldMut) -> Self {
+        Kept::<InteractionDisabled>::seize(node);
+        OfALockedChoice
+    }
+
+    fn put_back(self, node: &mut EntityWorldMut) {
+        Kept::<InteractionDisabled>::put_back(node);
+    }
+}
+
 /// Checks the chosen option of every new or changed choice, and locks or
-/// unlocks its options.
+/// lets go of its options.
 pub(super) fn check_choices(
     choices: Query<(&Choice, &Children), Changed<Choice>>,
-    options: Query<(&ChoiceOption, Has<Checked>, Has<InteractionDisabled>)>,
+    options: Query<(&ChoiceOption, Has<Checked>, Has<OfALockedChoice>)>,
     mut commands: Commands,
 ) {
     for (choice, children) in &choices {
         for &child in children {
-            let Ok((option, checked, disabled)) = options.get(child) else {
+            let Ok((option, checked, held)) = options.get(child) else {
                 continue;
             };
             let chosen = option.0 == choice.selected;
@@ -88,10 +107,10 @@ pub(super) fn check_choices(
             } else if !chosen && checked {
                 commands.entity(child).remove::<Checked>();
             }
-            if choice.disabled && !disabled {
-                commands.entity(child).insert(InteractionDisabled);
-            } else if !choice.disabled && disabled {
-                commands.entity(child).remove::<InteractionDisabled>();
+            if choice.disabled != held {
+                commands
+                    .entity(child)
+                    .queue_silenced(hold::holding::<OfALockedChoice>(choice.disabled));
             }
         }
     }

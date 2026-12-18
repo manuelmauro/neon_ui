@@ -103,6 +103,7 @@ impl Plugin for HeadlessPlugin {
                 )
                     .in_set(UiPhase::Parts),
             );
+        crate::hold::keep_on::<bevy::ui::InteractionDisabled>(app);
         dropdown::plugin(app);
         carousel::plugin(app);
     }

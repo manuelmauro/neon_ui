@@ -187,7 +187,7 @@ fn dropdown(app: &mut App, selected: usize, options: usize) -> (Entity, Entity) 
         .spawn((
             Dropdown {
                 selected,
-                open: false,
+                ..default()
             },
             Button,
         ))
@@ -779,4 +779,153 @@ fn a_dropdown_tells_assistive_technology_what_it_is() {
     let closed = node(&app, dropdown);
     assert_eq!(closed.is_expanded(), Some(false));
     assert!(closed.controls().is_empty());
+}
+
+/// Whether the part `part` is locked (`InteractionDisabled`).
+fn locked<P: Component + PartialEq>(app: &mut App, part: P) -> bool {
+    app.world_mut()
+        .query::<(&P, Has<InteractionDisabled>)>()
+        .iter(app.world())
+        .find(|(p, _)| **p == part)
+        .unwrap()
+        .1
+}
+
+/// Locks `part`, or unlocks it, as a game would.
+fn lock<P: Component + PartialEq>(app: &mut App, part: P, on: bool) {
+    let entity = app
+        .world_mut()
+        .query::<(Entity, &P)>()
+        .iter(app.world())
+        .find(|(_, p)| **p == part)
+        .unwrap()
+        .0;
+    let mut entity = app.world_mut().entity_mut(entity);
+    if on {
+        entity.insert(InteractionDisabled);
+    } else {
+        entity.remove::<InteractionDisabled>();
+    }
+}
+
+/// A stepper locks a key only while it is at its end, and a game's own
+/// lock on a key is the key's whatever the stepper does: one put on a key
+/// off its end stays as the value moves, and one put on or taken off a
+/// key the stepper locks is the key's once the value leaves the end.
+///
+/// Wrong answers: the stepper taking off every lock off the ends (ruled
+/// out by Up, locked by the game mid-range and still locked after the
+/// value moves), and a stepper that puts back what the key had as it
+/// came to the end (ruled out by Down, unlocked then and locked by the
+/// game at the end: locked after).
+#[test]
+fn a_stepper_keeps_a_games_own_lock_on_its_keys() {
+    let mut app = app();
+    let stepper = spawn(
+        &mut app,
+        Stepper {
+            value: 1,
+            min: 0,
+            max: 3,
+        },
+        &[StepperKey::Down, StepperKey::Up],
+    );
+    app.update();
+    let set = |app: &mut App, value| {
+        app.world_mut().get_mut::<Stepper>(stepper).unwrap().value = value;
+        app.update();
+    };
+    lock(&mut app, StepperKey::Up, true);
+    set(&mut app, 2);
+    assert!(locked(&mut app, StepperKey::Up), "the game's lock stays");
+    assert!(!locked(&mut app, StepperKey::Down));
+
+    set(&mut app, 0);
+    assert!(locked(&mut app, StepperKey::Down), "at its end");
+    lock(&mut app, StepperKey::Down, false);
+    app.update();
+    assert!(locked(&mut app, StepperKey::Down), "still at its end");
+    lock(&mut app, StepperKey::Down, true);
+    set(&mut app, 1);
+    assert!(
+        locked(&mut app, StepperKey::Down),
+        "the game's lock, put on at the end"
+    );
+    lock(&mut app, StepperKey::Down, false);
+    set(&mut app, 0);
+    lock(&mut app, StepperKey::Down, true);
+    lock(&mut app, StepperKey::Down, false);
+    set(&mut app, 2);
+    assert!(
+        !locked(&mut app, StepperKey::Down),
+        "the game's unlock, made at the end"
+    );
+    assert!(
+        locked(&mut app, StepperKey::Up),
+        "the game's lock, all along"
+    );
+}
+
+/// A pager locks a step only while it has nowhere to turn, and a game's
+/// own lock on a step stays as the page turns.
+///
+/// Wrong answer: the pager taking off every lock from a step that can
+/// turn. Ruled out by Next, locked by the game on the first page and
+/// still locked on the second; and Previous, locked by the game on the
+/// first page, where the pager locks it too, and still locked after.
+#[test]
+fn a_pager_keeps_a_games_own_lock_on_its_steps() {
+    let mut app = app();
+    let pager = spawn(
+        &mut app,
+        Pager { page: 0, pages: 3 },
+        &[PagerStep::Previous, PagerStep::Next],
+    );
+    app.update();
+    assert!(locked(&mut app, PagerStep::Previous), "nowhere to turn");
+    lock(&mut app, PagerStep::Previous, true);
+    lock(&mut app, PagerStep::Next, true);
+    app.world_mut().get_mut::<Pager>(pager).unwrap().page = 1;
+    app.update();
+    assert!(locked(&mut app, PagerStep::Next), "the game's lock stays");
+    assert!(
+        locked(&mut app, PagerStep::Previous),
+        "the game's, put on at the end"
+    );
+    lock(&mut app, PagerStep::Previous, false);
+    app.update();
+    assert!(!locked(&mut app, PagerStep::Previous));
+}
+
+/// A locked choice locks every option, and a game's own lock on one
+/// option stays as the choice is locked and unlocked; a game's unlock
+/// made while the choice is locked doesn't unlock it.
+///
+/// Wrong answers: the choice taking off every lock as it is unlocked
+/// (ruled out by B, locked by the game, still locked after), and one
+/// that takes a game's unlock for its own (ruled out by A, unlocked by
+/// the game while the choice is locked, and locked until it isn't).
+#[test]
+fn a_choice_keeps_a_games_own_lock_on_its_options() {
+    use neon_ui::headless::{Choice, ChoiceOption};
+
+    let mut app = app();
+    let world = app.world_mut();
+    let choice = world.spawn(Choice::default()).id();
+    world.spawn((Button, ChoiceOption(0), ChildOf(choice)));
+    world.spawn((Button, ChoiceOption(1), ChildOf(choice)));
+    app.update();
+    let disable = |app: &mut App, disabled| {
+        app.world_mut().get_mut::<Choice>(choice).unwrap().disabled = disabled;
+        app.update();
+    };
+    lock(&mut app, ChoiceOption(1), true);
+    disable(&mut app, true);
+    assert!(locked(&mut app, ChoiceOption(0)));
+    lock(&mut app, ChoiceOption(0), false);
+    app.update();
+    assert!(locked(&mut app, ChoiceOption(0)), "the choice is locked");
+    disable(&mut app, false);
+    assert!(!locked(&mut app, ChoiceOption(0)));
+    assert!(locked(&mut app, ChoiceOption(1)), "the game's lock stays");
 }

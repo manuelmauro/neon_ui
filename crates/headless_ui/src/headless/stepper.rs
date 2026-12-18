@@ -7,6 +7,7 @@ use bevy::{
 };
 
 use super::ancestor_with;
+use crate::hold::{self, Holding, Kept};
 
 /// A whole number kept within `min..=max`, such as a level, stepped by the
 /// [`StepperKey`] buttons among its descendants.
@@ -14,8 +15,10 @@ use super::ancestor_with;
 /// Like Bevy's headless widgets it is controlled: a key triggers a
 /// `ValueChange<i64>` on the stepper with the value one step over, kept
 /// within the range, and an observer sets `value` (or refuses the change).
-/// [`stepper_self_update`] is one that always accepts. A key is disabled
-/// (with [`InteractionDisabled`]) at its end of the range.
+/// [`stepper_self_update`] is one that always accepts. A key is locked
+/// (with [`InteractionDisabled`]) at its end of the range, held so by the
+/// rule of [`crate::hold`]: a lock the game puts on a key, or takes off,
+/// meanwhile or at any time, is the key's whenever it is off its end.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct Stepper {
@@ -94,8 +97,23 @@ pub(super) fn step_stepper(
     }
 }
 
-/// Disables each new or changed stepper's keys at their end of the range,
-/// and enables the others.
+/// A stepper's key at its end of the range: held locked.
+#[derive(Component, Debug)]
+pub(crate) struct AtItsEnd;
+
+impl Holding for AtItsEnd {
+    fn seize(node: &mut EntityWorldMut) -> Self {
+        Kept::<InteractionDisabled>::seize(node);
+        AtItsEnd
+    }
+
+    fn put_back(self, node: &mut EntityWorldMut) {
+        Kept::<InteractionDisabled>::put_back(node);
+    }
+}
+
+/// Locks each new or changed stepper's keys at their end of the range,
+/// and lets go of the others.
 pub(super) fn disable_stepper_keys(
     steppers: Query<(Entity, &Stepper), Changed<Stepper>>,
     children: Query<&Children>,
@@ -107,11 +125,9 @@ pub(super) fn disable_stepper_keys(
             let Ok(&key) = keys.get(part) else {
                 continue;
             };
-            if stepper.at_end(key) {
-                commands.entity(part).try_insert(InteractionDisabled);
-            } else {
-                commands.entity(part).try_remove::<InteractionDisabled>();
-            }
+            commands
+                .entity(part)
+                .queue_silenced(hold::holding::<AtItsEnd>(stepper.at_end(key)));
         }
     }
 }

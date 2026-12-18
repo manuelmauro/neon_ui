@@ -4,10 +4,11 @@
 //! the component from whoever else writes it.
 //!
 //! One rule for each: while a holder holds a node, it holds the
-//! component at a value ([`HeldAt`]), or off the node ([`HeldOff`]). A
-//! write by anyone else meanwhile is seen and recorded, and the node is
-//! held back again; when the holder lets go, the latest write recorded is
-//! put back, or, with none, what the node had before.
+//! component at a value ([`HeldAt`]), off the node ([`HeldOff`]), or, a
+//! marker, on it ([`HeldOn`]). A write by anyone else meanwhile is seen
+//! and recorded, and the node is held back again; when the holder lets
+//! go, the latest write recorded is put back, or, with none, what the
+//! node had before.
 //!
 //! - A component held at a value has one holder, named by its policy
 //!   ([`HeldAt::By`]): two would each take the other's held value for a
@@ -17,22 +18,30 @@
 //!   each keeping its own record ([`HoldsKeys`]): what one puts back as it
 //!   lets go is a write the others record, and the node has its keys
 //!   again only once none holds them.
+//! - A marker held on (`InteractionDisabled`, a lock) has any number of
+//!   holders too, but one record on the node that all of them share
+//!   ([`Kept`]): what the node would have without any of them, and how
+//!   many hold it. The node is let go of once none does; and whether it
+//!   would have the marker without one of them, which a look asks of the
+//!   scroll's hold, is known.
 //!
 //! A holder takes a node over with [`hold`] and lets go of it with
 //! [`let_go`]. What it holds a node for (a fade around it, a page out of
-//! the carousel's commit) is its own; what counts as under a node is the
-//! kit's [`UiTree`](crate::popup::UiTree). Fields of a component (the
-//! screen readers' hidden flag) and markers held on are held by rules of
-//! their own, outside this module.
+//! the carousel's commit, a stepper's key at its end) is its own; what
+//! counts as under a node is the kit's [`UiTree`](crate::popup::UiTree).
+//! Fields of a component (the screen readers' hidden flag) are held by
+//! rules of their own, outside this module.
 //!
 //! [`FadeOut`]: crate::anim::FadeOut
 //! [`Carousel`]: crate::headless::Carousel
+
+use std::marker::PhantomData;
 
 use bevy::{
     ecs::{change_detection::Tick, component::Mutable},
     input_focus::tab_navigation::TabIndex,
     prelude::*,
-    ui::auto_directional_navigation::AutoDirectionalNavigation,
+    ui::{InteractionDisabled, auto_directional_navigation::AutoDirectionalNavigation},
     ui_widgets::{SelectedTab, Tab},
 };
 
@@ -63,6 +72,18 @@ pub(crate) fn hold<H: Holding>(node: &mut EntityWorldMut) {
 pub(crate) fn let_go<H: Holding>(node: &mut EntityWorldMut) {
     if let Some(held) = node.take::<H>() {
         held.put_back(node);
+    }
+}
+
+/// Has `H` hold a node if `on`, and let go of it if not: a command for
+/// the node, which may be gone by the time it runs.
+pub(crate) fn holding<H: Holding>(on: bool) -> impl FnOnce(EntityWorldMut) {
+    move |mut node| {
+        if on {
+            hold::<H>(&mut node);
+        } else {
+            let_go::<H>(&mut node);
+        }
     }
 }
 
@@ -108,6 +129,16 @@ impl HeldOff for AutoDirectionalNavigation {
         &mut keys.directional
     }
 }
+
+/// A marker held on the nodes held, by any number of holders sharing one
+/// record of it on each node ([`Kept`]). A write by anyone else is an
+/// insert or a removal, seen as it is made by the observers [`keep_on`]
+/// adds; one taken away from a held node is put back at the next command
+/// flush.
+pub(crate) trait HeldOn: Component + Default {}
+
+/// Whether a control takes input: it doesn't, held locked.
+impl HeldOn for InteractionDisabled {}
 
 /// A component of a node held at a value: what the node would have if it
 /// weren't held.
@@ -187,6 +218,123 @@ fn put_back<T: Component + PartialEq>(without: Option<T>, node: &mut EntityWorld
         None => {
             node.remove::<T>();
         }
+    }
+}
+
+/// A marker held on a node: the node's one record of it, shared by every
+/// holder that holds it there. Made as the first holder takes the node
+/// over, and taken off as the last lets go.
+///
+/// The holders' own inserts and removals go unseen, as each is made with
+/// the record off the node: the first holder's insert before the record
+/// is put on, the last one's removal after it is taken off, and the
+/// insert holding the node anew with the record lifted off for it.
+#[derive(Component, Debug)]
+pub(crate) struct Kept<T: HeldOn> {
+    /// Whether the node would have the marker if no holder held it: the
+    /// latest write by anyone else, or, with none, what it had before.
+    without: bool,
+    /// How many holders hold the node.
+    holders: u32,
+    held: PhantomData<fn() -> T>,
+}
+
+impl<T: HeldOn> Kept<T> {
+    /// Takes `node` over for one more holder: called from
+    /// [`Holding::seize`]. The first records whether the node has the
+    /// marker, and puts it on.
+    pub(crate) fn seize(node: &mut EntityWorldMut) {
+        if let Some(mut kept) = node.get_mut::<Kept<T>>() {
+            kept.holders += 1;
+            return;
+        }
+        let without = node.contains::<T>();
+        if !without {
+            node.insert(T::default());
+        }
+        node.insert(Kept::<T> {
+            without,
+            holders: 1,
+            held: PhantomData,
+        });
+    }
+
+    /// Lets go of `node` for one of its holders: called from
+    /// [`Holding::put_back`]. The last puts back what the node would
+    /// have without them.
+    pub(crate) fn put_back(node: &mut EntityWorldMut) {
+        let Some(mut kept) = node.get_mut::<Kept<T>>() else {
+            return;
+        };
+        kept.holders = kept.holders.saturating_sub(1);
+        if kept.holders > 0 {
+            return;
+        }
+        if node.take::<Kept<T>>().is_some_and(|kept| !kept.without) {
+            node.remove::<T>();
+        }
+    }
+
+    /// Whether the node would have the marker if any one of its holders
+    /// let go: by the latest write of anyone else, or by another holder.
+    pub(crate) fn without_one(&self) -> bool {
+        self.without || self.holders > 1
+    }
+}
+
+/// Holds `T` on the nodes its holders hold: one pair of observers for
+/// all of them, added once however many plugins ask.
+pub(crate) fn keep_on<T: HeldOn>(app: &mut App) {
+    if !app.is_plugin_added::<KeepOn<T>>() {
+        app.add_plugins(KeepOn::<T>(PhantomData));
+    }
+}
+
+/// The observers that hold `T` on the nodes held.
+struct KeepOn<T>(PhantomData<fn() -> T>);
+
+impl<T: HeldOn> Plugin for KeepOn<T> {
+    fn build(&self, app: &mut App) {
+        app.add_observer(kept_written::<T>)
+            .add_observer(kept_taken::<T>);
+    }
+}
+
+/// Records a `T` put on a held node, or put on it again.
+fn kept_written<T: HeldOn>(insert: On<Insert<T>>, mut kept: Query<&mut Kept<T>>) {
+    if let Ok(mut kept) = kept.get_mut(insert.entity) {
+        kept.without = true;
+    }
+}
+
+/// Records a `T` taken off a held node, and holds the node anew at the
+/// next command flush.
+fn kept_taken<T: HeldOn>(
+    remove: On<Remove<T>>,
+    mut kept: Query<&mut Kept<T>>,
+    mut commands: Commands,
+) {
+    let entity = remove.entity;
+    if let Ok(mut kept) = kept.get_mut(entity) {
+        kept.without = false;
+        commands.queue(move |world: &mut World| keep_anew::<T>(world, entity));
+    }
+}
+
+/// Puts `T` back on `entity`, still held, from which someone took it,
+/// with its record lifted off meanwhile so that the insert isn't taken
+/// for a write. Gone, let go of, or given `T` again since, it is left
+/// as it is.
+fn keep_anew<T: HeldOn>(world: &mut World, entity: Entity) {
+    let Ok(mut node) = world.get_entity_mut(entity) else {
+        return;
+    };
+    if node.contains::<T>() {
+        return;
+    }
+    if let Some(kept) = node.take::<Kept<T>>() {
+        node.insert(T::default());
+        node.insert(kept);
     }
 }
 
@@ -419,6 +567,110 @@ mod tests {
                     };
                     assert_eq!(keys(&app, node), expected, "{seize:?} {release:?} {n}");
                     assert_eq!(keys(&app, beside), (Some(TabIndex(4)), true), "beside");
+                }
+            }
+        }
+    }
+
+    /// Three holders of a lock, each knowing nothing of the others.
+    macro_rules! locker {
+        ($name:ident) => {
+            #[derive(Component, Debug)]
+            struct $name;
+
+            impl Holding for $name {
+                fn seize(node: &mut EntityWorldMut) -> Self {
+                    Kept::<InteractionDisabled>::seize(node);
+                    $name
+                }
+
+                fn put_back(self, node: &mut EntityWorldMut) {
+                    Kept::<InteractionDisabled>::put_back(node);
+                }
+            }
+        };
+    }
+    locker!(L0);
+    locker!(L1);
+    locker!(L2);
+
+    fn locking(app: &mut App, node: Entity, which: usize, on: bool) {
+        let node = app.world_mut().entity_mut(node);
+        match which {
+            0 => super::holding::<L0>(on)(node),
+            1 => super::holding::<L1>(on)(node),
+            _ => super::holding::<L2>(on)(node),
+        }
+        app.world_mut().flush();
+    }
+
+    fn lock_app() -> App {
+        let mut app = App::new();
+        keep_on::<InteractionDisabled>(&mut app);
+        keep_on::<InteractionDisabled>(&mut app);
+        app
+    }
+
+    /// Three holders hold a lock on a node in any order, each write the
+    /// game makes while they hold it is recorded, and the node has the
+    /// latest back only once all three have let go, in any order; with one
+    /// holder left, the node would be locked without it only by the
+    /// game's lock.
+    ///
+    /// Wrong answers: the first to let go unlocking the node (ruled out by
+    /// the lock after each let go but the last), a lock put back as the
+    /// node had it as the first holder came (ruled out by the game's lock
+    /// made while held: locked after), a holder's own insert taken for
+    /// the game's lock, and the lock held anew after the game took it off
+    /// taken for one (ruled out by the node unlocked after, the game's
+    /// latest write its unlock).
+    #[test]
+    fn holders_of_a_lock_compose_in_any_order() {
+        for seize in ORDERS {
+            for release in ORDERS {
+                for game in [false, true] {
+                    let mut app = lock_app();
+                    let node = app.world_mut().spawn_empty().id();
+                    let beside = app.world_mut().spawn(InteractionDisabled).id();
+                    for which in seize {
+                        locking(&mut app, node, which, true);
+                    }
+                    locking(&mut app, beside, release[0], true);
+                    let world = app.world_mut();
+                    world.entity_mut(node).insert(InteractionDisabled);
+                    world.flush();
+                    world.entity_mut(node).remove::<InteractionDisabled>();
+                    world.flush();
+                    assert!(world.entity(node).contains::<InteractionDisabled>(), "held");
+                    if game {
+                        world.entity_mut(node).insert(InteractionDisabled);
+                        world.flush();
+                    }
+                    for (n, which) in release.into_iter().enumerate() {
+                        let kept = |app: &App| {
+                            app.world()
+                                .get::<Kept<InteractionDisabled>>(node)
+                                .map(Kept::without_one)
+                        };
+                        if n == 2 {
+                            assert_eq!(kept(&app), Some(game), "{seize:?} {release:?}");
+                        } else {
+                            assert_eq!(kept(&app), Some(true));
+                        }
+                        locking(&mut app, node, which, false);
+                        locking(&mut app, beside, which, false);
+                        let locked = app.world().entity(node).contains::<InteractionDisabled>();
+                        assert_eq!(locked, n < 2 || game, "{seize:?} {release:?} {game} {n}");
+                        assert!(
+                            app.world().entity(beside).contains::<InteractionDisabled>(),
+                            "beside: locked before it was held"
+                        );
+                    }
+                    assert!(
+                        !app.world()
+                            .entity(node)
+                            .contains::<Kept<InteractionDisabled>>()
+                    );
                 }
             }
         }
