@@ -1613,6 +1613,78 @@ mod tests {
         }
     }
 
+    /// The ways a lost drag's touch shows gone while other fingers stay
+    /// down: touch 2 is down as touch 3 lands, or touch 2 is cancelled
+    /// with touch 3 down.
+    fn gone_beside_a_finger() -> [(Step, Step, &'static str); 2] {
+        fn one_down(app: &mut App) {
+            start_touch(app, 2);
+        }
+        fn two_down(app: &mut App) {
+            start_touch(app, 2);
+            start_touch(app, 3);
+        }
+        fn lands(app: &mut App) {
+            start_touch(app, 3);
+        }
+        fn cancelled(app: &mut App) {
+            cancel_touch(app, 2);
+        }
+        [
+            (one_down, lands, "a touch lands beside one down"),
+            (two_down, cancelled, "a touch is cancelled beside one down"),
+        ]
+    }
+
+    /// A drag whose own touch is gone is lost as a touch comes, however
+    /// many other fingers are down.
+    ///
+    /// Wrong-answer: fingers are counted, so a drag is lost only as a
+    /// touch starts with no other finger down, or as the last one is
+    /// cancelled.
+    /// Ruled-out-by: touch 1's drag, with touch 2 down as touch 3 lands,
+    /// or with touch 3 down as touch 2 is cancelled, lets go of the
+    /// control it held.
+    #[test]
+    fn a_drag_whose_touch_is_gone_is_lost_beside_a_finger_down() {
+        for (before, comes, name) in gone_beside_a_finger() {
+            let mut app = app();
+            let (_, button) = scroll(&mut app);
+            before(&mut app);
+            drag(&mut app, button, -20.0);
+            assert!(app.world().entity(button).contains::<HeldByScroll>());
+            comes(&mut app);
+            assert!(
+                !app.world().entity(button).contains::<HeldByScroll>(),
+                "{name}: let go"
+            );
+        }
+    }
+
+    /// A swipe whose own touch is gone is lost as a touch comes, however
+    /// many other fingers are down.
+    ///
+    /// Wrong-answer: fingers are counted, as for a drag.
+    /// Ruled-out-by: touch 1's swipe, with touch 2 down as touch 3 lands,
+    /// or with touch 3 down as touch 2 is cancelled, lets go of the
+    /// button and turns nothing.
+    #[test]
+    fn a_swipe_whose_touch_is_gone_is_lost_beside_a_finger_down() {
+        for (before, comes, name) in gone_beside_a_finger() {
+            let mut app = app();
+            let (_, pager, button) = paged(&mut app);
+            before(&mut app);
+            lose_a_swipe(&mut app, button, -60.0);
+            comes(&mut app);
+            assert!(
+                !app.world().entity(button).contains::<HeldByScroll>(),
+                "{name}: let go"
+            );
+            end_drag_on(&mut app, button);
+            assert_eq!(page(&app, pager), 1, "{name}: turns nothing");
+        }
+    }
+
     /// A swipe whose end never came (the platform took the touch over, and
     /// its cancel missed the area) is forgotten as the next gesture starts:
     /// the button is let go, no page turns, and a drag up or down scrolls
