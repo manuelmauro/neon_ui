@@ -205,3 +205,60 @@ fn an_arrow_key_scrolls_its_row_into_view_in_its_frame() {
         );
     }
 }
+
+/// How far a scroll of the game's moves the popup down this frame, in dp,
+/// as a fling's step does.
+#[derive(Resource, Default)]
+struct Step(f32);
+
+fn step_scrolls(
+    mut step: ResMut<Step>,
+    mut frames: Query<&mut ScrollPosition, With<DropdownPopup>>,
+) {
+    for mut position in &mut frames {
+        position.y += step.0;
+    }
+    step.0 = 0.0;
+}
+
+/// Where the row the down arrow moves to past the popup's bottom is
+/// drawn, with the popup scrolled down by `step` dp in that frame before
+/// the kit scrolls it.
+fn row_after_arrow_with_step(step: f32) -> (Rect, Rect) {
+    let (mut app, frame, rows) = open_scrolling_popup();
+    app.init_resource::<Step>()
+        .add_systems(Update, step_scrolls);
+    let view = rect(&app, frame);
+    let past = rows
+        .iter()
+        .position(|&row| rect(&app, row).max.y > view.max.y)
+        .expect("a row out of view");
+    for _ in 1..past {
+        arrow_down(&mut app);
+        app.update();
+    }
+    app.world_mut().resource_mut::<Step>().0 = step;
+    arrow_down(&mut app);
+    app.update();
+    assert_eq!(app.world().resource::<InputFocus>().get(), Some(rows[past]));
+    (rect(&app, rows[past]), view)
+}
+
+/// A row scrolled into view while something else scrolls the popup in
+/// the same frame, as a fling does, lands just in view, where it would
+/// have with nothing else scrolling.
+///
+/// Wrong answer: the kit's scroll added to the scroll as written since
+/// the layout it measured the row in, which scrolls past the row by the
+/// other's step. Ruled out by: a step of 10 dp beside none, the row at
+/// the view's bottom in both.
+#[test]
+fn a_row_scrolled_into_view_during_a_scroll_lands_just_in_view() {
+    let (still, view) = row_after_arrow_with_step(0.0);
+    let (stepped, _) = row_after_arrow_with_step(10.0);
+    assert!(
+        still.max.y <= view.max.y && still.max.y > view.max.y - 10.0,
+        "{still:?} in {view:?}"
+    );
+    assert_eq!(stepped, still);
+}

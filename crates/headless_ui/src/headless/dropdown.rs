@@ -978,7 +978,8 @@ type LaidOutFrames<'w, 's> = Query<
 
 /// Scrolls the option focus moved to into view in its popup, once the
 /// popup is laid out where it was placed: before that, layout has it at
-/// its whole height, and every option looks in view.
+/// its whole height, and every option looks in view. From where the last
+/// layout put the row, moved by what the popup has scrolled since.
 fn scroll_into_view(
     rows: Query<(Entity, &ComputedNode, &UiGlobalTransform, &ChildOf), With<ScrollIntoView>>,
     lists: Query<&ChildOf, With<DropdownList>>,
@@ -1002,8 +1003,12 @@ fn scroll_into_view(
         let view_bottom = frame_at.translation.y + frame_node.size().y / 2.0
             - frame_node.border.max_inset.y
             - frame_node.padding.max_inset.y;
-        let row_top = row_at.translation.y - row_node.size().y / 2.0;
-        let row_bottom = row_at.translation.y + row_node.size().y / 2.0;
+        // The row as the scroll as it stands now will lay it out: it was
+        // laid out at the scroll layout used, and something (a fling) may
+        // have scrolled since.
+        let scrolled = position.y / scale - frame_node.scroll_position.y;
+        let row_top = row_at.translation.y - row_node.size().y / 2.0 - scrolled;
+        let row_bottom = row_at.translation.y + row_node.size().y / 2.0 - scrolled;
         let by = if row_top < view_top {
             row_top - view_top
         } else if row_bottom > view_bottom {
