@@ -10,6 +10,8 @@ use bevy::{
     ui_widgets::MenuFocusSystem,
 };
 
+use crate::popup::UiTree;
+
 /// Shows a focus ring on this entity while it, or something inside it, has
 /// keyboard focus. Put it on the part of a widget the ring should go around.
 #[derive(Component, Clone, Copy, Default, Reflect)]
@@ -17,7 +19,10 @@ use bevy::{
 pub struct FocusIndicator;
 
 /// Shows a focus ring on this entity while keyboard focus is anywhere
-/// inside it, for groups of controls such as a list.
+/// inside it, for groups of controls such as a list. Inside it is what is
+/// under it, popups included (see [`PopupOf`](crate::popup::PopupOf)): a
+/// group keeps its ring while focus is in the open list of a dropdown in
+/// it.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct FocusWithinIndicator;
@@ -83,7 +88,7 @@ fn update_focus_rings(
     (focus, focus_visible): (Res<InputFocus>, Res<InputFocusVisible>),
     indicators: Indicators,
     children: Query<&Children>,
-    parents: Query<&ChildOf>,
+    tree: UiTree,
     mut lit: Local<HashSet<Entity>>,
     ring: Res<FocusRing>,
 ) {
@@ -96,8 +101,8 @@ fn update_focus_rings(
         // a checkbox's box).
         let down = std::iter::once(focused).chain(children.iter_descendants(focused));
         lit.extend(down.filter(|&e| indicators.get(e).is_ok_and(|(_, on_self, _)| on_self)));
-        // The groups around it.
-        let up = std::iter::once(focused).chain(parents.iter_ancestors(focused));
+        // The groups around it, round a popup's owner too.
+        let up = tree.up(focused);
         lit.extend(up.filter(|&e| indicators.get(e).is_ok_and(|(_, _, within)| within)));
     }
     for (entity, _, _) in &indicators {
