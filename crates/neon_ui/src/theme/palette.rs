@@ -338,8 +338,8 @@ pub(super) fn light_shared_parts(
     mut ring: ResMut<headless_ui::focus::FocusRing>,
     mut glow: ResMut<headless_ui::overscroll::OverscrollGlow>,
 ) {
-    // Only on a real change: a ring written is put on its node again,
-    // and laid out.
+    // Only on a real change: a ring restyled is written to every ring
+    // that shows.
     if ring.color != palette.pointer {
         ring.color = palette.pointer;
     }

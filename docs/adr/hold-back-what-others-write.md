@@ -119,12 +119,13 @@ as a public holder taken off by hand left the node locked for good.
     observer and put back at the next command flush;
   - **at a value** (`Pickable` at `IGNORE`, `EntityCursor` at "not
     allowed", a ring's `Outline` at the ring): a write is a change, seen
-    by change tick when `hold_back::<T>` runs, which its reader
-    schedules before it reads the component (the fade's in `Last` before
-    it dims, the cursor's in `PreUpdate` before picking, the ring's in
-    `UiPhase::BeforeLayout` just before layout and in
-    `UiPhase::FinalPaint` before it is drawn), or a removal, seen by a `Remove` observer and put
-    back at the next command flush.
+    by change tick when it is next held back, which its reader
+    schedules before it reads the component (`hold_back::<T>`: the
+    fade's in `Last` before it dims, the cursor's in `PreUpdate` before
+    picking, the ring's in `UiPhase::FinalPaint` before it is drawn; the
+    ring's in `UiPhase::BeforeLayout` just before layout, which follows
+    `FocusRing` too; and the fade's of each ring it dims), or a removal,
+    seen by a `Remove` observer and put back at the next command flush.
 - The value is read from the world (`HeldAs::At(fn(&World) -> T)`) as
   the first holder takes a node over (`Held<T>`'s `Record::take_over`),
   and kept in the node's record, which `hold_back` holds the node at: a
@@ -252,7 +253,8 @@ as a public holder taken off by hand left the node locked for good.
   `Outline` at the ring. `update_focus_rings` puts the holder on where a
   ring comes, and takes it off where one goes, only as the focus, its
   visibility or the indicators change (an indicator's marker put on
-  rings it at once, and taken off lets go of its ring at once); a ring restyled is followed by its hold.
+  rings it at once, and one taken off lets go of its ring at once); a
+  ring restyled is followed by its hold.
   The hold runs in `UiPhase::BeforeLayout`, inside Bevy's
   `UiSystems::Layout` just before `ui_layout_system`, so that a write of
   the game's ordered before layout, as Bevy has every write layout
@@ -378,9 +380,12 @@ What this does not cover, held by a rule of its own:
 - A control that activates on press taps inside a scroll, however it
   came there, and activates on press again once out of it, with the tap
   it had, or none; what the game wrote to either meanwhile is its own
-  then. Every `ChildOf` and `Scroll` insert or removal runs one more
-  observer, which queues work only while a control in the world would
-  activate on press; that work walks the node's ancestors and subtree.
+  then, but for a removal of its `ActivateOnPress`, which is held off
+  the control, so the removal finds none and can't be seen: the game
+  takes it away once the control is out. Every `ChildOf` and `Scroll`
+  insert or removal runs one more observer, which queues work only
+  while a control in the world would activate on press; that work walks
+  the node's ancestors and subtree.
 - Screen readers meet only the page with the keys. During the first
   half of a slide, the page coming in is on show but not read; from half
   way, the page going away is on show but not read.

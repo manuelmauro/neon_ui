@@ -173,7 +173,10 @@ pub struct TapToActivate;
 /// activate on a tap instead, so that a drag can start on it, by the rule
 /// of [`crate::hold`], for exactly as long as it is inside a scroll. Its
 /// `ActivateOnPress` and its `TapToActivate`, and what the game writes to
-/// them meanwhile, are its own once it is out.
+/// them meanwhile, are its own once it is out. Its `ActivateOnPress` is
+/// held off the control, so taking it away meanwhile does nothing that
+/// can be seen, and it is back once out: a control that should stop
+/// activating on press has it taken away once it is out of the scroll.
 #[derive(Component, Debug, Default)]
 #[component(on_remove = hold::released::<Self>)]
 pub(crate) struct TapsInScroll;
