@@ -410,15 +410,26 @@ pub(crate) fn forget_lost_drags(
 
 /// Whether the drag of `pointer` is lost, as of this frame's `touches`:
 /// it is a touch's, a touch was cancelled or started this frame, and its
-/// own is neither down nor just lifted. Only a cancel or a new gesture
-/// can reveal one lost; a touch lifted ends its drag itself, later this
-/// frame, even as another lands.
+/// own is not just lifted, and is either not down or down anew. Only a
+/// cancel or a new gesture can reveal one lost; a touch lifted ends its
+/// drag itself, later this frame, even as another lands.
+///
+/// A touch that started this frame is not the one whose drag was kept
+/// from before: platforms reuse ids (Android gives every gesture's first
+/// finger id 0), so a lost touch whose cancel never came can start again
+/// under its own id, or be cancelled and started again in one frame.
+/// That holds only while this runs before picking sends the frame's
+/// drags. A touch both lifted and started this frame may be a new tap
+/// whose end never comes, or a finger lifted as another lands under its
+/// id; `Touches` can't tell them apart, and the end on its way wins.
 pub(crate) fn lost(pointer: Option<PointerId>, touches: &Touches) -> bool {
     let Some(id) = pointer.and_then(|pointer| pointer.get_touch_id()) else {
         return false;
     };
     let changed = touches.any_just_canceled() || touches.iter_just_pressed().next().is_some();
-    changed && touches.get_pressed(id).is_none() && !touches.just_released(id)
+    changed
+        && !touches.just_released(id)
+        && (touches.get_pressed(id).is_none() || touches.just_pressed(id))
 }
 
 /// A touch on a flinging scroll catches it: the scroll stops, and the
@@ -1381,6 +1392,102 @@ mod tests {
         assert!(app.world().entity(button).contains::<HeldByScroll>());
     }
 
+    /// Sends these touches in one frame.
+    fn touches_in_a_frame(app: &mut App, touches: &[(TouchPhase, u64)]) {
+        for &(phase, id) in touches {
+            app.world_mut().write_message(TouchInput {
+                phase,
+                position: Vec2::ZERO,
+                window: Entity::PLACEHOLDER,
+                force: None,
+                id,
+            });
+        }
+        app.update();
+    }
+
+    /// A step of a test, on its app.
+    type Step = fn(&mut App);
+
+    /// The ways a touch's id comes back for a new gesture while a drag of
+    /// that id is lost: Android gives the first finger of every gesture
+    /// id 0, so a touch whose cancel never came starts again under its
+    /// own id; and a touch cancelled and started again in one frame.
+    fn reused_ids() -> [(Step, &'static str); 2] {
+        fn started_again(app: &mut App) {
+            start_touch(app, 1);
+        }
+        fn cancelled_and_started(app: &mut App) {
+            touches_in_a_frame(app, &[(TouchPhase::Canceled, 1), (TouchPhase::Started, 1)]);
+        }
+        [
+            (started_again, "started again"),
+            (cancelled_and_started, "cancelled and started in a frame"),
+        ]
+    }
+
+    /// A new gesture whose touch has the lost drag's id forgets that drag
+    /// all the same: a drag kept from before the touch started can't be
+    /// its own.
+    ///
+    /// Wrong-answer: a drag is lost only while its touch is not down, so
+    /// the new touch under the same id keeps it, and the new drag goes on
+    /// from the lost one's state.
+    /// Ruled-out-by: the lost drag went sideways; kept, the drag up after
+    /// the new touch would be left to a swipe and scroll nothing, not 20
+    /// dp; and the control a lost drag held is let go.
+    #[test]
+    fn a_new_touch_under_a_lost_drags_id_forgets_it() {
+        for (comes_back, name) in reused_ids() {
+            let mut app = app();
+            let (scroll, button) = scroll(&mut app);
+            start_touch(&mut app, 1);
+            drag_by(&mut app, button, Vec2::new(30.0, 0.0));
+            drag(&mut app, button, -20.0);
+            assert_eq!(scrolled(&app, scroll), 0.0, "{name}: stuck sideways");
+
+            comes_back(&mut app);
+            drag(&mut app, button, -10.0);
+            drag(&mut app, button, -10.0);
+            assert_eq!(scrolled(&app, scroll), 20.0, "{name}: a new drag scrolls");
+
+            let mut app = self::app();
+            let (_, button) = self::scroll(&mut app);
+            start_touch(&mut app, 1);
+            drag(&mut app, button, -20.0);
+            assert!(app.world().entity(button).contains::<HeldByScroll>());
+            comes_back(&mut app);
+            assert!(
+                !app.world().entity(button).contains::<HeldByScroll>(),
+                "{name}: let go"
+            );
+        }
+    }
+
+    /// A new gesture whose touch has the lost swipe's id forgets that
+    /// swipe all the same, and turns nothing.
+    ///
+    /// Wrong-answer: a swipe is lost only while its touch is not down.
+    /// Ruled-out-by: the button let go as the touch comes back, and the
+    /// page it went far enough to turn stays put as the new drag ends.
+    #[test]
+    fn a_new_touch_under_a_lost_swipes_id_forgets_it() {
+        for (comes_back, name) in reused_ids() {
+            let mut app = app();
+            let (_, pager, button) = paged(&mut app);
+            start_touch(&mut app, 1);
+            lose_a_swipe(&mut app, button, -60.0);
+            comes_back(&mut app);
+            assert!(
+                !app.world().entity(button).contains::<HeldByScroll>(),
+                "{name}: let go"
+            );
+            drag_by(&mut app, button, Vec2::new(-4.0, 0.0));
+            end_drag_on(&mut app, button);
+            assert_eq!(page(&app, pager), 1, "{name}: turns nothing");
+        }
+    }
+
     /// A swipe whose end never came (the platform took the touch over, and
     /// its cancel missed the area) is forgotten as the next gesture starts:
     /// the button is let go, no page turns, and a drag up or down scrolls
@@ -1953,9 +2060,15 @@ mod tests {
     /// comes, and doesn't fling.
     /// Ruled-out-by: the flick lifted as touch 2 lands flings at the speed
     /// of the one lifted alone.
+    /// Wrong-answer: a touch that starts under the drag's id this frame
+    /// always loses the drag, even as that id just lifted.
+    /// Ruled-out-by: the flick lifted as a touch lands under its own id,
+    /// as Android numbers each gesture's first finger, flings all the
+    /// same. `Touches` can't tell that from a new tap whose end never
+    /// comes, and the end that may be on its way wins.
     #[test]
     fn a_flick_lifted_as_a_touch_lands_flings() {
-        let flick = |touch_lands: bool| {
+        let flick = |lands: Option<u64>| {
             let mut app = app();
             let (scroll, button) = scroll(&mut app);
             paced(&mut app);
@@ -1970,21 +2083,22 @@ mod tests {
                 force: None,
                 id: 1,
             });
-            if touch_lands {
+            if let Some(id) = lands {
                 app.world_mut().write_message(TouchInput {
                     phase: TouchPhase::Started,
                     position: Vec2::ZERO,
                     window: Entity::PLACEHOLDER,
                     force: None,
-                    id: 2,
+                    id,
                 });
             }
             end_drag_on(&mut app, button);
             fling_speed(&app, scroll)
         };
-        let alone = flick(false);
+        let alone = flick(None);
         assert!(alone > 1000.0, "a flick: {alone}");
-        assert_eq!(flick(true), alone);
+        assert_eq!(flick(Some(2)), alone, "another touch lands");
+        assert_eq!(flick(Some(1)), alone, "a touch lands under its id");
     }
 
     /// A new touch leaves a scroll with no drag to forget untouched: it
