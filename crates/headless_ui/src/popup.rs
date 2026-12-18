@@ -126,14 +126,6 @@ fn walk_up(
 #[relationship_target(relationship = PopupOf, linked_spawn)]
 pub struct Popups(Vec<Entity>);
 
-impl std::ops::Deref for Popups {
-    type Target = [Entity];
-
-    fn deref(&self) -> &[Entity] {
-        &self.0
-    }
-}
-
 impl<'a> IntoIterator for &'a Popups {
     type Item = &'a Entity;
     type IntoIter = std::slice::Iter<'a, Entity>;
