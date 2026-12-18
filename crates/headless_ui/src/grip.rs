@@ -2,7 +2,8 @@
 //! [`PageSwipe`](crate::headless::PageSwipe)): the one finger its drag
 //! follows, and the controls each finger on it holds off.
 //!
-//! The rules:
+//! The rules (the decision record `follow-one-finger-per-drag-area`, in
+//! `docs/adr`, says why):
 //!
 //! - An area follows one finger at a time, as Android's and iOS's lists
 //!   and pages do. Another finger on it doesn't move it, and its lift
