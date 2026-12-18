@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: Hold back what others write
-description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled; a focus ring''s Outline, at the value the FocusRing resource gives), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, the HiddenFromScreenReaders mark and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value worked out from a source in the world, which held nodes follow as it changes) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, the kit''s own writes over a held value (another hold_back''s, a fade''s dimming) are marked as its own, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
+description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled; a focus ring''s Outline, at the value the FocusRing resource gives; the ActivateOnPress, held off, and TapToActivate, held on, of a control inside a scroll), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, the HiddenFromScreenReaders mark and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value worked out from a source in the world, which held nodes follow as it changes) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, the kit''s own writes over a held value (another hold_back''s, a fade''s dimming) are marked as its own, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
 tags: [architecture, input, focus]
 generated:
   by: arkouda/0.8.0
@@ -88,6 +88,15 @@ change (`extract_uinode_changes`, bevy_ui_render), so a hold that knows
 a write by its change tick would take the fade's dimming for the game's
 outline. Bevy's layout reads the outline too (`ui_layout_system`, the
 `ComputedNode`'s outline width and offset).
+
+A scroll was an eighth. A control given `ActivateOnPress` inside a
+`Scroll` must activate on a tap there, or a drag couldn't start on it,
+so `tap_inside_scrolls` took its `ActivateOnPress` off and put a
+`TapToActivate` on, once, as it was given one inside a scroll. Moved
+out of the scroll, the control never had either back: it tapped for
+good, with a tap the game never gave it. Moved into one, it kept
+activating on press, since only a control given `ActivateOnPress` was
+looked at, and every frame looked.
 
 A first cut kept a record per holder for the keys and for a value, and
 a shared record only for the lock. That needed three traits, three
@@ -245,6 +254,16 @@ as a public holder taken off by hand left the node locked for good.
   The holds run in `UiPhase::FocusRings` before the rings come and go,
   so that a ring let go of puts back the game's latest outline, and
   before layout, which reads it.
+- A control inside a scroll that would activate on press is held by
+  `scroll::TapsInScroll`: its `ActivateOnPress` off, and its
+  `TapToActivate` on. Inside a scroll is under one by `ChildOf`, which a
+  drag comes up through. It is held exactly while it is inside a scroll
+  and has `ActivateOnPress`, or would without the hold:
+  `tap_where_scrolled` applies that rule to a subtree whenever a control
+  is given `ActivateOnPress`, a node is given a parent or made a root,
+  or a `Scroll` is put on or taken off a node, at the next command
+  flush; and the walk is made only while some control would activate on
+  press. These are observers, not systems: no phase has a part in it.
 - Putting a tab of Bevy's `TabList` back on the keys marks the list's
   `SelectedTab` changed (`Holdable::put_back` of `TabIndex`): Bevy
   0.20.1's `update_tablist_derived_state` (bevy_ui_widgets, `tabs.rs`)
@@ -348,6 +367,12 @@ What this does not cover, held by a rule of its own:
   `Last` before it is drawn. A ring restyled while it shows is followed
   at once. Each frame looks at the change tick of each lit ring's
   outline, twice; nothing else.
+- A control that activates on press taps inside a scroll, however it
+  came there, and activates on press again once out of it, with the tap
+  it had, or none; what the game wrote to either meanwhile is its own
+  then. Every `ChildOf` and `Scroll` insert or removal runs one more
+  observer, which queues work only while a control in the world would
+  activate on press; that work walks the node's ancestors and subtree.
 - Screen readers meet only the page with the keys. During the first
   half of a slide, the page coming in is on show but not read; from half
   way, the page going away is on show but not read.

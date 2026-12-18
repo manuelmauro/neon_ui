@@ -4,8 +4,9 @@
 //!
 //! On a touch screen a drag that starts on a control must scroll, not
 //! press it. The kit's controls activate on a tap anyway (see
-//! [`TapToActivate`]); one given `ActivateOnPress` loses it inside a
-//! scroll, as a drag couldn't start on it. Once a drag passes [`DRAG_SLOP`] the scroll
+//! [`TapToActivate`]); one given `ActivateOnPress` taps instead while it is
+//! inside a scroll, as a drag couldn't start on it, and activates on press
+//! again once out of it. Once a drag passes [`DRAG_SLOP`] the scroll
 //! takes the gesture, and the control under the finger lets go without
 //! activating; a drag that goes sideways is left to a swipe around the
 //! scroll (a [`PageSwipe`](crate::headless::PageSwipe)). Dragged past its top or bottom, the scroll lights that
@@ -30,7 +31,7 @@ use bevy::{
 };
 
 use crate::{
-    hold::{self, Holder},
+    hold::{self, Constant, HeldAs, Holdable, Holder},
     interaction::TouchPress,
     overscroll::{Edge, Overscroll},
 };
@@ -166,6 +167,31 @@ fn scroll_range(node: &ComputedNode) -> f32 {
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct TapToActivate;
+
+/// A control inside a scroll that would activate on press: held to
+/// activate on a tap instead, so that a drag can start on it, by the rule
+/// of [`crate::hold`], for exactly as long as it is inside a scroll. Its
+/// `ActivateOnPress` and its `TapToActivate`, and what the game writes to
+/// them meanwhile, are its own once it is out.
+#[derive(Component, Debug, Default)]
+#[component(on_remove = hold::released::<Self>)]
+pub(crate) struct TapsInScroll;
+
+impl Holder for TapsInScroll {
+    type Holds = (ActivateOnPress, TapToActivate);
+}
+
+/// Whether a control activates on press: it doesn't, held in a scroll.
+impl Holdable for ActivateOnPress {
+    type Source = Constant;
+    const HELD: HeldAs<Self> = HeldAs::Off;
+}
+
+/// Whether a control activates on a tap: it does, held in a scroll.
+impl Holdable for TapToActivate {
+    type Source = Constant;
+    const HELD: HeldAs<Self> = HeldAs::On(TapToActivate);
+}
 
 /// A control a scroll or swipe took the gesture from: held locked
 /// (`InteractionDisabled`) until the drag ends, so the release doesn't
@@ -522,21 +548,74 @@ fn fling_step(speed: f32, seconds: f32) -> (f32, f32) {
     (moved, if after.abs() < STOP { 0.0 } else { after })
 }
 
-/// Makes controls given `ActivateOnPress` inside a scroll activate on a
-/// tap instead: a drag must be able to start on them.
-pub(crate) fn tap_inside_scrolls(
-    added: Query<Entity, Added<ActivateOnPress>>,
-    parents: Query<&ChildOf>,
-    scrolls: Query<(), With<Scroll>>,
+/// Has every control at or under `root` that would activate on press tap
+/// instead while it is inside a scroll, and let go of each that is not
+/// ([`TapsInScroll`]). Inside a scroll is under one by `ChildOf`, which
+/// the drag that must start on it comes up through.
+fn tap_where_scrolled(world: &mut World, root: Entity) {
+    if world.get_entity(root).is_err() {
+        return;
+    }
+    let above = std::iter::successors(world.get::<ChildOf>(root), |c| world.get::<ChildOf>(c.0));
+    let in_scroll = above
+        .map(ChildOf::parent)
+        .any(|e| world.entity(e).contains::<Scroll>());
+    let mut stack = vec![(root, in_scroll)];
+    let mut turned = Vec::new();
+    while let Some((entity, in_scroll)) = stack.pop() {
+        let node = world.entity(entity);
+        let taps = node.contains::<TapsInScroll>();
+        if (taps || node.contains::<ActivateOnPress>()) && taps != in_scroll {
+            turned.push((entity, in_scroll));
+        }
+        let below = in_scroll || node.contains::<Scroll>();
+        if let Some(children) = node.get::<Children>() {
+            stack.extend(children.iter().map(|child| (child, below)));
+        }
+    }
+    for (entity, in_scroll) in turned {
+        hold::holding::<TapsInScroll>(in_scroll)(world.entity_mut(entity));
+    }
+}
+
+/// Has a control given `ActivateOnPress` tap instead if it is inside a
+/// scroll, at the next command flush. One held already is held by the
+/// hold, which takes it off again.
+fn tap_on_press_in_scroll(
+    insert: On<Insert<ActivateOnPress>>,
+    held: Query<(), With<TapsInScroll>>,
     mut commands: Commands,
 ) {
-    for entity in &added {
-        if parents.iter_ancestors(entity).any(|e| scrolls.contains(e)) {
-            commands
-                .entity(entity)
-                .remove::<ActivateOnPress>()
-                .insert(TapToActivate);
-        }
+    let entity = insert.entity;
+    if !held.contains(entity) {
+        commands.queue(move |world: &mut World| tap_where_scrolled(world, entity));
+    }
+}
+
+/// Has the controls at or under a node given a parent or a scroll (`C`
+/// is [`ChildOf`] or [`Scroll`]) tap while inside a scroll, at the next
+/// command flush.
+fn tap_where_put<C: Component>(insert: On<Insert<C>>, on_press: OnPress, mut commands: Commands) {
+    tap_where_changed(insert.entity, &on_press, &mut commands);
+}
+
+/// Has the controls at or under a node made a root, or no longer a
+/// scroll (`C` is [`ChildOf`] or [`Scroll`]), activate on press once out
+/// of every scroll, at the next command flush.
+fn tap_where_taken<C: Component>(remove: On<Remove<C>>, on_press: OnPress, mut commands: Commands) {
+    tap_where_changed(remove.entity, &on_press, &mut commands);
+}
+
+/// Controls that would activate on press, held to a tap or not.
+type OnPress<'w, 's> = Query<'w, 's, (), Or<(With<ActivateOnPress>, With<TapsInScroll>)>>;
+
+/// Has the controls at or under `entity`, whose place among the scrolls
+/// may have changed, tap while inside a scroll and activate on press once
+/// out of it, at the next command flush. Only while some control would
+/// activate on press: otherwise there is nothing to walk.
+fn tap_where_changed(entity: Entity, on_press: &OnPress, commands: &mut Commands) {
+    if !on_press.is_empty() {
+        commands.queue(move |world: &mut World| tap_where_scrolled(world, entity));
     }
 }
 
@@ -606,10 +685,15 @@ impl Plugin for ScrollPlugin {
             .add_message::<PointerDragEnd>()
             .add_message::<PointerCancel>()
             .add_message::<TouchInput>()
+            .add_observer(tap_on_press_in_scroll)
+            .add_observer(tap_where_put::<ChildOf>)
+            .add_observer(tap_where_taken::<ChildOf>)
+            .add_observer(tap_where_put::<Scroll>)
+            .add_observer(tap_where_taken::<Scroll>)
             .add_systems(
                 PreUpdate,
                 (
-                    (tap_inside_scrolls, forget_lost_drags).in_set(UiPhase::Ready),
+                    forget_lost_drags.in_set(UiPhase::Ready),
                     // A touch that lands on a flinging scroll and lifts in
                     // one frame: the fling is caught, and the control it
                     // held off is let go, in that order, or the control
@@ -622,6 +706,7 @@ impl Plugin for ScrollPlugin {
             )
             .add_systems(Update, fling.in_set(UiPhase::Behaviour));
         hold::register::<HeldByScroll>(app);
+        hold::register::<TapsInScroll>(app);
     }
 }
 
@@ -833,6 +918,112 @@ mod tests {
         app.world_mut().entity_mut(button).insert(ActivateOnPress);
         app.update();
         assert!(!app.world().entity(button).contains::<ActivateOnPress>());
+    }
+
+    /// An empty scroll, and a game's own control beside it that activates
+    /// on press, with no tap of its own.
+    fn scroll_and_control_on_press(app: &mut App) -> (Entity, Entity) {
+        app.world_mut().commands().spawn_scene(bsn! { @Scroll });
+        app.update();
+        let scroll = app
+            .world_mut()
+            .query_filtered::<Entity, With<Scroll>>()
+            .single(app.world())
+            .unwrap();
+        let node = Node {
+            min_width: px(48),
+            min_height: px(48),
+            ..default()
+        };
+        let control = app.world_mut().spawn((node, Button, ActivateOnPress)).id();
+        app.update();
+        (scroll, control)
+    }
+
+    /// Whether `control` activates on press, and on a tap.
+    fn activates_on(app: &App, control: Entity) -> (bool, bool) {
+        let control = app.world().entity(control);
+        (
+            control.contains::<ActivateOnPress>(),
+            control.contains::<TapToActivate>(),
+        )
+    }
+
+    /// A control that activates on press, moved into a scroll, activates
+    /// on a tap there, so that a drag can start on it; moved out again, it
+    /// activates on press as before, with no tap of its own; and a kit's
+    /// control moved out beside it keeps the tap it had.
+    ///
+    /// Wrong answers: controls made to tap only as they are given
+    /// `ActivateOnPress` (ruled out by the one moved in: on a tap there),
+    /// and a scroll's tap left on a control after it (ruled out by the
+    /// press back, the tap gone, and the press that activates it at once
+    /// out of the scroll and not in it).
+    #[test]
+    fn a_control_on_press_has_it_back_once_out_of_its_scroll() {
+        let mut app = app();
+        let (scroll, control) = scroll_and_control_on_press(&mut app);
+        app.world_mut().commands().spawn_scene(bsn! {
+            @Scroll
+            Children [ @plain_button("OK") ]
+        });
+        ui_testkit::frames(&mut app, 2);
+        let kits = app
+            .world_mut()
+            .query_filtered::<Entity, (With<Button>, With<TapToActivate>)>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().entity_mut(control).insert(ChildOf(scroll));
+        app.update();
+        assert_eq!(activates_on(&app, control), (false, true), "in the scroll");
+        press(&mut app, control);
+        assert_eq!(activated(&app), 0, "not as the finger lands");
+        release(&mut app, control);
+        end_touch(&mut app, 1);
+        app.world_mut().entity_mut(control).remove::<ChildOf>();
+        app.world_mut().entity_mut(kits).remove::<ChildOf>();
+        app.update();
+        assert_eq!(activates_on(&app, control), (true, false), "out of it");
+        assert_eq!(activates_on(&app, kits), (false, true), "the kit's");
+        let before = activated(&app);
+        press(&mut app, control);
+        assert_eq!(activated(&app), before + 1, "as the finger lands");
+    }
+
+    /// What the game writes to a control's press and tap while a scroll
+    /// holds it to a tap is the control's once the scroll lets go, as the
+    /// scroll is taken off what it is in; made a scroll again, that holds
+    /// it to a tap again.
+    ///
+    /// Wrong answers: a control given back what it had as the scroll took
+    /// it (ruled out by the tap the game gave it meanwhile, kept after),
+    /// a press put on meanwhile left on (ruled out by the tap held), and a
+    /// scroll that lets go, or holds, only as the control moves (ruled out
+    /// by the press back as the scroll goes, and the tap as it comes).
+    #[test]
+    fn a_games_writes_to_a_control_in_a_scroll_are_its_own_after() {
+        let mut app = app();
+        let (scroll, control) = scroll_and_control_on_press(&mut app);
+        let inner = app
+            .world_mut()
+            .spawn((Node::default(), ChildOf(scroll)))
+            .id();
+        app.world_mut().entity_mut(control).insert(ChildOf(inner));
+        app.update();
+        let world = app.world_mut();
+        world.entity_mut(control).remove::<ActivateOnPress>();
+        world
+            .entity_mut(control)
+            .insert((ActivateOnPress, TapToActivate));
+        world.flush();
+        assert_eq!(activates_on(&app, control), (false, true), "held");
+        app.update();
+        app.world_mut().entity_mut(scroll).remove::<Scroll>();
+        app.update();
+        assert_eq!(activates_on(&app, control), (true, true), "let go");
+        app.world_mut().entity_mut(scroll).insert(Scroll);
+        app.update();
+        assert_eq!(activates_on(&app, control), (false, true), "a scroll again");
     }
 
     /// A tap too quick for picking to click still activates its control,
