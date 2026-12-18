@@ -11,7 +11,7 @@ use bevy::{
     picking::{
         Pickable,
         backend::HitData,
-        events::{Pointer, PointerCancel, PointerDrag, PointerDragEnd},
+        events::{Pointer, PointerCancel, PointerDrag, PointerDragEnd, PointerState},
         pointer::{Location, PointerButton, PointerId},
     },
     prelude::*,
@@ -103,6 +103,7 @@ fn pointer() -> Pointer {
 }
 
 fn move_by(app: &mut App, on: Entity, dx: f32) {
+    touching(app, 1, on);
     app.world_mut().trigger(PointerDrag {
         entity: on,
         pointer: pointer(),
@@ -141,6 +142,7 @@ fn lift(app: &mut App, on: Entity) {
         button: PointerButton::Primary,
         distance: Vec2::ZERO,
     };
+    up(app, 1);
     app.world_mut().trigger(end.clone());
     app.world_mut().write_message(end);
     app.update();
@@ -377,6 +379,7 @@ fn past_the_ends_it_resists_and_lights_the_edge() {
     assert!(committed(&app).is_empty());
 
     drag(&mut app, on, -300.0);
+    up(&mut app, 1);
     app.world_mut().trigger(PointerCancel {
         entity: on,
         pointer: pointer(),
@@ -618,6 +621,7 @@ fn touch(id: u64) -> Pointer {
 fn slide_with(app: &mut App, id: u64, on: Entity, dx: f32) {
     let moves = (dx.abs() / 4.0).round().max(1.0) as usize;
     for _ in 0..moves {
+        touching(app, id, on);
         app.world_mut().trigger(PointerDrag {
             entity: on,
             pointer: touch(id),
@@ -636,6 +640,7 @@ fn lift_with(app: &mut App, id: u64, on: Entity) {
         button: PointerButton::Primary,
         distance: Vec2::ZERO,
     };
+    up(app, id);
     app.world_mut().trigger(end.clone());
     app.world_mut().write_message(end);
     app.update();
@@ -643,20 +648,33 @@ fn lift_with(app: &mut App, id: u64, on: Entity) {
 
 /// Picking has touch `id` down on `on`, as from its press to its lift.
 fn down(app: &mut App, id: u64, on: Entity) {
-    use bevy::picking::events::PointerState;
-    let location = touch(id).location();
+    let location = touch(id).location().clone();
     let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
     app.world_mut()
-        .get_resource_or_init::<PointerState>()
+        .resource_mut::<PointerState>()
         .get_mut(PointerId::Touch(id), PointerButton::Primary)
         .pressing
         .insert(on, (location, bevy::platform::time::Instant::now(), hit));
 }
 
-/// Picking no longer has touch `id` down.
+/// Picking has touch `id` down, as it has for any drag: on `on`, unless
+/// it is down on something already.
+fn touching(app: &mut App, id: u64, on: Entity) {
+    let pressing = app
+        .world()
+        .resource::<PointerState>()
+        .get(PointerId::Touch(id), PointerButton::Primary)
+        .is_some_and(|buttons| !buttons.pressing.is_empty());
+    if !pressing {
+        down(app, id, on);
+    }
+}
+
+/// Picking no longer has touch `id` down: as it has once it sends the
+/// touch's drag end or cancel.
 fn up(app: &mut App, id: u64) {
     app.world_mut()
-        .resource_mut::<bevy::picking::events::PointerState>()
+        .resource_mut::<PointerState>()
         .clear(PointerId::Touch(id));
 }
 

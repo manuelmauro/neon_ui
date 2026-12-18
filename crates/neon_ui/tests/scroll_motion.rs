@@ -155,6 +155,7 @@ fn trace(
                     hit: hit(),
                     count: 1,
                 };
+                support::touching(app, button);
                 app.world_mut().trigger(press.clone());
                 app.world_mut().write_message(press);
                 record(app, "press".to_owned(), &mut rows);
@@ -166,6 +167,7 @@ fn trace(
                     button: PointerButton::Primary,
                     hit: hit(),
                 };
+                support::lifted(app);
                 app.world_mut().trigger(release.clone());
                 app.world_mut().write_message(release);
                 record(app, "release".to_owned(), &mut rows);

@@ -24,7 +24,7 @@ use bevy::{
     },
     picking::{
         Pickable,
-        events::{PointerCancel, PointerDrag, PointerDragEnd},
+        events::{PointerCancel, PointerDrag, PointerDragEnd, PointerState},
         pointer::{Location, PointerButton, PointerId},
     },
     prelude::*,
@@ -236,8 +236,32 @@ pub fn pointer() -> Pointer {
     Pointer::new(PointerId::Touch(1), location)
 }
 
+/// Picking has the touch down, as it has for any drag: on `entity`,
+/// unless it is down on something already.
+pub fn touching(app: &mut App, entity: Entity) {
+    let location = pointer().location().clone();
+    let hit = bevy::picking::backend::HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
+    let mut state = app.world_mut().resource_mut::<PointerState>();
+    let buttons = state.get_mut(PointerId::Touch(1), PointerButton::Primary);
+    if buttons.pressing.is_empty() {
+        buttons.pressing.insert(
+            entity,
+            (location, bevy::platform::time::Instant::now(), hit),
+        );
+    }
+}
+
+/// Picking has the touch up, as it has once it sends its drag's end or
+/// its cancel.
+pub fn lifted(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<PointerState>()
+        .clear(PointerId::Touch(1));
+}
+
 /// Triggers a drag by `delta` on `entity`, as picking would.
 pub fn drag(app: &mut App, entity: Entity, delta: Vec2) {
+    touching(app, entity);
     app.world_mut().trigger(PointerDrag {
         entity,
         pointer: pointer(),
@@ -256,6 +280,7 @@ pub fn end_drag(app: &mut App, entity: Entity) {
         button: PointerButton::Primary,
         distance: Vec2::ZERO,
     };
+    lifted(app);
     app.world_mut().trigger(end.clone());
     app.world_mut().write_message(end);
 }
@@ -268,6 +293,7 @@ pub fn cancel(app: &mut App, entity: Entity) {
         pointer: pointer(),
         hit,
     };
+    lifted(app);
     app.world_mut().trigger(cancel.clone());
     app.world_mut().write_message(cancel);
 }

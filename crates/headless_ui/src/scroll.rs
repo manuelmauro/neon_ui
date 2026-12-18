@@ -278,7 +278,7 @@ fn drag_scroll(
         &ComputedNode,
     )>,
     (parents, controls): (Query<&ChildOf>, Controls),
-    (ui_scale, time, pointers): (Res<UiScale>, Res<Time<Real>>, Option<Res<PointerState>>),
+    (ui_scale, time, pointers): (Res<UiScale>, Res<Time<Real>>, Res<PointerState>),
     mut commands: Commands,
 ) {
     let Ok((mut state, mut position, mut overscroll, node)) = scrolls.get_mut(drag.entity) else {
@@ -318,12 +318,9 @@ fn drag_scroll(
         {
             state.grip.hold(finger, control, &mut commands);
         }
-        state.grip.hold_all_inside(
-            drag.entity,
-            pointers.as_deref(),
-            (&parents, &controls),
-            &mut commands,
-        );
+        state
+            .grip
+            .hold_all_inside(drag.entity, &pointers, (&parents, &controls), &mut commands);
     }
     // An inner scroll takes the drag; outer ones don't move with it.
     drag.propagate(false);
@@ -648,6 +645,9 @@ impl Plugin for ScrollPlugin {
             .add_message::<PointerDragEnd>()
             .add_message::<PointerCancel>()
             .add_message::<TouchInput>()
+            // Picking's `InteractionPlugin` keeps it; a game without it
+            // has no fingers down.
+            .init_resource::<PointerState>()
             .add_systems(PreUpdate, tap_inside_scrolls)
             // With this frame's touches, and before picking sends this
             // frame's drags (from its `Hover` set), which record their
@@ -970,6 +970,12 @@ mod tests {
     }
 
     fn drag_with(app: &mut App, pointer: bevy::picking::events::Pointer, on: Entity, delta: Vec2) {
+        pressing(
+            app,
+            pointer.id,
+            bevy::picking::pointer::PointerButton::Primary,
+            on,
+        );
         app.world_mut().trigger(PointerDrag {
             entity: on,
             pointer,
@@ -980,6 +986,26 @@ mod tests {
         app.update();
     }
 
+    /// Picking has `pointer`'s `button` down, as it has for any drag: on
+    /// `on`, unless it is down on something already.
+    fn pressing(
+        app: &mut App,
+        pointer: PointerId,
+        button: bevy::picking::pointer::PointerButton,
+        on: Entity,
+    ) {
+        let location = self::pointer(pointer).location().clone();
+        let mut state = app
+            .world_mut()
+            .resource_mut::<bevy::picking::events::PointerState>();
+        let buttons = state.get_mut(pointer, button);
+        if buttons.pressing.is_empty() {
+            buttons
+                .pressing
+                .insert(on, (location, bevy::platform::time::Instant::now(), hit()));
+        }
+    }
+
     fn drag_by(app: &mut App, on: Entity, delta: Vec2) {
         drag_with(app, touch(), on, delta);
     }
@@ -988,12 +1014,55 @@ mod tests {
         drag_by(app, on, Vec2::new(0.0, dy));
     }
 
+    /// What picking's `PointerState` makes of a pointer event it sends:
+    /// a press puts the finger down on what it pressed, and a release, a
+    /// drag's end or a cancel lifts it, as `pointer_events` does in the
+    /// frame it sends them.
+    trait Picked {
+        fn picked(&self, state: &mut bevy::picking::events::PointerState);
+    }
+
+    impl Picked for PointerPress {
+        fn picked(&self, state: &mut bevy::picking::events::PointerState) {
+            let location = self.pointer.location().clone();
+            state
+                .get_mut(self.pointer.id, self.button)
+                .pressing
+                .entry(self.entity)
+                .or_insert((location, bevy::platform::time::Instant::now(), hit()));
+        }
+    }
+
+    impl Picked for PointerRelease {
+        fn picked(&self, state: &mut bevy::picking::events::PointerState) {
+            state.get_mut(self.pointer.id, self.button).clear();
+        }
+    }
+
+    impl Picked for PointerDragEnd {
+        fn picked(&self, state: &mut bevy::picking::events::PointerState) {
+            state.get_mut(self.pointer.id, self.button).clear();
+        }
+    }
+
+    impl Picked for PointerCancel {
+        fn picked(&self, state: &mut bevy::picking::events::PointerState) {
+            state.clear(self.pointer.id);
+        }
+    }
+
+    impl Picked for PointerClick {
+        fn picked(&self, _: &mut bevy::picking::events::PointerState) {}
+    }
+
     /// Sends a pointer event as picking does: triggered, to bubble up from
-    /// its target, and written as a message.
+    /// its target, and written as a message, with picking's state of the
+    /// pointer as it leaves it.
     fn pick<E>(app: &mut App, event: E)
     where
-        E: Message + Clone + for<'a> bevy::ecs::event::Event<Trigger<'a>: Default>,
+        E: Message + Clone + Picked + for<'a> bevy::ecs::event::Event<Trigger<'a>: Default>,
     {
+        event.picked(&mut app.world_mut().resource_mut());
         app.world_mut().trigger(event.clone());
         app.world_mut().write_message(event);
         app.update();
@@ -1487,6 +1556,8 @@ mod tests {
         let mut app = picking_app();
         let (scroll, button) = scroll(&mut app);
         drag_by(&mut app, button, Vec2::new(30.0, 0.0));
+        // Down, as picking has a finger it sends drags of.
+        down(&mut app, PointerId::Touch(2), button);
         app.world_mut()
             .resource_mut::<PickedDrags>()
             .0
@@ -1514,6 +1585,11 @@ mod tests {
         let mut app = picking_app();
         let (_, pager, button) = paged(&mut app);
         lose_a_swipe(&mut app, button, 60.0);
+        // Touch 1 is gone: picking has it up, as it has a touch the
+        // platform cancelled. Touch 2 is down, as picking has a finger it
+        // sends drags of.
+        up(&mut app, PointerId::Touch(1));
+        down(&mut app, PointerId::Touch(2), button);
         app.world_mut()
             .resource_mut::<PickedDrags>()
             .0
@@ -2441,6 +2517,7 @@ mod tests {
         on: Entity,
         delta: Vec2,
     ) {
+        pressing(app, pointer.id, button, on);
         app.world_mut().trigger(PointerDrag {
             entity: on,
             pointer,

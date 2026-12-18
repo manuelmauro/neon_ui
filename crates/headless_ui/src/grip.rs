@@ -104,7 +104,7 @@ impl Grip {
     pub fn hold_all_inside(
         &mut self,
         area: Entity,
-        state: Option<&PointerState>,
+        state: &PointerState,
         (parents, controls): (&Query<&ChildOf>, &Controls),
         commands: &mut Commands,
     ) {
@@ -159,9 +159,7 @@ pub(crate) struct Fingers<'w, 's> {
     releases: MessageReader<'w, 's, PointerRelease>,
     ends: MessageReader<'w, 's, PointerDragEnd>,
     cancels: MessageReader<'w, 's, PointerCancel>,
-    /// Absent where picking doesn't run (as in the kit's own tests):
-    /// there, only the events say what a finger does.
-    state: Option<Res<'w, PointerState>>,
+    state: Res<'w, PointerState>,
     pub parents: Query<'w, 's, &'static ChildOf>,
     pub controls: Controls<'w, 's>,
 }
@@ -200,19 +198,16 @@ impl Fingers<'_, '_> {
 
     /// Whether picking still has `finger` down, as far as it knows: picking
     /// forgets a finger as it lifts or is cancelled, whether or not the
-    /// event reached anything. Without picking's state, the events alone
-    /// tell, and every finger is down until they say otherwise.
+    /// event reached anything.
     pub fn down(&self, finger: Finger) -> bool {
-        self.state.as_ref().is_none_or(|state| {
-            state
-                .get(finger.pointer, finger.button)
-                .is_some_and(|buttons| !buttons.pressing.is_empty())
-        })
+        self.state
+            .get(finger.pointer, finger.button)
+            .is_some_and(|buttons| !buttons.pressing.is_empty())
     }
 
     /// The fingers picking has down on something inside `area`.
     pub fn down_inside(&self, area: Entity) -> Vec<(Finger, Entity)> {
-        down_inside(self.state.as_deref(), area, &self.parents)
+        down_inside(&self.state, area, &self.parents)
     }
 
     /// The finger to carry a drag on `area` on as its finger lifts:
@@ -244,13 +239,10 @@ impl Fingers<'_, '_> {
 /// The fingers `state` has down on something inside `area`, and that
 /// thing, the earliest pressed first.
 pub(crate) fn down_inside(
-    state: Option<&PointerState>,
+    state: &PointerState,
     area: Entity,
     parents: &Query<&ChildOf>,
 ) -> Vec<(Finger, Entity)> {
-    let Some(state) = state else {
-        return Vec::new();
-    };
     let mut down: Vec<_> = state
         .pointer_buttons
         .iter()

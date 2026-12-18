@@ -344,7 +344,7 @@ pub(super) fn swipe_pages(
     mut drag: On<PointerDrag>,
     mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
     (children, pagers, carousels): (Query<&Children>, Query<&Pager>, Query<(), With<Carousel>>),
-    (parents, controls, pointers): (Query<&ChildOf>, Controls, Option<Res<PointerState>>),
+    (parents, controls, pointers): (Query<&ChildOf>, Controls, Res<PointerState>),
     (ui_scale, time, reduced): (Res<UiScale>, Res<Time>, Res<ReducedMotion>),
     mut commands: Commands,
 ) {
@@ -381,12 +381,9 @@ pub(super) fn swipe_pages(
             if let Some(control) = control_of(drag.original_event_target(), &parents, &controls) {
                 swipe.grip.hold(finger, control, &mut commands);
             }
-            swipe.grip.hold_all_inside(
-                area,
-                pointers.as_deref(),
-                (&parents, &controls),
-                &mut commands,
-            );
+            swipe
+                .grip
+                .hold_all_inside(area, &pointers, (&parents, &controls), &mut commands);
         }
     }
     if swipe.sideways == Some(true) {
