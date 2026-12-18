@@ -368,23 +368,31 @@ fn a_glow_stays_on_its_edge_as_its_area_scrolls() {
 }
 
 /// A glow lights what the area shows its content in, inside its border:
-/// with a 4 dp border and 6 dp of padding, the top glow is (34, 54) to
-/// (226, 86) in dp, (68, 108) to (452, 172) in physical pixels.
+/// with a 4 dp border and 6 dp of padding, that is (34, 54) to (226, 166)
+/// in dp, (68, 108) to (452, 332) in physical pixels, and each glow lies
+/// along its edge of it.
 ///
 /// Wrong answers: a glow over the border, which the area's own clip cuts
-/// off when it scrolls, and one inside the padding, short of the edge.
+/// off when it scrolls; and one inside the padding, short of the edge, as
+/// a glow left where the area's content starts is.
 #[test]
 fn a_glow_lights_the_inside_of_its_areas_border() {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
-    let node = Node {
-        border: UiRect::all(px(4)),
-        padding: UiRect::all(px(6)),
-        ..area_node(200.0, 120.0)
-    };
-    spawn_area(&mut app, Edge::Top, node);
-    app.update();
-
-    assert_eq!(glows(&mut app), [Rect::new(68.0, 108.0, 452.0, 172.0)]);
+    for (edge, on_screen) in [
+        (Edge::Left, Rect::new(68.0, 108.0, 132.0, 332.0)),
+        (Edge::Top, Rect::new(68.0, 108.0, 452.0, 172.0)),
+        (Edge::Right, Rect::new(388.0, 108.0, 452.0, 332.0)),
+        (Edge::Bottom, Rect::new(68.0, 268.0, 452.0, 332.0)),
+    ] {
+        let mut app = support::layout_app(400, 300, NeonUiPlugin);
+        let node = Node {
+            border: UiRect::all(px(4)),
+            padding: UiRect::all(px(6)),
+            ..area_node(200.0, 120.0)
+        };
+        spawn_area(&mut app, edge, node);
+        app.update();
+        assert_eq!(glows(&mut app), [on_screen], "{edge:?}");
+    }
 }
 
 /// Steady and lit, a glow is left alone: nothing about it is laid out again
