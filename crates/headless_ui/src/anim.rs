@@ -762,7 +762,7 @@ mod tests {
     }
 
     /// A node moved under a fading node late in a frame, in `PostUpdate`,
-    /// is as faint as the node in that frame.
+    /// is as faint as the node in that frame, and takes no pointer.
     ///
     /// Wrong answer: looking for nodes moved under a fade before the last
     /// system that moves them. Ruled out by: the move made after `Update`.
@@ -786,6 +786,7 @@ mod tests {
         let faint = alpha(&app, root);
         assert!(faint < 1.0, "fading: {faint}");
         assert_eq!(alpha(&app, moved), faint);
+        assert_eq!(app.world().get::<Pickable>(moved), Some(&Pickable::IGNORE));
     }
 
     /// A colour written under a fade late in a frame, as a kit's look or a
