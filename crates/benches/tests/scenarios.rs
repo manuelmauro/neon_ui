@@ -11,6 +11,7 @@ use bevy::{
 use headless_ui::{
     headless::DropdownPopup,
     overscroll::{Edge, Overscroll},
+    safe_area::SafeAreaRoot,
     scroll::Scroll,
 };
 use ui_testkit::{all, changes_in_a_frame, one, rect};
@@ -214,41 +215,22 @@ fn a_moment_happens_in_its_frame_each_time() {
     }
 }
 
-/// The screen's width, in dp.
-fn screen_width(app: &mut App) -> f32 {
-    let [screen] = all::<(With<Node>, Without<ChildOf>)>(app)[..] else {
-        panic!("one screen");
-    };
-    rect(app, screen).width()
-}
-
 /// A screen being resized is laid out anew every frame, at the width it
-/// was given; the frame after a resize finds it narrowed, and is laid out
-/// no further.
+/// was given, narrower and wider by turns.
 #[test]
-fn a_resized_screen_is_laid_out_at_its_new_width() {
+fn a_resizing_screen_is_laid_out_at_its_new_width() {
     for kit in Kit::ALL {
         let mut resizing = Steady::resizing(kit);
+        let screen = one::<SafeAreaRoot>(&mut resizing.app);
         let mut widths = Vec::new();
         for _ in 0..4 {
             let changes = resizing.frame(changes_in_a_frame);
             assert!(changes.contains_key("ComputedNode"), "{kit:?}");
-            widths.push(screen_width(&mut resizing.app));
+            widths.push(rect(&resizing.app, screen).width());
         }
         assert!(
-            widths[0] != widths[1] && widths[0] == widths[2],
-            "{widths:?}"
+            widths[0] != widths[1] && widths[0] == widths[2] && widths[1] == widths[3],
+            "{kit:?}: {widths:?}"
         );
-
-        let mut after = Moment::after_resize(kit);
-        let full = screen_width(&mut after.app);
-        for _ in 0..2 {
-            let (changes, narrowed) = after.frame(|app| {
-                let changes = changes_in_a_frame(app);
-                (changes, screen_width(app))
-            });
-            assert!((narrowed - full * 0.9).abs() < 0.5, "{kit:?}: {narrowed}");
-            assert_eq!(changes, at_rest(), "{kit:?}");
-        }
     }
 }

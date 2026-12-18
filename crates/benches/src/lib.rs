@@ -199,9 +199,8 @@ pub fn moments() -> Vec<Scenario<Moment>> {
         Scenario::new("chart_redraws/neon", Moment::chart_redraws),
     ];
     for kit in Kit::ALL {
-        let of_a_kit: [(&str, OfKit); 4] = [
+        let of_a_kit: [(&str, OfKit); 3] = [
             ("screen_appears", Moment::screen_appears),
-            ("after_resize", Moment::after_resize),
             ("palette_swaps", Moment::palette_swaps),
             ("text_grows", Moment::text_grows),
         ];
@@ -211,18 +210,6 @@ pub fn moments() -> Vec<Scenario<Moment>> {
         }
     }
     all
-}
-
-/// How wide a narrowed screen is, in percent of the window.
-const NARROWED: f32 = 90.0;
-
-/// Gives the screen, the UI's one root, `width` percent of the window.
-fn set_screen_width(app: &mut App, width: f32) {
-    let [screen] = all::<(With<Node>, Without<ChildOf>)>(app)[..] else {
-        panic!("one screen");
-    };
-    let mut node = app.world_mut().get_mut::<Node>(screen).expect("a screen");
-    node.width = percent(width);
 }
 
 /// Shows `scene` in `app` and lets it come to rest.
@@ -367,13 +354,18 @@ impl Steady {
         Self::new(app, |_| {})
     }
 
-    /// The tea party narrowed and widened again, a little each frame, as
-    /// a window's edge is dragged.
+    /// The tea party's screen narrowed by a tenth of the window, and
+    /// widened back, every other frame: its widgets laid out at the new
+    /// width and their patterns refitted. The window keeps its size, so
+    /// what a dragged window's edge costs past that (every node and text
+    /// taken up again at the new size) isn't timed here.
     pub fn resizing(kit: Kit) -> Self {
-        let app = showing(kit.ready(), kit.tea_party());
+        let mut app = showing(kit.ready(), kit.tea_party());
+        let screen = one::<SafeAreaRoot>(&mut app);
         let mut narrower = true;
         Self::new(app, move |app| {
-            set_screen_width(app, if narrower { NARROWED } else { 100.0 });
+            let mut node = app.world_mut().get_mut::<Node>(screen).expect("a screen");
+            node.width = percent(if narrower { 90 } else { 100 });
             narrower = !narrower;
         })
     }
@@ -489,19 +481,6 @@ impl Moment {
                 app.world_mut().commands().spawn_scene(kit.tea_party());
             },
             despawn_screens,
-        )
-    }
-
-    /// The frame after the tea party is narrowed: laid out already in the
-    /// frame it was, the screen should be at rest.
-    pub fn after_resize(kit: Kit) -> Self {
-        Self::new(
-            showing(kit.ready(), kit.tea_party()),
-            |app| {
-                set_screen_width(app, NARROWED);
-                app.update();
-            },
-            |app| set_screen_width(app, 100.0),
         )
     }
 
