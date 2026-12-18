@@ -22,6 +22,13 @@ use crate::schedule::UiPhase;
 /// parent, and it is under that parent for the kit as well, its owner
 /// only despawning it.
 ///
+/// A popup's camera is its owner's, as a child's is its parent's: a root
+/// popup's `UiTargetCamera` is the kit's, kept to the camera worked out
+/// for its owner, and one the game puts on it is overwritten. To draw a
+/// popup with another camera, draw its owner with it. Bevy reads a
+/// `UiTargetCamera` only on a root, so a popup given a parent is drawn by
+/// that parent's camera, and the kit leaves its `UiTargetCamera` alone.
+///
 /// Bevy's visibility doesn't reach a popup that is a root from its owner:
 /// what spawns one closes or hides it while its owner is hidden, as a
 /// [`Dropdown`](crate::headless::Dropdown) closes.
