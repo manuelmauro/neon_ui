@@ -3575,5 +3575,71 @@ mod tests {
             assert_eq!(page(&app, pager), 2);
             assert_eq!(activated(&app), 0);
         }
+
+        /// The drag is handed to the finger left that landed first.
+        ///
+        /// Wrong-answer: the latest to land, or the lowest id.
+        /// Ruled-out-by: finger 3, landed a frame before finger 2, carrying
+        /// the drag on, its 5 dp scrolling and finger 2's not.
+        #[test]
+        fn the_finger_that_landed_first_takes_over() {
+            let mut app = app();
+            let (scroll, a, b) = two_buttons(&mut app);
+            let (f1, f2, f3) = (finger(1), finger(2), finger(3));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2, f3]);
+            fingers.frame(&mut app, &[(f1, Down(a))]);
+            fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            fingers.frame(&mut app, &[(f3, Down(b))]);
+            fingers.frame(&mut app, &[(f2, Down(b))]);
+            fingers.frame(&mut app, &[(f1, Up)]);
+            fingers.frame(&mut app, &[(f2, dy(-5.0))]);
+            assert_eq!(scrolled(&app, scroll), 20.0, "not finger 2");
+            fingers.frame(&mut app, &[(f3, dy(-5.0))]);
+            assert_eq!(scrolled(&app, scroll), 25.0, "finger 3");
+        }
+
+        /// Of two fingers that landed in one frame (picking stamps every
+        /// press of a frame alike), the drag is handed to the same one
+        /// whatever the order they came in: the lower id.
+        ///
+        /// Wrong-answer: the first found in picking's map of fingers, an
+        /// order of hashing.
+        /// Ruled-out-by: finger 2 carrying the drag on, its 5 dp
+        /// scrolling and finger 3's not, with 3 and 2 landing in either
+        /// order, and with ids that hash either side of each other.
+        #[test]
+        fn fingers_landing_together_take_over_in_a_fixed_order() {
+            for (low, high) in [(2, 3), (5, 4), (9, 17), (40, 33)] {
+                for swapped in [false, true] {
+                    let mut app = app();
+                    let (scroll, a, b) = two_buttons(&mut app);
+                    let (f1, lo, hi) = (finger(1), finger(low.min(high)), finger(low.max(high)));
+                    let mut fingers = Fingers::new(&mut app, &[f1, lo, hi]);
+                    fingers.frame(&mut app, &[(f1, Down(a))]);
+                    fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+                    let landing = if swapped {
+                        [(hi, Down(b)), (lo, Down(b))]
+                    } else {
+                        [(lo, Down(b)), (hi, Down(b))]
+                    };
+                    fingers.frame(&mut app, &landing);
+                    fingers.frame(&mut app, &[(f1, Up)]);
+                    fingers.frame(&mut app, &[(hi, dy(-5.0))]);
+                    assert_eq!(
+                        scrolled(&app, scroll),
+                        20.0,
+                        "{low}, {high}: not {}",
+                        low.max(high)
+                    );
+                    fingers.frame(&mut app, &[(lo, dy(-5.0))]);
+                    assert_eq!(
+                        scrolled(&app, scroll),
+                        25.0,
+                        "{low}, {high}: {}",
+                        low.min(high)
+                    );
+                }
+            }
+        }
     }
 }

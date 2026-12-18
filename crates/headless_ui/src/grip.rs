@@ -81,6 +81,23 @@ impl Finger {
     pub(crate) fn new(pointer: PointerId, button: PointerButton) -> Finger {
         Finger { pointer, button }
     }
+
+    /// An order of fingers pressed at the same instant, as picking stamps
+    /// every press of a frame alike: touches, then the mouse, then custom
+    /// pointers, each by id, then by button.
+    fn rank(&self) -> (u8, u128, u8) {
+        let (kind, id) = match self.pointer {
+            PointerId::Touch(id) => (0, u128::from(id)),
+            PointerId::Mouse => (1, 0),
+            PointerId::Custom(id) => (2, id.as_u128()),
+        };
+        let button = match self.button {
+            PointerButton::Primary => 0,
+            PointerButton::Secondary => 1,
+            PointerButton::Middle => 2,
+        };
+        (kind, id, button)
+    }
 }
 
 /// Who is on an area's drag.
@@ -251,7 +268,8 @@ impl FingersDown<'_, '_> {
     }
 
     /// The fingers picking has down on something inside `area`, and that
-    /// thing: the earliest pressed first.
+    /// thing: the earliest pressed first, those pressed at one instant in
+    /// a fixed order (see [`Finger::rank`]).
     pub fn down_inside(&self, area: Entity) -> Vec<(Finger, Entity)> {
         let mut down: Vec<_> =
             self.state
@@ -264,7 +282,7 @@ impl FingersDown<'_, '_> {
                 })
                 .filter(|&(_, _, target)| path(target, &self.parents).any(|e| e == area))
                 .collect();
-        down.sort_by_key(|&(at, _, _)| at);
+        down.sort_by_key(|&(at, finger, _)| (at, finger.rank()));
         down.into_iter()
             .map(|(_, finger, target)| (finger, target))
             .collect()
