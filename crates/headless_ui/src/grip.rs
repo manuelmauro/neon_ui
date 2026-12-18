@@ -376,10 +376,31 @@ pub(crate) fn taken_around(
     parents.iter_ancestors(area).any(|e| gesture(e).is_some())
 }
 
-/// Whether an area of `taken` other than `area` has the gesture under
-/// `finger`: `area` can't hand its drag to it.
-pub(crate) fn taken_elsewhere(taken: &[(Entity, Finger)], area: Entity, finger: Finger) -> bool {
-    taken
-        .iter()
-        .any(|&(other, under)| other != area && under == finger)
+/// The finger each area has the gesture under, kept as lifts change it
+/// within a frame: an area can't hand its drag to one another area has.
+pub(crate) struct Taken(Vec<(Entity, Finger)>);
+
+impl Taken {
+    /// Of `areas`, each with the finger it has the gesture under, if any.
+    pub fn new(areas: impl IntoIterator<Item = (Entity, Option<Finger>)>) -> Taken {
+        Taken(
+            areas
+                .into_iter()
+                .filter_map(|(area, finger)| Some((area, finger?)))
+                .collect(),
+        )
+    }
+
+    /// Whether an area other than `area` has the gesture under `finger`.
+    pub fn elsewhere(&self, area: Entity, finger: Finger) -> bool {
+        self.0
+            .iter()
+            .any(|&(other, under)| other != area && under == finger)
+    }
+
+    /// `area` has the gesture under `finger` now, if any.
+    pub fn set(&mut self, area: Entity, finger: Option<Finger>) {
+        self.0.retain(|&(other, _)| other != area);
+        self.0.extend(finger.map(|finger| (area, finger)));
+    }
 }

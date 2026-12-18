@@ -10,9 +10,7 @@ use bevy::{
 
 use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
-    grip::{
-        End, Finger, Fingers, FingersDown, Grip, Lift, Off, path, taken_around, taken_elsewhere,
-    },
+    grip::{End, Finger, Fingers, FingersDown, Grip, Lift, Off, Taken, path, taken_around},
     overscroll::{Edge, Overscroll},
     scroll::{DRAG_SLOP, ScrollDrag, claim, claim_all_inside},
 };
@@ -461,15 +459,16 @@ pub(crate) fn forget_lost_swipes(
         return;
     };
     let lost = |finger: Finger| crate::scroll::touch_lost(finger.pointer, &touches);
-    let mut taken: Vec<_> = swipes
-        .iter()
-        .filter_map(|(area, swipe, _)| Some((area, swipe.gesture()?)))
-        .chain(
-            scrolls
-                .iter()
-                .filter_map(|(area, state)| Some((area, state.gesture()?))),
-        )
-        .collect();
+    let mut taken = Taken::new(
+        swipes
+            .iter()
+            .map(|(area, swipe, ..)| (area, swipe.gesture()))
+            .chain(
+                scrolls
+                    .iter()
+                    .map(|(area, state, ..)| (area, state.gesture())),
+            ),
+    );
     for (area, mut swipe, mut overscroll) in &mut swipes {
         let gone: Vec<_> = swipe
             .grip
@@ -478,7 +477,7 @@ pub(crate) fn forget_lost_swipes(
             .filter(|&f| lost(f))
             .collect();
         for finger in gone {
-            let next = || down.next_inside(area, |f| lost(f) || taken_elsewhere(&taken, area, f));
+            let next = || down.next_inside(area, |f| lost(f) || taken.elsewhere(area, f));
             let lift = Lift {
                 finger,
                 end: End::Cancelled,
@@ -486,8 +485,7 @@ pub(crate) fn forget_lost_swipes(
             if let Some(ended) = lift_off((&mut swipe, &mut overscroll), lift, next) {
                 lost_swipes.0.push((area, ended));
             }
-            taken.retain(|&(other, _)| other != area);
-            taken.extend(swipe.gesture().map(|finger| (area, finger)));
+            taken.set(area, swipe.gesture());
         }
     }
 }
@@ -535,16 +533,16 @@ pub(crate) fn end_swipes(
         }
     }
     let lifts = fingers.lifts();
-    // The fingers each area has the gesture under, kept as lifts change.
-    let mut taken: Vec<_> = swipes
-        .iter()
-        .filter_map(|(area, swipe, ..)| Some((area, swipe.gesture()?)))
-        .chain(
-            scrolls
-                .iter()
-                .filter_map(|(area, state)| Some((area, state.gesture()?))),
-        )
-        .collect();
+    let mut taken = Taken::new(
+        swipes
+            .iter()
+            .map(|(area, swipe, ..)| (area, swipe.gesture()))
+            .chain(
+                scrolls
+                    .iter()
+                    .map(|(area, state, ..)| (area, state.gesture())),
+            ),
+    );
     // Those lost this frame end as cancelled ones.
     let mut ended: Vec<_> = lost
         .0
@@ -560,16 +558,11 @@ pub(crate) fn end_swipes(
     for (area, mut swipe, mut overscroll, threshold) in &mut swipes {
         // Only an area a lift concerns is written.
         for lift in fingers.off(&swipe.grip, &lifts) {
-            let next = || {
-                fingers
-                    .down
-                    .next_inside(area, |f| taken_elsewhere(&taken, area, f))
-            };
+            let next = || fingers.down.next_inside(area, |f| taken.elsewhere(area, f));
             if let Some(swiped) = lift_off((&mut swipe, &mut overscroll), lift, next) {
                 ended.push((area, swiped, lift.end == End::Lifted, threshold.copied()));
             }
-            taken.retain(|&(other, _)| other != area);
-            taken.extend(swipe.gesture().map(|finger| (area, finger)));
+            taken.set(area, swipe.gesture());
         }
     }
     for (area, ended, may_turn, threshold) in ended {

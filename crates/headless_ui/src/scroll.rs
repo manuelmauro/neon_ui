@@ -38,9 +38,7 @@ use bevy::{
 };
 
 use crate::{
-    grip::{
-        End, Finger, Fingers, FingersDown, Grip, Lift, Off, path, taken_around, taken_elsewhere,
-    },
+    grip::{End, Finger, Fingers, FingersDown, Grip, Lift, Off, Taken, path, taken_around},
     headless::PageSwipe,
     interaction::TouchPress,
     overscroll::{Edge, Overscroll},
@@ -399,28 +397,23 @@ pub(crate) fn follow_fingers(
     }
     let now = time.elapsed_secs_f64();
     let lifts = fingers.lifts();
-    // The fingers each area has the gesture under, kept as lifts change.
-    let mut taken: Vec<_> = scrolls
-        .iter()
-        .filter_map(|(area, state, _)| Some((area, state.gesture()?)))
-        .chain(
-            swipes
-                .iter()
-                .filter_map(|(area, swipe)| Some((area, swipe.gesture()?))),
-        )
-        .collect();
+    let mut taken = Taken::new(
+        scrolls
+            .iter()
+            .map(|(area, state, ..)| (area, state.gesture()))
+            .chain(
+                swipes
+                    .iter()
+                    .map(|(area, swipe, ..)| (area, swipe.gesture())),
+            ),
+    );
     for (area, mut state, mut overscroll) in &mut scrolls {
         // Only a scroll a lift concerns is written, so a resting one reads
         // as unchanged.
         for lift in fingers.off(&state.grip, &lifts) {
-            let next = || {
-                fingers
-                    .down
-                    .next_inside(area, |f| taken_elsewhere(&taken, area, f))
-            };
+            let next = || fingers.down.next_inside(area, |f| taken.elsewhere(area, f));
             lift_off((&mut state, &mut overscroll), lift, next, now);
-            taken.retain(|&(other, _)| other != area);
-            taken.extend(state.gesture().map(|finger| (area, finger)));
+            taken.set(area, state.gesture());
         }
     }
 }
@@ -508,15 +501,16 @@ pub(crate) fn forget_lost_drags(
         return;
     };
     let lost = |finger: Finger| touch_lost(finger.pointer, &touches);
-    let mut taken: Vec<_> = scrolls
-        .iter()
-        .filter_map(|(area, state, _)| Some((area, state.gesture()?)))
-        .chain(
-            swipes
-                .iter()
-                .filter_map(|(area, swipe)| Some((area, swipe.gesture()?))),
-        )
-        .collect();
+    let mut taken = Taken::new(
+        scrolls
+            .iter()
+            .map(|(area, state, ..)| (area, state.gesture()))
+            .chain(
+                swipes
+                    .iter()
+                    .map(|(area, swipe, ..)| (area, swipe.gesture())),
+            ),
+    );
     let now = time.elapsed_secs_f64();
     for (area, mut state, mut overscroll) in &mut scrolls {
         let gone: Vec<_> = state
@@ -526,14 +520,13 @@ pub(crate) fn forget_lost_drags(
             .filter(|&f| lost(f))
             .collect();
         for finger in gone {
-            let next = || down.next_inside(area, |f| lost(f) || taken_elsewhere(&taken, area, f));
+            let next = || down.next_inside(area, |f| lost(f) || taken.elsewhere(area, f));
             let lift = Lift {
                 finger,
                 end: End::Cancelled,
             };
             lift_off((&mut state, &mut overscroll), lift, next, now);
-            taken.retain(|&(other, _)| other != area);
-            taken.extend(state.gesture().map(|finger| (area, finger)));
+            taken.set(area, state.gesture());
         }
     }
 }
