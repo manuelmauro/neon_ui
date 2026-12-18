@@ -11,6 +11,7 @@ use bevy::{
 };
 use headless_ui::{
     anim::{AfterFade, FadeOut},
+    children::ReplaceChildrenExt,
     interaction::{Interactive, VisualState},
 };
 use pastel_ui::{
@@ -574,6 +575,41 @@ fn a_layer_printed_under_a_fade_fades_with_it() {
     *app.world_mut().get_mut::<Skin>(quiet).unwrap() = skin::BUTTON_FORWARD;
     app.update();
     assert_eq!(ink(&app, quiet).alpha(), 0.0, "changed under the fade");
+}
+
+/// A printed widget whose children are replaced is printed again in the
+/// frame they are, under its new content.
+///
+/// Wrong answer: a widget that remembers it was given a layer, and never
+/// prints again once the layer goes with the children it was among.
+#[test]
+fn a_widget_whose_children_are_replaced_is_printed_again() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        bsn_list! {
+            @PastelTextButton { @label: "Pour", @skin: skin::BUTTON_FORWARD }
+        },
+    );
+    let button = all::<With<Button>>(&mut app)[0];
+    let old = app.world().get::<Children>(button).unwrap()[0];
+    let label: Box<dyn Scene> = Box::new(bsn! { Text("Brew") });
+    app.world_mut()
+        .commands()
+        .replace_children(button, vec![label]);
+    app.update();
+    let children = app.world().get::<Children>(button).unwrap();
+    assert!(app.world().get_entity(old).is_err(), "the old layer went");
+    assert_eq!(children.len(), 2);
+    let layer = children[0];
+    assert!(app.world().get::<PatternLayer>(layer).is_some());
+    assert!(app.world().get::<Text>(children[1]).is_some());
+    let image = app.world().get::<ImageNode>(layer).unwrap();
+    let palette = *app.world().resource::<Palette>();
+    assert_eq!(
+        image.color,
+        skin::BUTTON_FORWARD.idle.resolve(&palette).pattern
+    );
 }
 
 /// A pattern layer is a scene like any other: what a scene puts on it

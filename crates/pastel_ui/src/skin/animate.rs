@@ -21,9 +21,16 @@ use crate::{
 #[require(VisualState, ContentInk)]
 pub struct SkinState(pub(super) Option<Shade>);
 
-/// The layer a skin prints its pattern on.
-#[derive(Component, Clone, Copy, Debug)]
+/// The layer a skin prints its pattern on, for as long as there is one:
+/// it goes with the layer, however that goes.
+#[derive(Component, Debug)]
+#[relationship_target(relationship = PatternOf)]
 pub(super) struct SkinPattern(Entity);
+
+/// The widget a pattern layer is printed for.
+#[derive(Component, Debug)]
+#[relationship(relationship_target = SkinPattern)]
+pub(super) struct PatternOf(Entity);
 
 /// The sheet every skinned widget is drawn as: a fill in a thin ink frame
 /// ([`EDGE_WIDTH`]) with the skin's corners, a shadow under it and room to
@@ -101,15 +108,18 @@ impl Default for SkinEasing {
 }
 
 /// A widget [`dress_skins`] cuts and prints, as its skin was put on or
-/// changed.
+/// changed, or as it has no layer.
 type DressQuery<'w> = (
     Entity,
-    &'w Skin,
+    Ref<'w, Skin>,
     &'w VisualState,
     &'w SkinState,
     &'w mut Node,
     Option<&'w SkinPattern>,
 );
+
+/// Widgets whose skin was put on or changed, or that have no layer.
+type Undressed = Or<(Changed<Skin>, Without<SkinPattern>)>;
 
 /// The pattern layers skins print on.
 type Layers<'w, 's> = Query<'w, 's, (ImageRedraw, &'static mut PatternLayer), Without<SkinIcon>>;
@@ -128,23 +138,25 @@ fn reprint(look: &Look, image: &mut ImageRedrawItem, layer: &mut Mut<PatternLaye
 
 /// Cuts every widget whose [`Skin`] was put on or changed with the skin's
 /// corners, and prints it with the pattern of the look it shows
-/// ([`reprint`]); one whose skin prints a pattern and has no layer for it
-/// yet gets one, first among its children so it lies under them, in the
-/// ink of the look it shows. Run after the looks are eased, before the fades, so
-/// a layer is printed in the ink just eased to and fades with a fading
-/// node from its first frame; and again before the UI is laid out, so a
-/// widget is drawn as its skin says in the frame the skin is put on or
-/// changed, however late, and however it was: a skin changed in place is
-/// no insert, and no observer of one sees it.
+/// ([`reprint`]). One whose skin prints a pattern and has no layer for
+/// it, yet or any more, gets one, first among its children so it lies
+/// under them, in the ink of the look it shows.
+///
+/// Run after the looks are eased, before the fades, so a layer is printed
+/// in the ink just eased to and fades with a fading node from its first
+/// frame; and again before the UI is laid out, so a widget is drawn as its
+/// skin says in the frame the skin is put on or changed, however late, and
+/// however it was: a skin changed in place is no insert, and no observer
+/// of one sees it.
 pub(super) fn dress_skins(
-    mut widgets: Query<DressQuery, Changed<Skin>>,
+    mut widgets: Query<DressQuery, Undressed>,
     mut layers: Layers,
     palette: Res<Palette>,
     mut commands: Commands,
 ) {
     for (entity, skin, state, shown, mut node, printed) in &mut widgets {
         let corners = skin.border_radius();
-        if node.border_radius != corners {
+        if skin.is_changed() && node.border_radius != corners {
             node.border_radius = corners;
         }
         let look = skin.look(*state);
@@ -166,11 +178,9 @@ pub(super) fn dress_skins(
                 ink: Tint::color(ink),
                 ..fill
             }))
+            .insert(PatternOf(entity))
             .id();
-        commands
-            .entity(entity)
-            .insert_children(0, &[layer])
-            .insert(SkinPattern(layer));
+        commands.entity(entity).insert_children(0, &[layer]);
     }
 }
 
