@@ -25,17 +25,13 @@ pub fn tint_image(image: &mut Mut<ImageNode>, size: &mut Mut<ImageNodeSize>, col
 }
 
 /// Shows another part of an image's texture, `rect` in texture pixels (all
-/// of it for `None`). An image whose node gives it its size is drawn again
-/// but not laid out. One sized to its texture ([`NodeImageMode::Auto`]) is
-/// measured from that part, and is laid out again at its new size. An image
-/// that shows that part already is left alone.
+/// of it for `None`), to be drawn again but not laid out. An image sized to
+/// its texture ([`NodeImageMode::Auto`]) is laid out again only if the part
+/// is another size: Bevy measures such an image from its rect every frame,
+/// and lays it out when that size changes. An image that shows that part
+/// already is left alone.
 pub fn crop_image(image: &mut Mut<ImageNode>, size: &mut Mut<ImageNodeSize>, rect: Option<Rect>) {
-    if image.rect == rect {
-        return;
-    }
-    if matches!(image.image_mode, NodeImageMode::Auto) {
-        image.rect = rect;
-    } else {
+    if image.rect != rect {
         image.bypass_change_detection().rect = rect;
         size.set_changed();
     }
@@ -155,29 +151,83 @@ mod tests {
         node.size() * node.inverse_scale_factor
     }
 
-    /// An image its node sizes is drawn again for a new crop, and not
-    /// measured or laid out.
+    /// The ways an image can take its size from its node.
+    fn sized_by_their_nodes() -> [NodeImageMode; 3] {
+        [
+            NodeImageMode::Stretch,
+            NodeImageMode::Sliced(TextureSlicer::default()),
+            NodeImageMode::Tiled {
+                tile_x: true,
+                tile_y: false,
+                stretch_value: 1.0,
+            },
+        ]
+    }
+
+    /// An image its node sizes, stretched, sliced or tiled, is drawn again
+    /// for a new crop, and not measured or laid out.
     ///
-    /// Wrong answer: the crop written as any change to the `ImageNode`,
-    /// which Bevy measures again.
+    /// Wrong answers: the crop written as any change to the `ImageNode`,
+    /// after which Bevy clears its measure and lays the screen out again;
+    /// and that for any image not stretched.
     #[test]
-    fn a_stretched_image_is_cropped_without_layout() {
-        let (mut app, image) = app(NodeImageMode::Stretch);
+    fn an_image_its_node_sizes_is_cropped_without_layout() {
+        for mode in sized_by_their_nodes() {
+            let (mut app, image) = app(mode.clone());
+            assert_eq!(
+                crop(&mut app, image, Rect::new(0.0, 0.0, 64.0, 16.0)),
+                DRAWN_ALONE,
+                "{mode:?}"
+            );
+            assert_eq!(
+                app.world().get::<ImageNode>(image).unwrap().rect,
+                Some(Rect::new(0.0, 0.0, 64.0, 16.0))
+            );
+        }
+    }
+
+    /// An image sized to its texture, cropped to another part as large, is
+    /// drawn again, and not measured or laid out: its size is the same.
+    ///
+    /// Wrong answer: a crop of such an image written as any change to its
+    /// `ImageNode`, which Bevy measures again and lays out for.
+    #[test]
+    fn an_image_sized_to_its_texture_cropped_as_large_is_not_laid_out() {
+        let (mut app, image) = app(NodeImageMode::Auto);
+        let mut node = app.world_mut().get_mut::<Node>(image).unwrap();
+        node.width = Val::Auto;
+        node.height = Val::Auto;
+        frames(&mut app, 2);
         assert_eq!(
-            crop(&mut app, image, Rect::new(0.0, 0.0, 64.0, 16.0)),
+            crop(&mut app, image, Rect::new(8.0, 4.0, 48.0, 34.0)),
             DRAWN_ALONE
         );
-        assert_eq!(
-            app.world().get::<ImageNode>(image).unwrap().rect,
-            Some(Rect::new(0.0, 0.0, 64.0, 16.0))
-        );
+        assert_eq!(size(&app, image), Vec2::new(40.0, 30.0));
+    }
+
+    /// An image cropped to the part it shows already, or given the texture
+    /// it is drawn from already, is left alone: not drawn again, measured
+    /// or laid out.
+    ///
+    /// Wrong answer: either written all the same, which marks the image to
+    /// be drawn again (or, sized to its texture, measured and laid out).
+    #[test]
+    fn an_image_redrawn_as_it_is_is_left_alone() {
+        let shown = Rect::new(0.0, 0.0, 40.0, 30.0);
+        for mode in [NodeImageMode::Auto, NodeImageMode::Stretch] {
+            let (mut app, image) = app(mode.clone());
+            assert_eq!(crop(&mut app, image, shown), [false; 3], "{mode:?}");
+            assert_eq!(retexture(&mut app, image, TEXTURE), [false; 3], "{mode:?}");
+        }
     }
 
     /// An image sized to its texture takes the size of the part it shows
     /// in the frame it is cropped.
     ///
-    /// Wrong answer: every crop written past change detection, which leaves
-    /// such an image at its old size.
+    /// Wrong answer: a crop Bevy is not told of, if it measured only images
+    /// marked as changed: such an image would stay at its old size. This is
+    /// what to look at in `update_image_content_size_system` when Bevy is
+    /// upgraded.
     #[test]
     fn an_image_sized_to_its_texture_takes_its_new_crops_size() {
         let (mut app, image) = app(NodeImageMode::Auto);
@@ -191,19 +241,26 @@ mod tests {
         assert_eq!(size(&app, image), Vec2::new(64.0, 16.0));
     }
 
-    /// An image its node sizes is drawn again from a new texture, and not
-    /// measured or laid out.
+    /// An image its node sizes, stretched, sliced or tiled, is drawn again
+    /// from a new texture, and not measured or laid out.
     ///
-    /// Wrong answer: the texture written as any change to the `ImageNode`,
-    /// after which Bevy clears its measure, and lays the screen out again.
+    /// Wrong answers: the texture written as any change to the `ImageNode`,
+    /// after which Bevy clears its measure and lays the screen out again;
+    /// and that for any image not stretched.
     #[test]
-    fn a_stretched_image_is_retextured_without_layout() {
-        let (mut app, image) = app(NodeImageMode::Stretch);
-        assert_eq!(retexture(&mut app, image, OTHER_TEXTURE), DRAWN_ALONE);
-        assert_eq!(
-            app.world().get::<ImageNode>(image).unwrap().image,
-            OTHER_TEXTURE
-        );
+    fn an_image_its_node_sizes_is_retextured_without_layout() {
+        for mode in sized_by_their_nodes() {
+            let (mut app, image) = app(mode.clone());
+            assert_eq!(
+                retexture(&mut app, image, OTHER_TEXTURE),
+                DRAWN_ALONE,
+                "{mode:?}"
+            );
+            assert_eq!(
+                app.world().get::<ImageNode>(image).unwrap().image,
+                OTHER_TEXTURE
+            );
+        }
     }
 
     /// An image sized to its texture, given the transparent texture, takes
