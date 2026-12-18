@@ -173,6 +173,9 @@ pub fn steady() -> Vec<Scenario<Steady>> {
                 Steady::easing(kit, rows)
             }));
         }
+        all.push(Scenario::new(format!("resizing/{name}"), move || {
+            Steady::resizing(kit)
+        }));
         let of_a_list: [(&str, OfList); 3] = [
             ("fading", Steady::fading),
             ("scrolling", Steady::scrolling),
@@ -196,8 +199,9 @@ pub fn moments() -> Vec<Scenario<Moment>> {
         Scenario::new("chart_redraws/neon", Moment::chart_redraws),
     ];
     for kit in Kit::ALL {
-        let of_a_kit: [(&str, OfKit); 3] = [
+        let of_a_kit: [(&str, OfKit); 4] = [
             ("screen_appears", Moment::screen_appears),
+            ("after_resize", Moment::after_resize),
             ("palette_swaps", Moment::palette_swaps),
             ("text_grows", Moment::text_grows),
         ];
@@ -207,6 +211,18 @@ pub fn moments() -> Vec<Scenario<Moment>> {
         }
     }
     all
+}
+
+/// How wide a narrowed screen is, in percent of the window.
+const NARROWED: f32 = 90.0;
+
+/// Gives the screen, the UI's one root, `width` percent of the window.
+fn set_screen_width(app: &mut App, width: f32) {
+    let [screen] = all::<(With<Node>, Without<ChildOf>)>(app)[..] else {
+        panic!("one screen");
+    };
+    let mut node = app.world_mut().get_mut::<Node>(screen).expect("a screen");
+    node.width = percent(width);
 }
 
 /// Shows `scene` in `app` and lets it come to rest.
@@ -351,6 +367,17 @@ impl Steady {
         Self::new(app, |_| {})
     }
 
+    /// The tea party narrowed and widened again, a little each frame, as
+    /// a window's edge is dragged.
+    pub fn resizing(kit: Kit) -> Self {
+        let app = showing(kit.ready(), kit.tea_party());
+        let mut narrower = true;
+        Self::new(app, move |app| {
+            set_screen_width(app, if narrower { NARROWED } else { 100.0 });
+            narrower = !narrower;
+        })
+    }
+
     /// A finger scrolling a list of `rows` controls up and down.
     pub fn scrolling(kit: Kit, rows: usize) -> Self {
         let mut app = showing(kit.ready(), kit.list(rows));
@@ -462,6 +489,19 @@ impl Moment {
                 app.world_mut().commands().spawn_scene(kit.tea_party());
             },
             despawn_screens,
+        )
+    }
+
+    /// The frame after the tea party is narrowed: laid out already in the
+    /// frame it was, the screen should be at rest.
+    pub fn after_resize(kit: Kit) -> Self {
+        Self::new(
+            showing(kit.ready(), kit.tea_party()),
+            |app| {
+                set_screen_width(app, NARROWED);
+                app.update();
+            },
+            |app| set_screen_width(app, 100.0),
         )
     }
 
