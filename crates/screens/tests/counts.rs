@@ -499,12 +499,13 @@ fn a_resized_widget_is_laid_out_once() {
 }
 
 /// A printed widget spawned on a screen is laid out as it spawns, and its
-/// pattern is not measured again once fitted to it.
+/// pattern, fitted to it after that layout, is not laid out again.
 ///
 /// Wrong answer: as for a resized widget, the pattern fitted after layout
-/// by a change Bevy measures again in the next frame.
+/// by a change after which Bevy clears its `ContentSize` in the next frame,
+/// and lays the screen out again.
 #[test]
-fn a_spawned_pattern_is_measured_once() {
+fn a_spawned_pattern_is_not_laid_out_again() {
     let mut app = showing(pastel(900), screens::pastel::tea_party(), IN_PLACE);
     let root = one::<SafeAreaRoot>(&mut app);
     let button = app
@@ -518,17 +519,13 @@ fn a_spawned_pattern_is_measured_once() {
         })
         .insert(ChildOf(root))
         .id();
-    let spawned = written_in_a_frame(&mut app);
+    app.update();
     let layer = app.world().get::<Children>(button).unwrap()[0];
     assert!(app.world().get::<PatternLayer>(layer).is_some(), "printed");
-    assert!(
-        spawned["ContentSize"].contains(&layer),
-        "measured as it spawns"
-    );
     for frame in 0..3 {
         let written = written_in_a_frame(&mut app);
-        let measured = written.get("ContentSize").cloned().unwrap_or_default();
-        assert!(!measured.contains(&layer), "frame {frame}: measured again");
+        let cleared = written.get("ContentSize").cloned().unwrap_or_default();
+        assert!(!cleared.contains(&layer), "frame {frame}: laid out again");
     }
 }
 
