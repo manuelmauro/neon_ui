@@ -78,15 +78,15 @@ had to be taught to both.
 
 A first cut kept a record per holder for the keys and for a value, and
 a shared record only for the lock. That needed three traits, three
-record types and three ways to register; it allowed one holder of a
+record types and three ways to register, each with its own lifecycle; it allowed one holder of a
 value only, since two would each take the other's held value for a
 write; and a holder's count could drift from the holders on the node,
 as a public holder taken off by hand left the node locked for good.
 
 ## Decision
 
-- `crate::hold` holds the one model for a whole component held on a
-  node another writes too. How a held node has the component is the
+- `crate::hold` holds the one model for what the kit holds on a node
+  another writes too: a whole component, and one field. How a held node has the component is the
   component's own policy (`Holdable::HELD`, a `HeldAs`), not the
   holder's:
   - **off** the node (`TabIndex`, `AutoDirectionalNavigation`: the
@@ -125,13 +125,20 @@ as a public holder taken off by hand left the node locked for good.
   from the holders on the node. The fade's colours are held by a rule
   of its own (`ColourTracks`, on `Faded`), which the fade puts back
   before it lets go.
-- A field of a component is held by the same rule. The screen readers'
-  hidden flag of a node's `AccessibilityNode` (`a11y::Hidden`) is held
-  set; its holders share one record on the node (`HeldHidden`): whether
-  the node would be hidden without any of them, and the set of holders
-  (`hold::Holders`, which `Held<T>` keeps too). The first holder hides
-  the node; the last to let go shows it, unless it would be hidden
-  without them. A write to the flag can't be told from a write to the
+- How holders share a record on a node is written once, whatever is
+  held (`hold::Record`, with `seize_record` and `release_record`): the
+  first holder takes the node over and puts the record on, another joins
+  its set of holders, and the last to let go takes the record off before
+  it puts back what it says, so that what is put back isn't seen as a
+  write. What a record keeps of the node, how it holds and puts back,
+  and how others' writes are seen are each kind's own: `Held<T>` for a
+  whole component, and one record for the one field held.
+- That field is the screen readers' hidden flag of a node's
+  `AccessibilityNode` (`a11y::HiddenFlag`), held set. Its record
+  (`HeldHidden`) keeps whether the node would be hidden without any
+  holder. The first holder hides the node; the last to let go shows it,
+  unless it would be hidden without them. Another field would need a
+  record and a way of seeing writes of its own. A write to the flag can't be told from a write to the
   node's label by change tick, so a write is known by its value: an
   accessibility node put on a held node is recorded as it came and
   hidden, and a held node found shown before Bevy builds the tree is
@@ -146,9 +153,10 @@ as a public holder taken off by hand left the node locked for good.
   `on_add` hook (`hold::seized`) seizes at the next command flush. That
   is `Decoration`, which is now a holder of the hidden flag like any
   other.
-- The observers of each component are added once, however many
-  holders hold it (`hold::register::<H>`, idempotent per component),
-  and a hold without them trips a debug assertion.
+- What sees others' writes to each thing held is added once, however
+  many holders hold it (`hold::register::<H>`, idempotent per component
+  and for the flag, by one mark, `hold::first_registration`), and a hold
+  without it trips a debug assertion.
 - The kit's holders of `InteractionDisabled` are a scroll's or swipe's
   hold on the control it took the gesture from (`HeldByScroll`), a
   stepper's key at its end, a pager's step with nowhere to turn, the

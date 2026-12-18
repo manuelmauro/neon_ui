@@ -12,11 +12,11 @@
 //! [`Decoration`] and skipped.
 //!
 //! What screen readers skip is held from them by the rule of
-//! [`crate::hold`]: each holder of a node's hidden flag ([`Hidden`]), a
+//! [`crate::hold`]: each holder of a node's hidden flag ([`HiddenFlag`]), a
 //! decoration, a fade over the node, a carousel page off the keys, holds
 //! it set, and the node is met only once none does.
 
-use crate::hold::{self, Holder, Holders, Holds};
+use crate::hold::{self, Holder, Holders, Holds, Record};
 use crate::schedule::UiPhase;
 use bevy::{a11y::AccessibilityNode, ecs::component::ComponentId, prelude::*};
 
@@ -42,16 +42,16 @@ use bevy::{a11y::AccessibilityNode, ecs::component::ComponentId, prelude::*};
 pub struct Decoration;
 
 impl Holder for Decoration {
-    type Holds = Hidden;
+    type Holds = HiddenFlag;
 }
 
 /// The screen readers' hidden flag of a node's `AccessibilityNode`, held
-/// set: a field, not a whole component, held by the rule of
-/// [`crate::hold`] all the same. Every holder of it on a node shares one
-/// record there ([`HeldHidden`]): whether the node would be hidden
-/// without any of them, and the set of them. The first holder hides the
-/// node; the last to let go shows it again, unless it would be hidden
-/// without them.
+/// set: the one field held, not a whole component. Its holders share one
+/// record of it on a node, and take it over and let it go, as a whole
+/// component's do ([`hold::Record`]): the first holder hides the node; the
+/// last to let go shows it again, unless it would be hidden without them.
+/// What is its own is its record, a flag, and how others' writes to it
+/// are seen.
 ///
 /// The node is held whether or not it has an accessibility node: one put
 /// on it while held, by the game or by Bevy, is hidden as it is put
@@ -61,13 +61,12 @@ impl Holder for Decoration {
 /// builds the accessibility tree was shown by someone else, recorded and
 /// hidden again. One hidden by someone else in place looks as held, so
 /// is put back as recorded before.
-pub(crate) struct Hidden;
+pub(crate) enum HiddenFlag {}
 
 /// A node's hidden flag held: the node's one record of it, shared by
-/// every holder that holds it there. Put on as the first holder takes the
-/// node over, and taken off as the last lets go.
+/// every holder that holds it there.
 #[derive(Component, Debug)]
-pub(crate) struct HeldHidden {
+struct HeldHidden {
     /// Whether the node would be hidden if no holder held it: as the
     /// latest write by anyone else left it, or, with none, as it was.
     without: bool,
@@ -75,53 +74,47 @@ pub(crate) struct HeldHidden {
     holders: Holders,
 }
 
-/// That the hidden flag's observer and system are added: once, however
-/// many holders hold it.
-#[derive(Resource)]
-struct HiddenObserved;
-
-impl Holds for Hidden {
-    fn register(app: &mut App) {
-        if app.world().contains_resource::<HiddenObserved>() {
-            return;
-        }
-        app.insert_resource(HiddenObserved)
-            .add_observer(hide_new_node)
-            .add_systems(PostUpdate, hide_again.in_set(UiPhase::AfterLayout));
+impl Record for HeldHidden {
+    fn holders(&mut self) -> &mut Holders {
+        &mut self.holders
     }
 
-    fn seize(node: &mut EntityWorldMut, holder: ComponentId) {
-        debug_assert!(
-            node.world().contains_resource::<HiddenObserved>(),
-            "the hidden flag is held without its observer: `hold::register` its holder"
-        );
-        if let Some(mut held) = node.get_mut::<HeldHidden>() {
-            held.holders.add(holder);
-            return;
-        }
+    fn take_over(node: &mut EntityWorldMut, holders: Holders) -> Self {
         let without = node
             .get_mut::<AccessibilityNode>()
             .is_some_and(|mut a11y| hide(&mut a11y));
-        node.insert(HeldHidden {
-            without,
-            holders: Holders::of(holder),
-        });
+        HeldHidden { without, holders }
     }
 
-    fn release(node: &mut EntityWorldMut, holder: ComponentId) {
-        let Some(mut held) = node.get_mut::<HeldHidden>() else {
-            return;
-        };
-        if !matches!(held.holders.remove(holder), hold::LetGo::Last) {
-            return;
-        }
-        if let Some(held) = node.take::<HeldHidden>()
-            && !held.without
+    fn put_back(self, node: &mut EntityWorldMut) {
+        if !self.without
             && let Some(mut a11y) = node.get_mut::<AccessibilityNode>()
             && a11y.is_hidden()
         {
             a11y.clear_hidden();
         }
+    }
+}
+
+impl Holds for HiddenFlag {
+    fn register(app: &mut App) {
+        if !hold::first_registration::<HiddenFlag>(app) {
+            return;
+        }
+        app.add_observer(hide_new_node)
+            .add_systems(PostUpdate, hide_again.in_set(UiPhase::AfterLayout));
+    }
+
+    fn seize(node: &mut EntityWorldMut, holder: ComponentId) {
+        debug_assert!(
+            hold::registered::<HiddenFlag>(node.world()),
+            "the hidden flag is held without its observer: `hold::register` its holder"
+        );
+        hold::seize_record::<HeldHidden>(node, holder);
+    }
+
+    fn release(node: &mut EntityWorldMut, holder: ComponentId) {
+        hold::release_record::<HeldHidden>(node, holder);
     }
 }
 
@@ -217,21 +210,10 @@ mod tests {
             .is_hidden()
     }
 
-    /// Holders of the hidden flag, each knowing nothing of the others.
-    macro_rules! holder {
-        ($name:ident) => {
-            #[derive(Component, Debug, Default)]
-            #[component(on_remove = hold::released::<Self>)]
-            struct $name;
-
-            impl Holder for $name {
-                type Holds = Hidden;
-            }
-        };
-    }
-    holder!(H0);
-    holder!(H1);
-    holder!(H2);
+    // Holders of the hidden flag, each knowing nothing of the others.
+    hold::test_holder!(H0, HiddenFlag);
+    hold::test_holder!(H1, HiddenFlag);
+    hold::test_holder!(H2, HiddenFlag);
 
     /// Has holder `which` hold `node`, or let go of it.
     fn holding(app: &mut App, node: Entity, which: usize, on: bool) {
@@ -265,14 +247,7 @@ mod tests {
     /// shown after).
     #[test]
     fn holders_of_the_hidden_flag_compose_in_any_order() {
-        const ORDERS: [[usize; 3]; 6] = [
-            [0, 1, 2],
-            [0, 2, 1],
-            [1, 0, 2],
-            [1, 2, 0],
-            [2, 0, 1],
-            [2, 1, 0],
-        ];
+        use hold::ORDERS;
         for seize in ORDERS {
             for release in ORDERS {
                 let mut app = App::new();

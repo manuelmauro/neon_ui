@@ -9,7 +9,7 @@ use bevy::{
 };
 
 use super::pager::{FLICK_VELOCITY, PageSwipe, Pager, pager_of};
-use crate::a11y::Hidden;
+use crate::a11y::HiddenFlag;
 use crate::hold::{self, Holder, Keys};
 use crate::overscroll::{Edge, Overscroll};
 use crate::popup::{PopupOf, UiTree, below_in, up_in};
@@ -352,7 +352,7 @@ struct Parked;
 
 /// A node on a page off the keys, of any carousel: the carousel holds
 /// its keys off it ([`Keys`]), so that neither Tab nor the arrows reach
-/// it, and its hidden flag set ([`Hidden`]), so that screen readers
+/// it, and its hidden flag set ([`HiddenFlag`]), so that screen readers
 /// don't meet it, by the rule of [`crate::hold`], until it is on no such
 /// page. Tab groups are left alone: Bevy tabs through every group that
 /// isn't modal, wherever it is, so a group can't take what is in it out
@@ -362,7 +362,7 @@ struct Parked;
 struct OnParkedPage;
 
 impl Holder for OnParkedPage {
-    type Holds = (Keys, Hidden);
+    type Holds = (Keys, HiddenFlag);
 }
 
 pub(super) fn plugin(app: &mut App) {

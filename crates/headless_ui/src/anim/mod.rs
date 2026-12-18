@@ -1,13 +1,12 @@
 //! Animations a widget plays once: a fade out.
 
 mod colours;
-mod held;
 mod inert;
 
 use bevy::{ecs::relationship::Relationship, picking::Pickable, prelude::*};
 
-use crate::a11y::Hidden;
-use crate::hold::{self, Holder, Keys, hold_back};
+use crate::a11y::HiddenFlag;
+use crate::hold::{self, HeldAs, Holdable, Holder, Keys, hold_back};
 use crate::popup::{PopupOf, UiTree};
 use crate::schedule::UiPhase;
 use colours::{ColourTracks, Painted};
@@ -164,7 +163,7 @@ struct Fading {
 
 /// A node under a fade: the fade holds back how it takes the pointer
 /// ([`Pickable`], at [`Pickable::IGNORE`]), its [`Keys`], off it, and
-/// its hidden flag ([`Hidden`]), set, by the rule of [`crate::hold`]; and
+/// its hidden flag ([`HiddenFlag`]), set, by the rule of [`crate::hold`]; and
 /// by a rule of its own, each colour it draws, which it puts back as the
 /// fade is taken away.
 #[derive(Component, Debug, Default)]
@@ -175,7 +174,12 @@ pub(crate) struct Faded {
 }
 
 impl Holder for Faded {
-    type Holds = (Pickable, Keys, Hidden);
+    type Holds = (Pickable, Keys, HiddenFlag);
+}
+
+/// How a node takes the pointer: off it, held by a fade.
+impl Holdable for Pickable {
+    const HELD: HeldAs<Self> = HeldAs::At(Pickable::IGNORE);
 }
 
 /// The animations alone, for a test that wants no more of the kit. Part of
