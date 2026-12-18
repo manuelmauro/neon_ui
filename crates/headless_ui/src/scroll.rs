@@ -1392,7 +1392,7 @@ mod tests {
         assert_eq!(page(&app, pager), 1, "forgetting turns nothing");
         drag_by(&mut app, button, Vec2::new(4.0, -30.0));
         drag_by(&mut app, button, Vec2::new(0.0, -10.0));
-        assert!(scrolled(&app, scroll) > 0.0, "a drag up scrolls");
+        assert_eq!(scrolled(&app, scroll), 40.0, "a drag up scrolls");
         end_drag_on(&mut app, button);
         assert_eq!(page(&app, pager), 1, "and turns nothing");
 
