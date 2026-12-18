@@ -17,7 +17,7 @@ use pastel_ui::{
         StepperValue,
     },
     headless::{Choice, Pager, Stepper, StepperKey, stepper_self_update},
-    pattern::{Pattern, PatternFill, PatternLayer, TILE_PX, patterned},
+    pattern::{Pattern, PatternFill, PatternLayer, TILE_PX, pattern_layer, patterned},
     scroll::PastelScroll,
     skin::{self, Skin},
     theme::{self, Palette, TARGET_MIN, Tint},
@@ -241,6 +241,30 @@ fn a_pattern_covers_its_node_from_the_frame_it_spawns_or_resizes() {
     }
     app.update();
     covered(&mut app, "resized");
+}
+
+/// A pattern layer is a scene like any other: what a scene puts on it
+/// patches the layer, and keeps the rest of it.
+///
+/// Wrong answer: a layer inserted whole, under which a scene's `Node`
+/// replaces the layer's own, and the layer no longer fills its parent.
+#[test]
+fn a_pattern_layer_takes_a_patch() {
+    let mut app = app();
+    let fill = PatternFill::new(Pattern::Grain, Tint::TEXT);
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node { width: px(200), height: px(100) }
+        Children [ @pattern_layer(fill, BorderRadius::ZERO) Node { top: px(8) } ]
+    });
+    frames(&mut app, 2);
+    let layer = one::<PatternLayer>(&mut app);
+    let node = app.world().get::<Node>(layer).unwrap();
+    assert_eq!(node.position_type, PositionType::Absolute);
+    assert_eq!(
+        (node.top, node.right, node.bottom, node.left),
+        (px(8), px(0), px(0), px(0))
+    );
+    assert_eq!(size(&app, layer), Vec2::new(200.0, 92.0));
 }
 
 /// A printed card or button is as tall as its layout, not its texture: a

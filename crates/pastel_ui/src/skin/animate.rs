@@ -11,8 +11,8 @@ use headless_ui::{
 
 use super::{EDGE_WIDTH, Shade, Skin, SkinIcon};
 use crate::{
-    pattern::{PatternFill, PatternLayer, layer},
-    theme::{Palette, themed},
+    pattern::{PatternFill, PatternLayer, pattern_layer},
+    theme::{Palette, Tint, themed},
 };
 
 /// The look currently on screen, between two [`Skin`] looks while easing.
@@ -105,7 +105,6 @@ impl Default for SkinEasing {
 pub(super) fn print_patterns(
     insert: On<Insert<Skin>>,
     widgets: Query<(&Skin, Has<SkinPattern>)>,
-    palette: Res<Palette>,
     mut commands: Commands,
 ) {
     let Ok((skin, printed)) = widgets.get(insert.entity) else {
@@ -114,9 +113,16 @@ pub(super) fn print_patterns(
     let Some(fill) = skin.pattern().filter(|_| !printed) else {
         return;
     };
-    let ink = skin.idle.resolve(&palette).pattern;
+    // Printed in the resting look's ink, none if it prints nothing.
+    let ink = skin
+        .idle
+        .pattern
+        .map_or(Tint::color(Color::NONE), |p| p.ink);
     let layer = commands
-        .spawn(layer(fill.pattern, fill.scale, ink, skin.border_radius()))
+        .spawn_scene(pattern_layer(
+            PatternFill { ink, ..fill },
+            skin.border_radius(),
+        ))
         .id();
     commands
         .entity(insert.entity)

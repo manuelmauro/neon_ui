@@ -18,18 +18,16 @@ use std::{f32::consts::TAU, marker::PhantomData};
 
 use bevy::{
     asset::{RenderAssetUsages, uuid::Uuid},
-    ecs::template::template,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     picking::Pickable,
     prelude::*,
-    scene::{ResolveContext, ResolvedScene, SceneFunction},
     ui::UiSystems,
 };
 use headless_ui::redraw::ImageRedraw;
 
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
-use crate::theme::{Palette, Tint};
+use crate::theme::{Tint, tinted};
 
 /// A tile's side, in texture pixels: four to a dp at the default
 /// [`PatternFill::scale`] of 16 dp, crisp on the densest phones.
@@ -264,20 +262,17 @@ impl Default for PatternLayer {
 /// A layer drawing `fill` over the whole of its parent, with the parent's
 /// `radius`. Put it first among the children, so it lies under the rest.
 pub fn pattern_layer(fill: PatternFill, radius: BorderRadius) -> impl Scene {
-    let printed = template(move |context| {
-        let ink = fill.ink.resolve(Palette::of(context.entity.world()));
-        Ok(layer(fill.pattern, fill.scale, ink, radius))
+    let image = tinted(fill.ink, move |ink| ImageNode {
+        image: fill.pattern.handle(),
+        color: ink,
+        // Its node gives it its size; the part of the texture it shows is
+        // fitted to that size once it is laid out, before it is first
+        // drawn.
+        image_mode: NodeImageMode::Stretch,
+        ..default()
     });
-    SceneFunction(move |_: &mut ResolveContext, scene: &mut ResolvedScene| {
-        scene.push_bundle_template(printed);
-    })
-}
-
-/// The layer printing `pattern` in `ink`, a tile every `scale` dp, over the
-/// whole of a node with `radius`.
-pub(crate) fn layer(pattern: Pattern, scale: f32, ink: Color, radius: BorderRadius) -> impl Bundle {
-    (
-        PatternLayer { scale },
+    bsn! {
+        PatternLayer { scale: {fill.scale} }
         Node {
             position_type: PositionType::Absolute,
             left: px(0),
@@ -285,19 +280,10 @@ pub(crate) fn layer(pattern: Pattern, scale: f32, ink: Color, radius: BorderRadi
             top: px(0),
             bottom: px(0),
             border_radius: radius,
-            ..default()
-        },
-        ImageNode {
-            image: pattern.handle(),
-            color: ink,
-            // Its node gives it its size; the part of the texture it shows
-            // is fitted to that size once it is laid out, before it is
-            // first drawn.
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        },
-        Pickable::IGNORE,
-    )
+        }
+        @{image}
+        Pickable::IGNORE
+    }
 }
 
 /// A node printed with `fill` all over: a pattern layer as its first child.
