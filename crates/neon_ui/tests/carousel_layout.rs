@@ -186,15 +186,19 @@ struct Pressed(Vec<Entity>);
 /// Presses the middle of what page `index` of `pages` shows, and gives
 /// what the press reached.
 fn press_on(app: &mut App, pages: [Entity; 3], index: usize) -> Vec<Entity> {
+    let shown = rect(app, pages[index]).intersect(rect(app, carousel_of(app, pages)));
+    assert!(!shown.is_empty(), "page {index} shows");
+    press_at(app, shown.center())
+}
+
+/// Presses `at`, and gives what the press reached.
+fn press_at(app: &mut App, at: Vec2) -> Vec<Entity> {
     app.init_resource::<Pressed>();
     if !app.world().contains_resource::<PressedWatched>() {
         app.insert_resource(PressedWatched).add_observer(
             |press: On<PointerPress>, mut pressed: ResMut<Pressed>| pressed.0.push(press.entity),
         );
     }
-    let shown = rect(app, pages[index]).intersect(rect(app, carousel_of(app, pages)));
-    assert!(!shown.is_empty(), "page {index} shows");
-    let at = shown.center();
     app.world_mut().resource_mut::<Pressed>().0.clear();
     touch(app, TouchPhase::Started, at);
     app.update();
@@ -311,4 +315,25 @@ fn a_page_sliding_out_is_shielded_where_picking_needs_markers() {
     toward_page_1(&mut app, carousel);
     let shield = shield(&app, pages[0]);
     assert_eq!(press_on(&mut app, pages, 0)[..1], [shield]);
+}
+
+/// A page off the carousel is hidden, its shield with it: in a carousel
+/// that doesn't clip its pages, a press beside it, where the next page
+/// would lie, reaches neither the page nor its shield.
+///
+/// Wrong answer: a shield shown over a page that isn't committed whether
+/// or not the page is (`Visibility::Visible`), so it takes taps where its
+/// hidden page lies.
+#[test]
+fn a_press_where_a_hidden_page_lies_reaches_none_of_it() {
+    let mut app = app();
+    let (_, pages) = carousel(&mut app);
+    let beside = rect(&app, pages[1]);
+    assert_eq!(beside.min.x, 350.0, "beside the carousel, in the window");
+    let shield = shield(&app, pages[1]);
+    let reached = press_at(&mut app, Vec2::new(375.0, 20.0));
+    assert!(
+        !reached.contains(&shield) && !reached.contains(&pages[1]),
+        "{reached:?}"
+    );
 }
