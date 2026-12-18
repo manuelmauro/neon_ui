@@ -368,7 +368,8 @@ fn end_drags(
     }
 }
 
-/// Forgets the drags whose end never came, as a new gesture begins.
+/// Forgets the drags whose end never came, as the platform cancels the
+/// last finger or a new gesture begins.
 ///
 /// A drag ends with a drag end or a cancel, which picking sends only to
 /// what the pointer hovers. When the platform takes a touch over (an
