@@ -357,9 +357,11 @@ What this does not cover, held by a rule of its own:
   disabled, whatever it wrote meanwhile; one it took away then is gone
   after. One a game writes in `PreUpdate`, before picking reads it but
   after the kit holds it back, shows for that frame. A holder of a value
-  that lets go before `hold_back` runs in a frame puts back what was
-  recorded as of its last run, so each reader schedules both its
-  `hold_back` and its let go accordingly.
+  that lets go puts back what was recorded only if the component is
+  still as the kit last wrote it: one changed since is a write
+  `hold_back` hasn't seen yet, made after its last run and before the
+  let go is applied, and stays. So no reader orders its let go against
+  its `hold_back`.
 - A game's outline on an interactive widget is the widget's whenever its
   ring doesn't show, whatever it wrote meanwhile; one it took away then
   is gone after. One written in `PostUpdate` after the rings are held

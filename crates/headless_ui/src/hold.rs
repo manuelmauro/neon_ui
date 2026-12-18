@@ -431,7 +431,19 @@ impl<T: Holdable> Record for Held<T> {
         }
     }
 
+    /// A component held at a value that was changed since the kit's last
+    /// write is somebody else's latest write, made after the last look at
+    /// the node (by [`hold_back`] in a frame its holder lets go, before
+    /// the let go is applied at a command flush): it stays.
     fn put_back(self, node: &mut EntityWorldMut) {
+        if let HeldAs::At(_) = T::HELD
+            && node
+                .get_ref::<T>()
+                .is_some_and(|found| self.ours != Some(found.last_changed()))
+        {
+            T::put_back(node);
+            return;
+        }
         match self.without {
             Some(without) => {
                 node.insert(without);
@@ -579,8 +591,7 @@ fn hold_anew<T: Holdable>(world: &mut World, entity: Entity) {
 /// the value it now gives. Writes only to the nodes whose `T` was written
 /// since it last ran, or all of them as the source changes, so that a
 /// frame no one writes to costs nothing here but a look at each held
-/// node's change tick, as Bevy's `Changed` does. A holder that lets go
-/// before it runs puts back what it recorded last.
+/// node's change tick, as Bevy's `Changed` does.
 ///
 /// Its own writes are marked as the kit's, so that it can run in more
 /// than one place in a frame, before each reader of `T`: one instance

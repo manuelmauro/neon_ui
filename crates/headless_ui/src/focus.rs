@@ -300,6 +300,41 @@ mod tests {
         assert_eq!(outline(&app, w.ringed), None, "taken away meanwhile");
     }
 
+    /// What a game system of `PostUpdate` writes to an outline, once,
+    /// from a [`Write`].
+    #[derive(Resource, Default)]
+    struct Write(Option<(Entity, Outline)>);
+
+    fn write_once(mut write: ResMut<Write>, mut outlines: Query<&mut Outline>) {
+        if let Some((entity, outline)) = write.0.take() {
+            *outlines.get_mut(entity).unwrap() = outline;
+        }
+    }
+
+    /// An outline the game writes as its widget's ring goes, after the
+    /// rings come and go but before the ring is let go of, at the next
+    /// command flush, is the widget's after: the latest write, not the
+    /// one the hold last saw.
+    ///
+    /// Wrong answer: the outline the hold recorded put back over what is
+    /// on the node as the ring is let go of. Ruled out by: the blue
+    /// outline, written after the hold last ran, there after.
+    #[test]
+    fn an_outline_written_as_the_ring_goes_is_the_widgets() {
+        let (mut app, w) = app();
+        app.init_resource::<Write>().add_systems(
+            PostUpdate,
+            write_once
+                .after_ignore_deferred(update_focus_rings)
+                .before(bevy::ui::UiSystems::Layout),
+        );
+        focus(&mut app, Some(w.ringed));
+        let blue = Outline::new(px(5), px(2), BLUE);
+        app.world_mut().resource_mut::<Write>().0 = Some((w.ringed, blue));
+        focus(&mut app, Some(w.bare));
+        assert_eq!(outline(&app, w.ringed), Some(blue));
+    }
+
     /// A widget that stops being an indicator while its ring shows has its
     /// own outline back at once, focus staying where it is.
     ///
