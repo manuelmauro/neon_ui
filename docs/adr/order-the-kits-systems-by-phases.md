@@ -75,13 +75,13 @@ The phases, in the order they run:
 | `Ready` | `PreUpdate`, after `InputSystems`, before `PickingSystems::Hover` and `InputFocusSystems::Dispatch` | kit state is made ready for this frame's input before Bevy fires its observers: lost drags and swipes are forgotten, focus under a fade is let go, controls in a scroll are set to activate on a tap |
 | `Input` | `PreUpdate`, after `PickingSystems::Last` and `InputFocusSystems::Dispatch` | what picking and the window sent is read into kit state: drags end, flings are caught, the window's size class is followed |
 | `Parts` | `Update` | kit widgets and their headless parts agree, and the parts' checks and locks (`Checked`, `InteractionDisabled`) follow what the parts say |
-| `State` | `Update` | quick taps settle, and every `VisualState` is worked out |
+| `VisualStates` | `Update` | quick taps settle, and every `VisualState` is worked out |
 | `Behaviour` | `Update` | what widgets do: popups open and close, carousels move, scrolls fling, fades tick, labels and displays show their values |
 | `Looks` | `Update`, last | how widgets show what they now are: skins ease, content is painted, the palette's shared parts are lit, controls are named to screen readers |
 | `Structure` | `PostUpdate`, before `UiSystems::Prepare` and `VisibilityPropagate` | the tree and layout inputs: nodes spawned, despawned or reparented, skins dressed, pages and popups placed, the text scale and safe area applied |
-| `Focus` | `PostUpdate`, after `MenuFocusSystem`, before `InputFocusSystems::FocusChangeEvents` and `UiSystems::Layout` | focus under a fade is let go, and focus rings are drawn |
+| `FocusRings` | `PostUpdate`, after `MenuFocusSystem`, before `InputFocusSystems::FocusChangeEvents` and `UiSystems::Layout` | focus under a fade is let go, and focus rings are drawn |
 | *Layout* | Bevy's `UiSystems::Layout` | |
-| `Placement` | `PostUpdate`, after `UiSystems::Layout`, before `AccessibilitySystems::Update` | writes only for drawing, past layout's change detection: pattern layers cut and fitted to their laid-out nodes, a faded node hidden again from screen readers |
+| `AfterLayout` | `PostUpdate`, after `UiSystems::Layout`, before `AccessibilitySystems::Update` | writes only for drawing, past layout's change detection: pattern layers cut and fitted to their laid-out nodes, a faded node hidden again from screen readers |
 | `FinalPaint` | `Last` | the fades: what a frame draws under a fade is dimmed, however late it came |
 | *Extraction* | Bevy's render extraction | |
 
@@ -112,12 +112,12 @@ a placement the tests pin didn't fit:
   frame must be let go before Enter reaches it (#41). A control just put
   in a scroll must be set to activate on a tap before its first press.
   None of these can run after picking, as the rest of `Input` must.
-- **`Parts` before `State`.** The visual state follows `Checked` and
+- **`Parts` before `VisualStates`.** The visual state follows `Checked` and
   `InteractionDisabled`, which the parts' checks and locks write. When
   they ran after the looks, a new choice drew its chosen chip unchosen for
   a frame (#38). neon's dropdown sync writes its lock too, and was left
-  unordered. One phase that runs before `State` covers them all.
-- **`Focus` between `Structure` and layout.** The focus release and the
+  unordered. One phase that runs before `VisualStates` covers them all.
+- **`FocusRings` between `Structure` and layout.** The focus release and the
   rings have to run after `MenuFocusSystem`, so a menu opening onto a
   faded node loses its focus in that frame (#41). `MenuFocusSystem` runs
   after visibility propagation, which `Structure` must precede (a
@@ -130,14 +130,14 @@ a placement the tests pin didn't fit:
   before, because it is laid out in the frame it is lit. Tests pin both.
 
 The public sets this replaces are deleted rather than nested:
-`InteractionSystems` (`States` becomes `State` and `Looks` becomes `Looks`.
+`InteractionSystems` (`States` becomes `VisualStates` and `Looks` becomes `Looks`.
 `Newcomers` goes into `Looks`, since the skins paint all a widget's content
 whenever its ink changes, so a newcomer ends the frame in the same ink
 either way), `FadeSystems` (`FinalPaint`), `NamingSystems` (the naming is
 in `Looks`, after every label `Behaviour` writes), `CarouselSystems` and
 `DropdownSystems` (a game goes before or after `Behaviour`), and neon's
 `DropdownLabelling` (`Parts`). This replaces the sets that *Kits share a
-headless core* names for its look seam: the seam is now `State` and
+headless core* names for its look seam: the seam is now `VisualStates` and
 `Looks`. Startup systems that make assets (pastel's tiles and swashes) are
 not part of a frame and are in no phase.
 

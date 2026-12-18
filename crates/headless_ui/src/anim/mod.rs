@@ -228,8 +228,8 @@ impl Plugin for AnimPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    inert::let_go_of_faded_focus.in_set(UiPhase::Focus),
-                    hide_again.in_set(UiPhase::Placement),
+                    inert::let_go_of_faded_focus.in_set(UiPhase::FocusRings),
+                    hide_again.in_set(UiPhase::AfterLayout),
                 ),
             )
             // A `Pickable` written by someone else is held back before

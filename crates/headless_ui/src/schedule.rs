@@ -23,7 +23,7 @@ use bevy::{
 
 /// The phases of a frame the kits' systems run in, in the order they run.
 /// Layout (Bevy's [`UiSystems::Layout`]) comes between
-/// [`Focus`](UiPhase::Focus) and [`Placement`](UiPhase::Placement), and
+/// [`FocusRings`](UiPhase::FocusRings) and [`AfterLayout`](UiPhase::AfterLayout), and
 /// render extraction after [`FinalPaint`](UiPhase::FinalPaint).
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UiPhase {
@@ -42,7 +42,7 @@ pub enum UiPhase {
     Parts,
     /// In `Update`: quick taps settle, and every
     /// [`VisualState`](crate::interaction::VisualState) is worked out.
-    State,
+    VisualStates,
     /// In `Update`: what widgets do. Popups open and close, carousels
     /// move, scrolls fling, fades tick, labels and displays show their
     /// values.
@@ -59,12 +59,12 @@ pub enum UiPhase {
     /// In `PostUpdate`, after Bevy's menus put focus on what they open and
     /// before the frame's focus events and layout: focus under a fade is
     /// let go, and focus rings (outlines, which layout reads) are drawn.
-    Focus,
+    FocusRings,
     /// In `PostUpdate`, after layout and before the accessibility tree is
     /// built: writes only for drawing, past layout's change detection.
     /// Pattern layers are cut and fitted to their nodes, and a faded node
     /// is hidden again from screen readers.
-    Placement,
+    AfterLayout,
     /// In `Last`: the fades, which hold back a node's `Pickable`, dim its
     /// colours and put back what no fade covers any more, after everything
     /// `Update` and `PostUpdate` spawn, move or colour: what a fade dims is
@@ -99,18 +99,18 @@ impl Plugin for PhasesPlugin {
             )
                 .chain(),
         )
-        .configure_sets(Update, (Parts, State, Behaviour, Looks).chain())
+        .configure_sets(Update, (Parts, VisualStates, Behaviour, Looks).chain())
         .configure_sets(
             PostUpdate,
             (
                 Structure
                     .before(UiSystems::Prepare)
                     .before(VisibilitySystems::VisibilityPropagate),
-                Focus
+                FocusRings
                     .after(MenuFocusSystem)
                     .before(InputFocusSystems::FocusChangeEvents)
                     .before(UiSystems::Layout),
-                Placement
+                AfterLayout
                     .after(UiSystems::Layout)
                     .before(AccessibilitySystems::Update),
             )
@@ -149,8 +149,8 @@ mod tests {
     /// focus, widgets and UI.
     ///
     /// Wrong answer: phases chained among themselves but not placed
-    /// against Bevy (`Ready` after picking, `Focus` before the menus, or
-    /// `Placement` before layout). Ruled out by: a probe in each Bevy set
+    /// against Bevy (`Ready` after picking, `FocusRings` before the menus, or
+    /// `AfterLayout` before layout). Ruled out by: a probe in each Bevy set
     /// the phases are placed against, beside one in each phase.
     #[test]
     fn the_phases_run_in_order_where_they_are_placed() {
@@ -164,7 +164,7 @@ mod tests {
         probe(&mut app, PreUpdate, InputFocusSystems::Dispatch, "dispatch");
         probe(&mut app, PreUpdate, Input, "Input");
         probe(&mut app, Update, Parts, "Parts");
-        probe(&mut app, Update, State, "State");
+        probe(&mut app, Update, VisualStates, "VisualStates");
         probe(&mut app, Update, Behaviour, "Behaviour");
         probe(&mut app, Update, Looks, "Looks");
         probe(&mut app, PostUpdate, Structure, "Structure");
@@ -172,11 +172,11 @@ mod tests {
         let propagate = VisibilitySystems::VisibilityPropagate;
         probe(&mut app, PostUpdate, propagate, "visibility");
         probe(&mut app, PostUpdate, MenuFocusSystem, "menu focus");
-        probe(&mut app, PostUpdate, Focus, "Focus");
+        probe(&mut app, PostUpdate, FocusRings, "FocusRings");
         let events = InputFocusSystems::FocusChangeEvents;
         probe(&mut app, PostUpdate, events, "focus events");
         probe(&mut app, PostUpdate, UiSystems::Layout, "layout");
-        probe(&mut app, PostUpdate, Placement, "Placement");
+        probe(&mut app, PostUpdate, AfterLayout, "AfterLayout");
         probe(&mut app, PostUpdate, AccessibilitySystems::Update, "a11y");
         probe(&mut app, Last, FinalPaint, "FinalPaint");
         app.update();
@@ -190,12 +190,12 @@ mod tests {
             "Ready",
             "Input",
             "Parts",
-            "State",
+            "VisualStates",
             "Behaviour",
             "Looks",
             "Structure",
-            "Focus",
-            "Placement",
+            "FocusRings",
+            "AfterLayout",
             "FinalPaint",
         ];
         for pair in phases.windows(2) {
@@ -209,11 +209,11 @@ mod tests {
             ("dispatch", "Input"),
             ("Structure", "prepare"),
             ("Structure", "visibility"),
-            ("menu focus", "Focus"),
-            ("Focus", "focus events"),
-            ("Focus", "layout"),
-            ("layout", "Placement"),
-            ("Placement", "a11y"),
+            ("menu focus", "FocusRings"),
+            ("FocusRings", "focus events"),
+            ("FocusRings", "layout"),
+            ("layout", "AfterLayout"),
+            ("AfterLayout", "a11y"),
         ] {
             assert!(at(before) < at(after), "{before} before {after} in {ran:?}");
         }

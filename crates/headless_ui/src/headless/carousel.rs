@@ -390,7 +390,7 @@ pub(super) fn plugin(app: &mut App) {
             PostUpdate,
             (
                 place_pages.in_set(UiPhase::Structure),
-                let_go_of_parked_focus.in_set(UiPhase::Focus),
+                let_go_of_parked_focus.in_set(UiPhase::FocusRings),
             ),
         );
 }

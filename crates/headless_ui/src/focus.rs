@@ -69,7 +69,7 @@ impl Plugin for FocusPlugin {
                 PostUpdate,
                 // No ring is drawn around focus the fade over it lets go.
                 update_focus_rings
-                    .in_set(UiPhase::Focus)
+                    .in_set(UiPhase::FocusRings)
                     .after(crate::anim::inert::let_go_of_faded_focus),
             );
     }

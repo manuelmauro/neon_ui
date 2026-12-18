@@ -402,7 +402,7 @@ impl Plugin for PatternPlugin {
             .add_systems(Startup, make_tiles)
             .add_systems(
                 PostUpdate,
-                (round_layers, fit_layers).in_set(UiPhase::Placement),
+                (round_layers, fit_layers).in_set(UiPhase::AfterLayout),
             );
     }
 }

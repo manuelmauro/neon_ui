@@ -10,12 +10,12 @@ const PHASES: [UiPhase; 10] = [
     UiPhase::Ready,
     UiPhase::Input,
     UiPhase::Parts,
-    UiPhase::State,
+    UiPhase::VisualStates,
     UiPhase::Behaviour,
     UiPhase::Looks,
     UiPhase::Structure,
-    UiPhase::Focus,
-    UiPhase::Placement,
+    UiPhase::FocusRings,
+    UiPhase::AfterLayout,
     UiPhase::FinalPaint,
 ];
 

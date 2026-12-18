@@ -112,7 +112,7 @@ impl Plugin for HeadlessUiPlugin {
                         interaction::update_visual_states,
                     )
                         .chain()
-                        .in_set(UiPhase::State),
+                        .in_set(UiPhase::VisualStates),
                     // Whichever runs first, a newcomer ends the frame in its
                     // widget's ink: a skin whose ink changes paints all of
                     // its content.
