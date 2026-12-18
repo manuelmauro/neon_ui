@@ -669,4 +669,36 @@ mod tests {
         assert!(!ringed(&app, b));
         assert_eq!(app.world().resource::<Seen>().0, ["gained", "lost"]);
     }
+
+    /// Tab and the arrows pass by what is under a faded node, not just the
+    /// node itself.
+    ///
+    /// Wrong answer: holding back only the faded node's own tab index and
+    /// arrows. Ruled out by: the fade put on the card around `b`.
+    #[test]
+    fn what_is_under_a_faded_node_leaves_navigation() {
+        let (mut app, Row { a, card, c, .. }) = app();
+        fade(&mut app, card, 0.0);
+        focus(&mut app, a);
+        tab(&mut app);
+        assert_eq!(focused(&app), Some(c), "by Tab");
+        focus(&mut app, a);
+        east(&mut app);
+        assert_eq!(focused(&app), Some(c), "by the arrows");
+    }
+
+    /// A node with no tab index before a fade has none after.
+    ///
+    /// Wrong answer: putting a default index back on every node. Ruled
+    /// out by: the card, not in the tab order before, not in it after.
+    #[test]
+    fn a_fade_taken_away_gives_no_node_a_tab_index() {
+        let (mut app, Row { card, .. }) = app();
+        fade(&mut app, card, 0.0);
+        ui_testkit::frames(&mut app, 2);
+        app.world_mut().entity_mut(card).remove::<FadeOut>();
+        app.update();
+        assert!(app.world().get::<TabIndex>(card).is_none());
+        assert!(app.world().get::<AutoDirectionalNavigation>(card).is_none());
+    }
 }
