@@ -2311,23 +2311,44 @@ mod tests {
     /// was dragged or not, which is the same state but marked changed.
     /// Ruled-out-by: the ticks a resting scroll's drag and overscroll were
     /// last changed at stay where they were, while a drag moves the drag's.
+    /// Wrong-answer: letting go of a caught fling keeps the touch that
+    /// caught it, so the next touch finds it lost and resets the scroll.
+    /// Ruled-out-by: the same ticks staying put after a fling is caught
+    /// and let go.
     #[test]
     fn a_new_touch_leaves_a_resting_scroll_unchanged() {
         let mut app = app();
         let (scroll, button) = scroll(&mut app);
         app.update();
-        let ticks = |app: &App| {
+        let ticks = |app: &App, scroll: Entity| {
             let scroll = app.world().entity(scroll);
             (
                 scroll.get_ref::<ScrollDrag>().unwrap().last_changed(),
                 scroll.get_ref::<Overscroll>().unwrap().last_changed(),
             )
         };
-        let resting = ticks(&app);
+        let resting = ticks(&app, scroll);
         start_touch(&mut app, 2);
-        assert_eq!(ticks(&app), resting);
+        assert_eq!(ticks(&app, scroll), resting);
         drag(&mut app, button, 3.0);
-        assert_ne!(ticks(&app).0, resting.0, "a drag writes the drag");
+        assert_ne!(ticks(&app, scroll).0, resting.0, "a drag writes the drag");
+
+        // A fling caught and let go leaves the scroll resting too: the
+        // touch that caught it is gone with it.
+        let mut app = self::app();
+        let (scroll, button) = self::scroll(&mut app);
+        paced(&mut app);
+        for _ in 0..3 {
+            drag(&mut app, button, -20.0);
+        }
+        end_drag_on(&mut app, button);
+        press(&mut app, button);
+        release(&mut app, button);
+        assert!(!app.world().entity(button).contains::<HeldByScroll>());
+        app.update();
+        let resting = ticks(&app, scroll);
+        start_touch(&mut app, 2);
+        assert_eq!(ticks(&app, scroll), resting, "caught and let go");
     }
 
     /// A drag lost while the scroll flings (one left dragging on as another
