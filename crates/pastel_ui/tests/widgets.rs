@@ -375,18 +375,19 @@ fn screen_readers_skip_decoration() {
         },
     );
     // Whether a screen reader meets `entity`: it is in the tree, and
-    // neither it nor anything around it is hidden.
+    // neither it nor any node above it there is hidden. Bevy hangs a node
+    // under its parent when that has a node, and under the window if not.
     let read = |app: &App, entity: Entity| {
         let world = app.world();
+        let above = |e: Entity| {
+            world
+                .get::<ChildOf>(e)
+                .map(ChildOf::parent)
+                .filter(|&parent| world.get::<AccessibilityNode>(parent).is_some())
+        };
         world.get::<AccessibilityNode>(entity).is_some()
-            && std::iter::successors(Some(entity), |&e| {
-                world.get::<ChildOf>(e).map(ChildOf::parent)
-            })
-            .all(|e| {
-                world
-                    .get::<AccessibilityNode>(e)
-                    .is_none_or(|n| !n.is_hidden())
-            })
+            && std::iter::successors(Some(entity), |&e| above(e))
+                .all(|e| !world.get::<AccessibilityNode>(e).unwrap().is_hidden())
     };
     let decorations = |app: &mut App| {
         let curl = Swash::Curl.handle();
