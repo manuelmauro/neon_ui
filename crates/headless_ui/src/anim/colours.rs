@@ -65,12 +65,14 @@ impl ColourTracks {
 
 /// A colour being faded: what it would be without the fade. Each colour
 /// is tracked on its own, so a write to one leaves the others as the fade
-/// has them. A colour found other than the fade left it was written by
-/// someone else, such as a kit's look easing to another look: that is the
-/// colour faded from then on, so the fade fades whatever the node would
-/// show, and nothing paints it back. A clear colour is tracked too: a fade
-/// that is over leaves every colour clear, and only its place tells it
-/// from one that was clear before.
+/// has them. A colour someone else wrote, such as a kit's look easing to
+/// another look, is the colour faded from then on, so the fade fades
+/// whatever the node would show, and nothing paints it back. It is told
+/// from the fade's own by its component's change tick where the component
+/// is a colour and nothing else ([`Shape::Colour`]), and elsewhere by
+/// being found other than the fade left it. A clear colour is tracked
+/// too: a fade that is over leaves every colour clear, and only its place
+/// tells it from one that was clear before.
 #[derive(Clone, Copy, Debug)]
 struct Track {
     /// Which of the components in [`Painted`] draws it.
@@ -87,9 +89,26 @@ fn dim(colour: Color, left: f32) -> Color {
 
 /// The colours Bevy's UI draws from a component.
 trait Colours: Component<Mutability = Mutable> {
+    /// What a write to the component says of its colours.
+    const SHAPE: Shape;
+
     /// Hands each of them to `paint`, in an order that holds while the
     /// component keeps its shape.
     fn each(&mut self, paint: impl FnMut(&mut Color));
+}
+
+/// What a write to a component says of its colours, which tells a colour
+/// someone else wrote from one the fade left.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// The component is a colour and nothing else: marked as changed by
+    /// anyone but the fade, its colour was written, whatever it is, even
+    /// just as the fade showed it.
+    Colour,
+    /// The component holds more than one colour, or more than a colour
+    /// (a ring's width, an image's crop): a write may be to any of it, so
+    /// only a colour found other than the fade left it was written.
+    Parts,
 }
 
 /// What a [`Brush`] does to each colour.
@@ -123,6 +142,9 @@ struct Brush<'a> {
     component: u8,
     /// Which of the component's colours comes next.
     slot: u32,
+    /// Whether someone else wrote the component's colour since the fade
+    /// last painted it: known only of a component that is a colour.
+    written: bool,
     /// Where the colour to come, or the next after it, is in `found`.
     next: usize,
 }
@@ -141,6 +163,7 @@ impl<'a> Brush<'a> {
             listed,
             component: 0,
             slot: 0,
+            written: false,
             next: 0,
         }
     }
@@ -158,6 +181,7 @@ impl<'a> Brush<'a> {
     fn component(&mut self, canvas: Option<&mut impl Canvas>) -> bool {
         self.component += 1;
         self.slot = 0;
+        self.written = false;
         canvas.is_some_and(|canvas| canvas.paint(self))
     }
 
@@ -169,11 +193,11 @@ impl<'a> Brush<'a> {
     fn stroke(&mut self, colour: &mut Color) -> bool {
         let key = (self.component, self.slot);
         self.slot += 1;
-        let was = self.was;
+        let (was, written) = (self.was, self.written);
         let in_place = self
             .found
             .get(self.next)
-            .filter(|t| (t.component, t.slot) == key && dim(t.base, was) == *colour);
+            .filter(|t| !written && (t.component, t.slot) == key && dim(t.base, was) == *colour);
         let found = match in_place {
             Some(t) => {
                 self.next += 1;
@@ -208,12 +232,13 @@ impl<'a> Brush<'a> {
 
     /// What `colour`, the colour of the component and place `key`, would
     /// be without the fade, if it was not found in its place as the fade
-    /// left it: the one of the component's colours the fade left as
-    /// `colour`, moved, as a shadow is when one before it is taken away.
-    /// The colours found that it passes over, gone or written since, and
-    /// one it finds moved, set the brush to list the colours anew. A
-    /// colour someone else writes just as the fade left one is taken for
-    /// the fade's: no one can tell them apart.
+    /// left it: none if it was written, or else the one of the component's
+    /// colours the fade left as `colour`, moved, as a shadow is when one
+    /// before it is taken away. The colours found that it passes over,
+    /// gone or written since, and one it finds moved, set the brush to
+    /// list the colours anew. In a component of [`Shape::Parts`], a colour
+    /// someone else writes just as the fade left one is taken for the
+    /// fade's: nothing tells them apart.
     #[cold]
     #[inline(never)]
     fn moved(&mut self, key: (u8, u32), colour: Color) -> Option<Color> {
@@ -227,6 +252,9 @@ impl<'a> Brush<'a> {
         {
             self.renew();
             self.next += 1;
+        }
+        if self.written {
+            return None;
         }
         let was = self.was;
         let own = self.found.partition_point(|t| t.component < key.0);
@@ -263,9 +291,13 @@ trait Canvas {
 
 /// A component is written past change detection, and marked as changed
 /// only if a colour is, so that a fade that has finished writes nothing.
+/// That also leaves the fade's own writes out of what it finds marked
+/// the next time it runs: Bevy counts as changed what was marked after a
+/// system last ran.
 impl<T: Colours> Canvas for Mut<'_, T> {
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) -> bool {
+        brush.written = T::SHAPE == Shape::Colour && self.is_changed();
         let mut changed = false;
         self.bypass_change_detection()
             .each(|colour| changed |= brush.stroke(colour));
@@ -276,7 +308,9 @@ impl<T: Colours> Canvas for Mut<'_, T> {
     }
 }
 
-/// An image is tinted without laying the screen out again.
+/// An image is tinted without laying the screen out again. It is of
+/// [`Shape::Parts`]: a change to its crop or texture marks it as one to
+/// its tint does, and Bevy marks its size when it measures it again.
 impl Canvas for ImageRedrawItem<'_, '_> {
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) -> bool {
@@ -333,18 +367,24 @@ impl PaintedItem<'_, '_> {
 }
 
 impl Colours for BackgroundColor {
+    const SHAPE: Shape = Shape::Colour;
+
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
     }
 }
 
 impl Colours for OuterColor {
+    const SHAPE: Shape = Shape::Colour;
+
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
     }
 }
 
 impl Colours for BorderColor {
+    const SHAPE: Shape = Shape::Parts;
+
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.top);
         paint(&mut self.right);
@@ -354,6 +394,8 @@ impl Colours for BorderColor {
 }
 
 impl Colours for Outline {
+    const SHAPE: Shape = Shape::Parts;
+
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
     }
@@ -371,18 +413,24 @@ fn each_stop(gradients: &mut [Gradient], mut paint: impl FnMut(&mut Color)) {
 }
 
 impl Colours for BackgroundGradient {
+    const SHAPE: Shape = Shape::Parts;
+
     fn each(&mut self, paint: impl FnMut(&mut Color)) {
         each_stop(&mut self.0, paint);
     }
 }
 
 impl Colours for BorderGradient {
+    const SHAPE: Shape = Shape::Parts;
+
     fn each(&mut self, paint: impl FnMut(&mut Color)) {
         each_stop(&mut self.0, paint);
     }
 }
 
 impl Colours for BoxShadow {
+    const SHAPE: Shape = Shape::Parts;
+
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         for shadow in &mut self.0 {
             paint(&mut shadow.color);
@@ -391,36 +439,48 @@ impl Colours for BoxShadow {
 }
 
 impl Colours for TextColor {
+    const SHAPE: Shape = Shape::Colour;
+
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
     }
 }
 
 impl Colours for TextShadow {
+    const SHAPE: Shape = Shape::Parts;
+
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
     }
 }
 
 impl Colours for TextBackgroundColor {
+    const SHAPE: Shape = Shape::Colour;
+
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
     }
 }
 
 impl Colours for StrikethroughColor {
+    const SHAPE: Shape = Shape::Colour;
+
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
     }
 }
 
 impl Colours for UnderlineColor {
+    const SHAPE: Shape = Shape::Colour;
+
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
     }
 }
 
 impl Colours for TextCursorStyle {
+    const SHAPE: Shape = Shape::Parts;
+
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
         paint(&mut self.selection_color);
@@ -432,6 +492,8 @@ impl Colours for TextCursorStyle {
 }
 
 impl Colours for InlineImage {
+    const SHAPE: Shape = Shape::Parts;
+
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
     }

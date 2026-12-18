@@ -258,6 +258,7 @@ fn fade(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::redraw::ImageRedraw;
     use bevy::{
         ecs::component::Mutable,
         text::{StrikethroughColor, TextCursorStyle, UnderlineColor},
@@ -1403,5 +1404,144 @@ mod tests {
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
         assert_eq!(sides(&app), [GOLD, red(0.8), red(0.5), red(0.3)]);
+    }
+
+    /// Spawns `paint` under a fade of 0.2 s that stays, lets the fade end,
+    /// then writes `set` to it with the colour in `get`'s place, alpha 0:
+    /// just as the fade shows it. Once the fade is taken away, the colour
+    /// is as written.
+    fn written_as_shown<T: Component<Mutability = Mutable>>(
+        paint: T,
+        set: fn(&mut T, Color),
+        get: fn(&T) -> Color,
+    ) {
+        let mut app = app();
+        let colour = get(&paint);
+        let root = app.world_mut().spawn((Node::default(), paint)).id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(0.2, AfterFade::Stay));
+        for _ in 0..5 {
+            app.update();
+        }
+        let clear = colour.with_alpha(0.0);
+        let shown = |app: &App| get(app.world().get::<T>(root).unwrap());
+        assert_eq!(shown(&app), clear, "faded all the way");
+        set(&mut app.world_mut().get_mut::<T>(root).unwrap(), clear);
+        app.update();
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(shown(&app), clear, "put back as written");
+    }
+
+    /// A component that is a colour and nothing else, written once a fade
+    /// that stays is over, as the fade shows it, keeps what was written
+    /// once the fade is taken away: a fill a kit eases out to clear stays
+    /// clear.
+    ///
+    /// Wrong answer: a colour known as the fade's by its value alone, so
+    /// that a write of the clear colour the fade shows is taken for the
+    /// fade's, and the colour from before comes back. Ruled out by: each
+    /// such component written clear in its own hue, which is exactly what
+    /// the fade shows.
+    #[test]
+    fn a_colour_written_as_the_fade_shows_it_is_the_writers() {
+        written_as_shown(BackgroundColor(GOLD), |c, to| c.0 = to, |c| c.0);
+        written_as_shown(OuterColor(GOLD), |c, to| c.0 = to, |c| c.0);
+        written_as_shown(TextColor(GOLD), |c, to| c.0 = to, |c| c.0);
+        written_as_shown(TextBackgroundColor(GOLD), |c, to| c.0 = to, |c| c.0);
+        written_as_shown(StrikethroughColor(GOLD), |c, to| c.0 = to, |c| c.0);
+        written_as_shown(UnderlineColor(GOLD), |c, to| c.0 = to, |c| c.0);
+    }
+
+    /// A write under a fade to what a component holds beside its colour
+    /// leaves the colour as the fade has it: dimmed once, and put back as
+    /// it was.
+    ///
+    /// Wrong answer: any write to a component taken for a write to its
+    /// colour, so that the colour, as the fade shows it, is taken for
+    /// the colour without the fade and dimmed again each frame. Ruled
+    /// out by: a ring's width, a text shadow's offset, an inline image's
+    /// size and an image's crop written every frame.
+    #[test]
+    fn a_write_beside_a_colour_leaves_the_colour_as_the_fade_has_it() {
+        written_in_part(
+            Outline::new(Val::Px(2.0), Val::ZERO, RED),
+            |o| o.width = Val::Px(3.0),
+            |o| vec![o.color],
+            vec![RED],
+        );
+        written_in_part(
+            TextShadow {
+                color: RED,
+                ..default()
+            },
+            |s| s.offset = Vec2::new(1.0, 2.0),
+            |s| vec![s.color],
+            vec![RED],
+        );
+        written_in_part(
+            InlineImage {
+                color: RED,
+                ..default()
+            },
+            |i| i.width = Some(12.0),
+            |i| vec![i.color],
+            vec![RED],
+        );
+        written_in_part(
+            ImageNode {
+                color: RED,
+                ..default()
+            },
+            |i| i.rect = Some(Rect::new(0.0, 0.0, 4.0, 4.0)),
+            |i| vec![i.color],
+            vec![RED],
+        );
+    }
+
+    /// An image cropped every frame under a fade, as a pattern layer is
+    /// when its node changes size, keeps its tint as the fade has it.
+    ///
+    /// Wrong answer: the mark `ImageRedraw` leaves on the image's
+    /// `ImageNodeSize`, which Bevy also leaves when it measures the image
+    /// again, taken for a new tint. Ruled out by: the tint checked
+    /// exactly, faded and put back.
+    #[test]
+    fn an_image_redrawn_under_a_fade_keeps_its_tint_as_the_fade_has_it() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ImageNode {
+                    color: RED,
+                    ..default()
+                },
+            ))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        app.add_systems(
+            Update,
+            |mut images: Query<ImageRedraw>, mut n: Local<f32>| {
+                *n += 1.0;
+                for mut image in &mut images {
+                    image.crop(Some(Rect::new(0.0, 0.0, *n, *n)));
+                }
+            },
+        );
+        for _ in 0..5 {
+            app.update();
+        }
+        let left = alpha(&app, root);
+        assert!(left > 0.0 && left < 1.0, "fading: {left}");
+        let tint = |app: &App| app.world().get::<ImageNode>(root).unwrap().color;
+        assert_eq!(tint(&app), faded(RED, left), "dimmed once");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(tint(&app), RED, "put back");
     }
 }
