@@ -18,6 +18,7 @@ use bevy::{
     picking::Pickable,
     prelude::*,
 };
+use headless_ui::a11y::Decoration;
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::theme::{Tint, tinted};
@@ -262,7 +263,8 @@ impl Swash {
 }
 
 /// An ornament in `ink`, at its natural size, shrinking to fit a narrow
-/// parent and keeping its shape. Takes no pointer.
+/// parent and keeping its shape. Takes no pointer, and screen readers skip
+/// it.
 pub fn swash(swash: Swash, ink: impl Into<Tint>) -> impl Scene {
     let size = swash.size_dp();
     let image = tinted(ink, move |color| ImageNode {
@@ -280,6 +282,7 @@ pub fn swash(swash: Swash, ink: impl Into<Tint>) -> impl Scene {
         }
         @{image}
         Pickable::IGNORE
+        Decoration
     }
 }
 
