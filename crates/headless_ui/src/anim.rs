@@ -127,12 +127,16 @@ impl<T: Clone + PartialEq> Track<T> {
     }
 }
 
-/// The fade systems, in [`Last`]: after everything `Update` and
-/// `PostUpdate` spawn, move or colour, so that the fade has the last word
-/// on what a frame draws, however late in it a node came under a fade or
-/// was given a colour. Nothing before the UI is drawn reads a node's
-/// colours, so fading them last costs no frame. A system of your own that
-/// colours nodes in `Last` runs before them.
+/// The fade systems that adopt and dim, in [`Last`]: after everything
+/// `Update` and `PostUpdate` spawn, move or colour, so that the colours a
+/// fade dims are dimmed in the frame that draws them, however late in it
+/// a node came under a fade or was given a colour. Bevy's UI and text read
+/// those colours only to draw them, so dimming them last costs no frame.
+/// A system that reads one under a fade after `Update`, as bevy_feathers'
+/// themed icons read their `TextColor` in `PostUpdate`, gets it as it
+/// stands then: as the fade dimmed it the frame before, or undimmed if it
+/// was written since. A system of your own that colours nodes in `Last`
+/// runs before them.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FadeSystems;
 
