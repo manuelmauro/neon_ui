@@ -299,13 +299,18 @@ pub(super) fn release_target(pan: f32, dx: f32, vx: f32, page: usize, last: usiz
 /// meanwhile can't be seen, as the node has none, so the one from before
 /// comes back. Focus on such a node is let go.
 ///
-/// It holds each such node hidden from screen readers too, as a
-/// [`Decoration`](crate::a11y::Decoration) does: its `AccessibilityNode`,
-/// whenever it has one, is hidden, and once the page is on the keys, or
-/// the node leaves it, is shown or left hidden as the node would be
-/// without the carousel (a node the game hid stays hidden). A node shown
-/// by the game meanwhile, or given a new accessibility node, is hidden
-/// again before the accessibility tree is built.
+/// It holds each such node hidden from screen readers too, as
+/// [`HiddenFromScreenReaders`](crate::a11y::HiddenFromScreenReaders)
+/// does: its `AccessibilityNode`, whenever it has one, is hidden, and
+/// once the page is on the keys, or the node leaves it, is shown or left
+/// hidden as the node would be without the carousel. A node the game hid
+/// before its page left the keys stays hidden; one it shows meanwhile,
+/// or gives a new accessibility node, is hidden again before the
+/// accessibility tree is built, and is as the game left it after. One the
+/// game hides in place meanwhile (`set_hidden`) looks as the carousel
+/// holds it, so is shown again with its page if it was shown before:
+/// mark it `HiddenFromScreenReaders` instead, which holds it hidden
+/// whatever page it is on.
 ///
 /// A [`FadeOut`](crate::anim::FadeOut) over the node holds the keys off
 /// and the node hidden too, and the node has them back once neither

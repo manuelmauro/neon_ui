@@ -102,10 +102,11 @@ pub enum AfterFade {
 ///     shown by anyone else meanwhile is hidden again before Bevy builds
 ///     the accessibility tree, and shown when the fade is taken away. A
 ///     node hidden in place by anyone else meanwhile looks as the fade
-///     holds it, so comes back as it was before. A
-///     [`Decoration`](crate::a11y::Decoration) and a
-///     [`CarouselPage`](crate::headless::CarouselPage) off the keys hold
-///     the node hidden too, and it is shown only once none does.
+///     holds it, so comes back as it was before: to keep one hidden,
+///     mark it [`HiddenFromScreenReaders`](crate::a11y::HiddenFromScreenReaders),
+///     which holds it hidden as the fade does, as does a
+///     [`CarouselPage`](crate::headless::CarouselPage) off the keys; it is
+///     shown only once none does.
 /// - Inserting it again on a node already fading keeps the time it has
 ///   faded for, not how far it got: the new `seconds` and `then` apply to
 ///   that time, so the fade never starts over, but a longer `seconds`

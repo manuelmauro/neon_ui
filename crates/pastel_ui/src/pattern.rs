@@ -22,7 +22,7 @@ use bevy::{
     picking::Pickable,
     prelude::*,
 };
-use headless_ui::{a11y::Decoration, redraw::ImageRedraw, schedule::UiPhase};
+use headless_ui::{a11y::HiddenFromScreenReaders, redraw::ImageRedraw, schedule::UiPhase};
 
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
@@ -248,7 +248,7 @@ impl PatternFill {
 /// skip.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default, PartialEq)]
-#[require(Decoration)]
+#[require(HiddenFromScreenReaders)]
 pub struct PatternLayer {
     /// A tile's side, in dp.
     pub scale: f32,

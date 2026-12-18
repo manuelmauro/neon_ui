@@ -1302,19 +1302,20 @@ fn a_jump_past_a_page_reads_the_page_on_show() {
 
 /// The carousel puts back, as a page takes the keys, what each node on
 /// it would be to screen readers without the carousel: a node the game
-/// hid stays hidden, as does a decoration; one the game showed, or gave
-/// a new node, while the carousel hid it, is hidden meanwhile and met
-/// after.
+/// hid stays hidden, as does a decoration, and one the game marks hidden
+/// from them while its page is off the keys; one the game showed, or
+/// gave a new node, while the carousel hid it, is hidden meanwhile and
+/// met after. The mark taken off, its node is met.
 ///
 /// Wrong answers: a carousel that shows every node on a page as it takes
-/// the keys (ruled out by the key the game hid, and by the decoration);
-/// and one that hides a page only as it stops having the keys (ruled out
-/// by the key the game showed, and the one given a new node, while their
-/// page was off the keys, not met in that frame).
+/// the keys (ruled out by the key the game hid, the decoration, and the
+/// key marked); and one that hides a page only as it stops having the
+/// keys (ruled out by the key the game showed, and the one given a new
+/// node, while their page was off the keys, not met in that frame).
 #[test]
 fn a_page_given_the_keys_is_to_screen_readers_as_the_game_has_it() {
     use bevy::a11y::AccessibilityNode;
-    use headless_ui::a11y::Decoration;
+    use headless_ui::a11y::HiddenFromScreenReaders;
     let mut app = read_app();
     let k = read_keyed(&mut app);
     let ornament = app
@@ -1322,7 +1323,7 @@ fn a_page_given_the_keys_is_to_screen_readers_as_the_game_has_it() {
         .spawn((
             Node::default(),
             ImageNode::default(),
-            Decoration,
+            HiddenFromScreenReaders,
             ChildOf(k.pages[1]),
         ))
         .id();
@@ -1331,8 +1332,13 @@ fn a_page_given_the_keys_is_to_screen_readers_as_the_game_has_it() {
         .unwrap()
         .set_hidden();
     let renewed = key(app.world_mut(), k.pages[1]);
+    let muted = key(app.world_mut(), k.pages[1]);
+    app.world_mut()
+        .entity_mut(muted)
+        .insert(bevy::ui_widgets::Button);
     app.update();
-    // Off the keys, the game shows one key and gives another a new node.
+    // Off the keys, the game shows one key, gives another a new node, and
+    // marks a third hidden.
     app.world_mut()
         .get_mut::<AccessibilityNode>(k.keys[1])
         .unwrap()
@@ -1340,18 +1346,23 @@ fn a_page_given_the_keys_is_to_screen_readers_as_the_game_has_it() {
     app.world_mut()
         .entity_mut(renewed)
         .insert(bevy::ui_widgets::Button);
+    app.world_mut()
+        .entity_mut(muted)
+        .insert(HiddenFromScreenReaders);
     app.update();
-    assert_eq!(
-        read(&app, [k.keys[0], k.keys[1], renewed, ornament]),
-        [false; 4],
-        "on page 0"
-    );
+    let these = [k.keys[0], k.keys[1], renewed, ornament, muted];
+    assert_eq!(read(&app, these), [false; 5], "on page 0");
     toward_page_1(&mut app, k.carousel);
     assert_eq!(
-        read(&app, [k.keys[0], k.keys[1], renewed, ornament]),
-        [false, true, true, false],
+        read(&app, these),
+        [false, true, true, false, false],
         "page 1 given the keys"
     );
+    app.world_mut()
+        .entity_mut(muted)
+        .remove::<HiddenFromScreenReaders>();
+    app.update();
+    assert_eq!(read(&app, [muted]), [true], "the mark taken off");
     app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 0;
     ui_testkit::frames(&mut app, 60);
     assert_eq!(

@@ -1,5 +1,5 @@
 //! Naming controls to assistive technology by what they say, and keeping
-//! decoration from it.
+//! from it what isn't to be read.
 //!
 //! A kit marks the text of a control with [`Names`]: a button's caption, a
 //! check box's or an option's label names it, and a dropdown's chosen
@@ -8,40 +8,52 @@
 //! control with a caption of its own, or a glyph for a label, can be named
 //! by the game with an `AccessibleLabel`.
 //!
-//! What only decorates, a printed pattern or an ornament, is marked
-//! [`Decoration`] and skipped.
+//! What isn't to be read is marked [`HiddenFromScreenReaders`] and
+//! skipped: what only decorates, a printed pattern or an ornament, and
+//! whatever the game keeps from screen readers for a while.
 //!
 //! What screen readers skip is held from them by the rule of
-//! [`crate::hold`]: each holder of a node's hidden flag ([`HiddenFlag`]), a
-//! decoration, a fade over the node, a carousel page off the keys, holds
-//! it set, and the node is met only once none does.
+//! [`crate::hold`]: each holder of a node's hidden flag ([`HiddenFlag`]),
+//! the mark, a fade over the node, a carousel page off the keys, holds it
+//! set, and the node is met only once none does.
 
 use crate::hold::{self, Holder, Holders, Holds, Record};
 use crate::schedule::UiPhase;
 use bevy::{a11y::AccessibilityNode, ecs::component::ComponentId, prelude::*};
 
-/// A node that only decorates, a printed pattern or an ornament, which
-/// assistive technology skips.
+/// A node screen readers skip while it is marked: one that only
+/// decorates, a printed pattern or an ornament, or one the game keeps
+/// from them for a while (a button not yet to be used, say).
 ///
-/// The mark brings no accessibility node: a decoration has the one Bevy
+/// The mark brings no accessibility node: a node marked has the one Bevy
 /// gives it, or none, and while it is marked that node is hidden,
 /// whenever it is put in. A node that is hidden stays so as Bevy makes it
 /// an image again whenever its image changes, setting its role and label.
 /// The mark holds the node's hidden flag, as a
 /// [`FadeOut`](crate::anim::FadeOut) over it and a carousel page off the
-/// keys do, and the node is shown only when none does: taking the mark
-/// off puts the flag back as the node would have it without the mark.
+/// keys do, and the node is met only when none does: taking the mark off
+/// puts the flag back as the node would have it without any of them.
 ///
-/// Mark a leaf: a decoration holds nothing to read. Bevy hangs a node's
-/// accessible children under it, so a hidden decoration hides those too,
-/// but not what is under a plain node between them, nor anything in a
-/// decoration Bevy gives no node.
+/// Hide a node by this mark, not by setting the flag yourself
+/// (`AccessibilityNode::set_hidden`), wherever the kit may hold it: under
+/// a fade, on a carousel page off the keys. The kit holds the flag set
+/// there and knows others' writes to it by their value, so a node hidden
+/// in place while it is held looks as held, and is shown again as the
+/// last holder lets go if it was shown before. (A node hidden before it
+/// is held, or given a new `AccessibilityNode` already hidden, stays
+/// hidden.) The mark is a holder like the others, so it holds however
+/// they come and go.
+///
+/// Mark a leaf: a node marked holds nothing to read. Bevy hangs a node's
+/// accessible children under it, so a hidden node hides those too, but
+/// not what is under a plain node between them, nor anything in a marked
+/// node Bevy gives no node.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default, PartialEq)]
 #[component(immutable, on_add = hold::seized::<Self>, on_remove = hold::released::<Self>)]
-pub struct Decoration;
+pub struct HiddenFromScreenReaders;
 
-impl Holder for Decoration {
+impl Holder for HiddenFromScreenReaders {
     type Holds = HiddenFlag;
 }
 
@@ -318,7 +330,11 @@ mod tests {
         let mut app = layout_app(400, 800, HeadlessUiPlugin);
         let made = app
             .world_mut()
-            .spawn((Node::default(), ImageNode::default(), Decoration))
+            .spawn((
+                Node::default(),
+                ImageNode::default(),
+                HiddenFromScreenReaders,
+            ))
             .id();
         let later = app
             .world_mut()
@@ -327,7 +343,9 @@ mod tests {
         app.update();
         assert!(hidden(&app, made), "made decoration");
         assert!(!hidden(&app, later), "read before it is marked");
-        app.world_mut().entity_mut(later).insert(Decoration);
+        app.world_mut()
+            .entity_mut(later)
+            .insert(HiddenFromScreenReaders);
         assert!(hidden(&app, later), "marked after");
         for entity in [made, later] {
             let mut image = app.world_mut().get_mut::<ImageNode>(entity).unwrap();
@@ -351,14 +369,23 @@ mod tests {
     #[test]
     fn unmarked_a_node_is_as_bevy_has_it() {
         let mut app = layout_app(400, 800, HeadlessUiPlugin);
-        let plain = app.world_mut().spawn((Node::default(), Decoration)).id();
+        let plain = app
+            .world_mut()
+            .spawn((Node::default(), HiddenFromScreenReaders))
+            .id();
         let image = app
             .world_mut()
-            .spawn((Node::default(), ImageNode::default(), Decoration))
+            .spawn((
+                Node::default(),
+                ImageNode::default(),
+                HiddenFromScreenReaders,
+            ))
             .id();
         app.update();
         for entity in [plain, image] {
-            app.world_mut().entity_mut(entity).remove::<Decoration>();
+            app.world_mut()
+                .entity_mut(entity)
+                .remove::<HiddenFromScreenReaders>();
         }
         app.update();
         assert!(
@@ -368,6 +395,40 @@ mod tests {
         let node = app.world().get::<AccessibilityNode>(image).unwrap();
         assert_eq!(node.role(), Role::Image, "the image");
         assert!(!node.is_hidden(), "the image");
+    }
+
+    /// A node the game hid before it was marked stays hidden once the
+    /// mark is off; one it showed is shown.
+    ///
+    /// Wrong answer: a mark that shows every node as it is taken off
+    /// (ruled out by the node hidden before). The control: the node
+    /// shown before.
+    #[test]
+    fn unmarked_a_node_is_as_the_game_had_it() {
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        let mut shut = AccessibilityNode::from(accesskit::Node::new(Role::Button));
+        shut.set_hidden();
+        let shut = app.world_mut().spawn((Node::default(), shut)).id();
+        let open = app
+            .world_mut()
+            .spawn((Node::default(), bevy::ui_widgets::Button))
+            .id();
+        app.update();
+        for entity in [shut, open] {
+            app.world_mut()
+                .entity_mut(entity)
+                .insert(HiddenFromScreenReaders);
+        }
+        app.update();
+        assert!(hidden(&app, shut) && hidden(&app, open), "marked");
+        for entity in [shut, open] {
+            app.world_mut()
+                .entity_mut(entity)
+                .remove::<HiddenFromScreenReaders>();
+        }
+        app.update();
+        assert!(hidden(&app, shut), "hidden before it was marked");
+        assert!(!hidden(&app, open), "shown before it was marked");
     }
 
     /// A decoration given a new accessibility node, by the game or by a
@@ -381,7 +442,11 @@ mod tests {
         let mut app = layout_app(400, 800, HeadlessUiPlugin);
         let decoration = app
             .world_mut()
-            .spawn((Node::default(), ImageNode::default(), Decoration))
+            .spawn((
+                Node::default(),
+                ImageNode::default(),
+                HiddenFromScreenReaders,
+            ))
             .id();
         let image = app
             .world_mut()

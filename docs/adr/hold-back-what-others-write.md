@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: Hold back what others write
-description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, a Decoration and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
+description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, the HiddenFromScreenReaders mark and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
 tags: [architecture, input, focus]
 generated:
   by: arkouda/0.8.0
@@ -23,7 +23,7 @@ Some widgets need a node they don't own to have a component their own
 way for a while. A fade holds every node under it off the pointer, out
 of the tab order, off the arrows and hidden from screen readers. A
 carousel takes the pages it hasn't committed out of the tab order, and
-should take them from screen readers too. A `Decoration` keeps what
+should take them from screen readers too. A `Decoration` kept what
 only decorates from screen readers.
 
 The carousel did it by saving the page's `TabGroup` and putting a modal
@@ -138,8 +138,8 @@ as a public holder taken off by hand left the node locked for good.
   (`HeldHidden`) keeps whether the node would be hidden without any
   holder. The first holder hides the node; the last to let go shows it,
   unless it would be hidden without them. Another field would need a
-  record and a way of seeing writes of its own. A write to the flag can't be told from a write to the
-  node's label by change tick, so a write is known by its value: an
+  record and a way of seeing writes of its own. A write to the flag
+  can't be told from a write to the node's label by change tick, so a write is known by its value: an
   accessibility node put on a held node is recorded as it came and
   hidden, and a held node found shown before Bevy builds the tree is
   recorded as shown and hidden again (`hide_again`, in `UiPhase::AfterLayout`,
@@ -147,12 +147,16 @@ as a public holder taken off by hand left the node locked for good.
   is built, which registering the flag schedules, since its reader is
   always Bevy's; it visits only the nodes whose accessibility node was
   written, so a settled frame costs nothing there). Its holders are a
-  fade, a `Decoration` and a carousel page off the keys; the node is
-  read only when none holds it.
-- A holder put on by others, a public marker, holds as it is put on: its
-  `on_add` hook (`hold::seized`) seizes at the next command flush. That
-  is `Decoration`, which is now a holder of the hidden flag like any
-  other.
+  fade, a node marked `HiddenFromScreenReaders` and a carousel page off
+  the keys; the node is read only when none holds it.
+- Since a write in place that hides a held node can't be told from the
+  hold's own, a game hides a node by holding it, not by writing the
+  flag: `a11y::HiddenFromScreenReaders` is the public holder of the
+  flag, which composes with the others like any holder. It replaces
+  `Decoration`, which did the same thing under a name that said only
+  why: a decoration is marked by it too. A holder put on by others, a
+  public marker, holds as it is put on: its `on_add` hook
+  (`hold::seized`) seizes at the next command flush.
 - What sees others' writes to each thing held is added once, however
   many holders hold it (`hold::register::<H>`, idempotent per component
   and for the flag, by one mark, `hold::first_registration`), and a hold
@@ -297,12 +301,14 @@ What this does not cover, each held by a rule of its own:
 - Screen readers meet only the page with the keys. During the first
   half of a slide, the page coming in is on show but not read; from half
   way, the page going away is on show but not read.
-- A node the game hid from screen readers stays hidden as a fade, a
-  decoration or a carousel lets go of it; one it showed, or gave a new
+- A node the game hid from screen readers stays hidden as a fade, the
+  mark or a carousel lets go of it; one it showed, or gave a new
   accessibility node, while one of them held it is shown after. One it
   hid in place while held looks as held, so is put back as recorded
-  before. Taking a `Decoration` off puts the flag back as the node would
-  have it without the mark, not always shown.
+  before: a game keeps a node hidden by marking it
+  `HiddenFromScreenReaders`, which holds whatever else does. Taking the
+  mark off puts the flag back as the node would have it without the
+  mark, not always shown.
 - Every `ChildOf` and `PopupOf` insert or removal runs one more
   observer. It walks the node's ancestors and queues work only under a
   parked page, or for a held node, as the fade's newcomer observers do.
