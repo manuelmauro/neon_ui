@@ -2,8 +2,8 @@
 //! should show.
 //!
 //! - [`interactive`]: the cursor, keyboard focusability and focus ring every
-//!   interactive widget shares, and the "not allowed" cursor while
-//!   disabled.
+//!   interactive widget shares, and the "not allowed" cursor while it
+//!   looks disabled.
 //! - [`VisualState`]: idle, hovered, pressed or disabled, worked out every
 //!   frame from the mouse, the fingers, the keyboard and scrolls holding a
 //!   control off. A kit eases its look towards the state's, in
@@ -26,15 +26,28 @@ use bevy::{
     window::SystemCursorIcon,
 };
 
-use crate::{focus::FocusIndicator, hold::Kept, scroll::HeldByScroll};
+use crate::{
+    focus::FocusIndicator,
+    hold::{self, At, HeldAt, Holding, Kept},
+    scroll::HeldByScroll,
+};
 
-/// Marks a widget made with [`interactive`].
+/// Marks a widget made with [`interactive`]. It has a [`VisualState`],
+/// which its cursor follows.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
+#[require(VisualState)]
 pub struct Interactive;
 
-/// Pointer cursor (a "not allowed" one while [`InteractionDisabled`]),
-/// keyboard focusability and focus ring shared by all interactive widgets.
+/// Pointer cursor, keyboard focusability and focus ring shared by all
+/// interactive widgets.
+///
+/// While the widget looks [`Disabled`](VisualState::Disabled), its
+/// [`EntityCursor`] is held at "not allowed", by the rule of
+/// [`crate::hold`]: a cursor the game gives it meanwhile, or takes away,
+/// is the widget's once it looks enabled again, and the pointer given
+/// here is only the one it starts with. A control a scroll holds off
+/// looks enabled, and keeps its cursor.
 pub fn interactive() -> impl Scene {
     bsn! {
         Interactive
@@ -196,28 +209,54 @@ pub(crate) fn update_visual_states(
     }
 }
 
-pub(crate) fn show_disabled_cursor(
-    add: On<Add<InteractionDisabled>>,
-    widgets: Query<(), With<Interactive>>,
-    mut commands: Commands,
-) {
-    if widgets.contains(add.entity) {
-        commands
-            .entity(add.entity)
-            .try_insert(EntityCursor::System(SystemCursorIcon::NotAllowed));
+/// An interactive widget that looks disabled: its cursor, held at "not
+/// allowed".
+#[derive(Component, Debug)]
+pub(crate) struct LooksDisabled {
+    cursor: At<EntityCursor>,
+}
+
+impl Holding for LooksDisabled {
+    fn seize(node: &mut EntityWorldMut) -> Self {
+        LooksDisabled {
+            cursor: At::seize(node),
+        }
+    }
+
+    fn put_back(self, node: &mut EntityWorldMut) {
+        self.cursor.put_back(node);
     }
 }
 
-pub(crate) fn show_enabled_cursor(
-    remove: On<Remove<InteractionDisabled>>,
-    widgets: Query<(), With<Interactive>>,
+/// The cursor on a widget: "not allowed" while it looks disabled, held
+/// by that look alone.
+impl HeldAt for EntityCursor {
+    const HELD: Self = EntityCursor::System(SystemCursorIcon::NotAllowed);
+    type By = LooksDisabled;
+
+    fn record(by: &mut LooksDisabled) -> &mut At<Self> {
+        &mut by.cursor
+    }
+}
+
+/// Interactive widgets whose look has changed.
+type ChangedLooks = (With<Interactive>, Changed<VisualState>);
+
+/// Holds the cursor of each interactive widget that has come to look
+/// disabled, and lets go of each that no longer does: the cursor follows
+/// the look, not `InteractionDisabled`, which a scroll's hold puts on a
+/// control that looks enabled.
+pub(crate) fn hold_disabled_cursors(
+    widgets: Query<(Entity, &VisualState, Has<LooksDisabled>), ChangedLooks>,
     mut commands: Commands,
 ) {
-    if widgets.contains(remove.entity) {
-        // The widget may be on its way out.
-        commands
-            .entity(remove.entity)
-            .try_insert(EntityCursor::System(SystemCursorIcon::Pointer));
+    for (entity, &state, held) in &widgets {
+        let disabled = state == VisualState::Disabled;
+        if disabled != held {
+            commands
+                .entity(entity)
+                .queue_silenced(hold::holding::<LooksDisabled>(disabled));
+        }
     }
 }
 

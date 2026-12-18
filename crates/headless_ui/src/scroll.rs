@@ -610,7 +610,10 @@ mod tests {
         input::InputPlugin, input_focus::InputFocusPlugin, scene::ScenePlugin, ui::UiScale,
     };
 
-    use bevy::picking::events::PointerClick;
+    use bevy::{
+        picking::{cursor::EntityCursor, events::PointerClick},
+        window::SystemCursorIcon,
+    };
 
     use super::*;
     use crate::{HeadlessUiPlugin, interaction::interactive};
@@ -1468,6 +1471,88 @@ mod tests {
         app.update();
         assert_eq!(state(&app), VisualState::Idle);
         assert!(!app.world().entity(button).contains::<InteractionDisabled>());
+    }
+
+    fn cursor(app: &App, control: Entity) -> Option<EntityCursor> {
+        app.world().get::<EntityCursor>(control).cloned()
+    }
+
+    const NOT_ALLOWED: EntityCursor = EntityCursor::System(SystemCursorIcon::NotAllowed);
+
+    /// A disabled control shows the "not allowed" cursor, and its own
+    /// once enabled: the latest the game gave it, even while disabled.
+    ///
+    /// Wrong answers: a control enabled again given the kit's pointer
+    /// (ruled out by the game's grab, given before), one given back what
+    /// it had as it was disabled (ruled out by the help the game gave it
+    /// while disabled), and a game's write shown while disabled (ruled
+    /// out by "not allowed" after it).
+    #[test]
+    fn a_disabled_control_shows_not_allowed_and_then_its_own_cursor() {
+        let mut app = app();
+        let button = free_button(&mut app, false);
+        let grab = EntityCursor::System(SystemCursorIcon::Grab);
+        let help = EntityCursor::System(SystemCursorIcon::Help);
+        assert_eq!(
+            cursor(&app, button),
+            Some(EntityCursor::System(SystemCursorIcon::Pointer))
+        );
+        app.world_mut().entity_mut(button).insert(grab.clone());
+        app.update();
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED));
+        app.world_mut().entity_mut(button).insert(help.clone());
+        app.update();
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED), "still disabled");
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert_eq!(cursor(&app, button), Some(help));
+
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        app.world_mut().entity_mut(button).remove::<EntityCursor>();
+        app.update();
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED), "held");
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert_eq!(cursor(&app, button), None, "the game took it away");
+    }
+
+    /// A control a scroll holds off keeps its cursor, as it keeps its
+    /// look; locked during the hold, it shows "not allowed", and keeps it
+    /// after while locked.
+    ///
+    /// Wrong answer: a cursor that follows `InteractionDisabled`, which
+    /// the hold puts on. Ruled out by the pointer during the hold.
+    #[test]
+    fn a_held_control_keeps_its_cursor_until_locked() {
+        let mut app = app();
+        let (_, button) = scroll(&mut app);
+        let pointer = Some(EntityCursor::System(SystemCursorIcon::Pointer));
+        drag(&mut app, button, -30.0);
+        assert!(app.world().entity(button).contains::<InteractionDisabled>());
+        assert_eq!(cursor(&app, button), pointer, "held, not locked");
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED), "locked");
+        end_drag_on(&mut app, button);
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED), "still locked");
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert_eq!(cursor(&app, button), pointer);
     }
 
     /// A fling slows the same at any frame rate, and goes as far as its
