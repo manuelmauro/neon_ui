@@ -11,7 +11,7 @@ use neon_ui::{
     NeonUiPlugin,
     anim::{AfterFade, FadeOut},
     controls::NeonDropdown,
-    headless::{Dropdown, DropdownOption, DropdownPopup, OpenDropdowns},
+    headless::{Dropdown, DropdownList, DropdownOption, DropdownPopup, OpenDropdowns},
     popup::PopupOf,
 };
 use ui_testkit::{frames, layout_app, rect, touch};
@@ -225,20 +225,39 @@ fn focus_in_a_popup_is_let_go_as_its_screen_fades() {
     }
 }
 
-/// Screen readers lose an open popup as its screen begins to fade, and
-/// keep the popup of a dropdown on another screen.
+/// Screen readers lose an open popup as its screen begins to fade, the
+/// whole of it: its list and options are hidden, and its layer and frame
+/// are nothing to them; the popup of a dropdown on another screen is read
+/// as before.
 ///
 /// Wrong answer: a popup out of the fade's reach, read out over a screen
-/// on its way out.
+/// on its way out. Also ruled out: one hidden but for its list box, which
+/// would still be read, empty.
 #[test]
 fn screen_readers_lose_a_popup_with_its_screen() {
     let mut app = app();
     let (screens, dropdowns) = two_screens(&mut app, true);
-    let options = dropdowns.map(|dropdown| popup(&mut app, dropdown).1);
+    let parts = dropdowns.map(|dropdown| {
+        let layer = layer(&mut app, dropdown).unwrap();
+        let (frame, options) = popup(&mut app, dropdown);
+        let list = app.world().get::<Children>(frame).unwrap()[0];
+        assert!(app.world().get::<DropdownList>(list).is_some());
+        (
+            [layer, frame],
+            std::iter::once(list).chain(options).collect::<Vec<_>>(),
+        )
+    });
     app.world_mut().entity_mut(screens[0]).insert(FADE);
     app.update();
-    assert!(options[0].iter().all(|&e| hidden(&app, e)));
-    assert!(options[1].iter().all(|&e| !hidden(&app, e)));
+    let read = |e| {
+        app.world()
+            .get::<AccessibilityNode>(e)
+            .map(|n| !n.is_hidden())
+    };
+    let ([layer, frame], read_out) = &parts[0];
+    assert_eq!([read(*layer), read(*frame)], [None, None]);
+    assert!(read_out.iter().all(|&e| read(e) == Some(false)));
+    assert!(parts[1].1.iter().all(|&e| read(e) == Some(true)));
 }
 
 /// A popup opened while its screen is fading comes under the fade as it

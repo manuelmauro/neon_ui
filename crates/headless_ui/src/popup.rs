@@ -465,4 +465,112 @@ mod tests {
             assert!(alpha(&app, e) < 1.0);
         }
     }
+
+    /// A popup moved to an owner under a fade comes under it as it is
+    /// moved, and moved back out it is put back.
+    ///
+    /// Wrong answer: popups taken in only as they are spawned, or kept
+    /// under a fade they have left. Ruled out against the popup's first
+    /// owner, under no fade.
+    #[test]
+    fn a_popup_moved_into_a_fade_and_out_follows_its_owner() {
+        let mut app = fade_app();
+        let screen = node(&mut app);
+        let faded_owner = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ChildOf(screen),
+            ))
+            .id();
+        let owner = node(&mut app);
+        let popup = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                PopupOf(owner),
+            ))
+            .id();
+        app.world_mut().entity_mut(screen).insert(FADE);
+        frames(&mut app, 2);
+        assert_eq!(alpha(&app, popup), 1.0);
+        assert!(!inert(&app, popup));
+
+        app.world_mut()
+            .entity_mut(popup)
+            .insert(PopupOf(faded_owner));
+        assert!(inert(&app, popup), "inert as it is moved");
+        frames(&mut app, 2);
+        assert_eq!(alpha(&app, popup), alpha(&app, screen));
+        assert!(alpha(&app, screen) < 1.0);
+
+        app.world_mut().entity_mut(popup).insert(PopupOf(owner));
+        frames(&mut app, 1);
+        assert_eq!(alpha(&app, popup), 1.0);
+        assert!(!inert(&app, popup));
+        assert_eq!(alpha(&app, owner), 1.0);
+    }
+
+    /// Fades multiply through popups as through children: a popup of a
+    /// node two below a faded screen, under a fade on that node, is as
+    /// faint as both make it; a popup of a part of that popup, with a fade
+    /// of its own, as all three. Each fade runs as long on a node of its
+    /// own beside.
+    ///
+    /// Wrong answer: a walk that goes from a popup to its owner on the
+    /// first step and on by the hierarchy alone, missing a popup in a
+    /// popup; or one that takes only the nearest fade.
+    #[test]
+    fn fades_multiply_through_popups() {
+        let mut app = fade_app();
+        let fades = [1.0, 2.0, 4.0].map(|s| FadeOut::new(s, AfterFade::Stay));
+        let screen = node(&mut app);
+        let between = app
+            .world_mut()
+            .spawn((Node::default(), ChildOf(screen)))
+            .id();
+        let owner = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ChildOf(between),
+            ))
+            .id();
+        let popup = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                PopupOf(owner),
+            ))
+            .id();
+        let part = app
+            .world_mut()
+            .spawn((Node::default(), ChildOf(popup)))
+            .id();
+        let inner = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                PopupOf(part),
+            ))
+            .id();
+        let alone = [0, 1, 2].map(|_| node(&mut app));
+        for (e, fade) in [screen, owner, inner].into_iter().zip(fades) {
+            app.world_mut().entity_mut(e).insert(fade);
+        }
+        for (e, fade) in alone.into_iter().zip(fades) {
+            app.world_mut().entity_mut(e).insert(fade);
+        }
+        frames(&mut app, 4);
+        let [a, b, c] = alone.map(|e| alpha(&app, e));
+        assert!(a < b && b < c && c < 1.0, "{a} {b} {c}");
+        assert!((alpha(&app, popup) - a * b).abs() < 1e-6);
+        assert!((alpha(&app, inner) - a * b * c).abs() < 1e-6);
+        assert!(inert(&app, part) && inert(&app, inner));
+    }
 }
