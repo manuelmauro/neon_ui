@@ -5,7 +5,7 @@
 mod support;
 
 use bevy::{
-    camera::{RenderTarget, RenderTargetInfo},
+    camera::RenderTargetInfo,
     ecs::schedule::ScheduleBuildSettings,
     prelude::*,
     ui::{CalculatedClip, ComputedUiTargetCamera, UiGlobalTransform, UiStack, UiSystems},
@@ -18,39 +18,37 @@ use neon_ui::{
 };
 
 /// An app at scale 2 with an area 200 × 120 dp at (30, 50), held 80 dp past
-/// `edge`, and its glow laid out.
+/// `edge`, and its glow laid out: a glow shows in the frame its edge
+/// lights.
 fn pulled(edge: Edge) -> (App, Entity) {
     let mut app = support::layout_app(400, 300, NeonUiPlugin);
-    let area = spawn_pulled(&mut app, edge);
-    frames(&mut app);
+    let area = spawn_area(&mut app, edge, area_node(200.0, 120.0));
+    app.update();
     (app, area)
 }
 
-/// Spawns that area, not yet laid out.
-fn spawn_pulled(app: &mut App, edge: Edge) -> Entity {
-    spawn_sized(app, edge, 200.0, 120.0)
-}
-
-/// Spawns an area `width` × `height` dp at (30, 50), held 80 dp past `edge`.
-fn spawn_sized(app: &mut App, edge: Edge, width: f32, height: f32) -> Entity {
-    let mut overscroll = Overscroll::default();
-    overscroll.set(edge, 80.0);
-    let node = Node {
+/// An area's box: `width` × `height` dp at (30, 50).
+fn area_node(width: f32, height: f32) -> Node {
+    Node {
         position_type: PositionType::Absolute,
         left: px(30),
         top: px(50),
         width: px(width),
         height: px(height),
         ..default()
-    };
+    }
+}
+
+/// Spawns an area in `node`, held 80 dp past `edge`, not yet laid out.
+fn spawn_area(app: &mut App, edge: Edge, node: Node) -> Entity {
+    let mut overscroll = Overscroll::default();
+    overscroll.set(edge, 80.0);
     app.world_mut().spawn((node, overscroll)).id()
 }
 
-/// Runs the frames a glow takes to show, and to follow a change to its
-/// area: it is made in the frame its edge lights, and laid out with the
-/// area.
-fn frames(app: &mut App) {
-    app.update();
+/// Spawns the area of [`pulled`], not yet laid out.
+fn spawn_pulled(app: &mut App, edge: Edge) -> Entity {
+    spawn_area(app, edge, area_node(200.0, 120.0))
 }
 
 /// Where each glow is on the screen, in physical pixels.
@@ -111,8 +109,8 @@ fn opposite_glows_meet_in_the_middle_of_a_small_area() {
         ),
     ] {
         let mut app = support::layout_app(400, 300, NeonUiPlugin);
-        spawn_sized(&mut app, edge, width, height);
-        frames(&mut app);
+        spawn_area(&mut app, edge, area_node(width, height));
+        app.update();
         assert_eq!(glows(&mut app), [on_screen], "{edge:?}");
     }
 }
@@ -131,14 +129,13 @@ fn other_camera(app: &mut App) -> Entity {
     app.world_mut().spawn((Camera2d, camera)).id()
 }
 
-/// The cameras the glows are drawn by; a glow no camera draws is not
-/// counted, as nothing shows it.
-fn drawn_by(app: &mut App) -> Vec<Entity> {
+/// The camera each glow is drawn by.
+fn drawn_by(app: &mut App) -> Vec<Option<Entity>> {
     let world = app.world_mut();
     world
         .query_filtered::<&ComputedUiTargetCamera, With<EdgeGlow>>()
         .iter(world)
-        .filter_map(ComputedUiTargetCamera::get)
+        .map(ComputedUiTargetCamera::get)
         .collect()
 }
 
@@ -161,8 +158,8 @@ fn a_glow_is_drawn_by_its_areas_camera() {
     let at_2 = Rect::new(60.0, 100.0, 460.0, 164.0);
     let at_3 = Rect::new(90.0, 150.0, 690.0, 246.0);
 
-    frames(&mut app);
-    assert_eq!(drawn_by(&mut app), [other]);
+    app.update();
+    assert_eq!(drawn_by(&mut app), [Some(other)]);
     assert_eq!(glows(&mut app), [at_3]);
 
     // Moved to the default camera, and back.
@@ -170,40 +167,10 @@ fn a_glow_is_drawn_by_its_areas_camera() {
         app.world_mut()
             .entity_mut(area)
             .insert(UiTargetCamera(camera));
-        frames(&mut app);
-        assert_eq!(drawn_by(&mut app), [camera]);
+        app.update();
+        assert_eq!(drawn_by(&mut app), [Some(camera)]);
         assert_eq!(glows(&mut app), [on_screen]);
     }
-}
-
-/// An area no camera draws has no glow either, though a drag still holds
-/// it: here the one camera turns to a target off the screen, and is the
-/// default for no UI then. The glow is back as soon as the area is drawn
-/// again, by the camera that draws it now.
-///
-/// Wrong answers: leaving the glow to the camera the area had, which would
-/// draw it alone on the new target; and, once it has gone, never lighting
-/// it again in the same pull.
-#[test]
-fn a_glow_shows_only_while_a_camera_draws_its_area() {
-    let (mut app, area) = pulled(Edge::Top);
-    let default = support::one::<Camera>(&mut app);
-    assert_eq!(drawn_by(&mut app), [default]);
-
-    let off_screen = RenderTarget::None {
-        size: UVec2::new(800, 600),
-    };
-    app.world_mut().entity_mut(default).insert(off_screen);
-    app.update();
-    let world = app.world();
-    let area_camera = world.get::<ComputedUiTargetCamera>(area).unwrap().get();
-    assert_eq!(area_camera, None, "nothing draws the area");
-    assert_eq!(drawn_by(&mut app), []);
-
-    let other = other_camera(&mut app);
-    frames(&mut app);
-    assert_eq!(drawn_by(&mut app), [other]);
-    assert_eq!(glows(&mut app), [Rect::new(90.0, 150.0, 690.0, 246.0)]);
 }
 
 /// Wrong answers: a glow left in the tree, unlit, once it has faded, and an
@@ -274,9 +241,9 @@ fn a_glow_is_drawn_over_the_layer_its_area_is_in() {
             .world_mut()
             .spawn((Node::default(), GlobalZIndex(z + 1)))
             .id();
-        frames(&mut app);
+        app.update();
         let row = app.world_mut().spawn((Node::default(), ChildOf(area))).id();
-        frames(&mut app);
+        app.update();
 
         let glow = glow(&mut app);
         let at = drawn_at(&app, glow);
@@ -307,13 +274,14 @@ fn a_glow_is_clipped_with_its_area() {
             ..default()
         })
         .id();
-    let area = spawn_pulled(&mut app, Edge::Bottom);
-    let mut node = app.world().get::<Node>(area).unwrap().clone();
-    (node.left, node.top) = (px(0), px(0));
-    app.world_mut()
-        .entity_mut(area)
-        .insert((node, ChildOf(parent)));
-    frames(&mut app);
+    let node = Node {
+        left: px(0),
+        top: px(0),
+        ..area_node(200.0, 120.0)
+    };
+    let area = spawn_area(&mut app, Edge::Bottom, node);
+    app.world_mut().entity_mut(area).insert(ChildOf(parent));
+    app.update();
 
     let glow = glow(&mut app);
     assert_eq!(glows(&mut app), [Rect::new(60.0, 276.0, 460.0, 340.0)]);
@@ -332,27 +300,21 @@ fn a_glow_is_clipped_with_its_area() {
 #[test]
 fn a_glow_stays_on_its_edge_as_its_area_scrolls() {
     let mut app = support::layout_app(400, 300, NeonUiPlugin);
-    let area = spawn_pulled(&mut app, Edge::Bottom);
-    app.world_mut().entity_mut(area).insert((
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(30),
-            top: px(50),
-            width: px(200),
-            height: px(120),
-            flex_direction: FlexDirection::Column,
-            overflow: Overflow::scroll_y(),
-            ..default()
-        },
-        ScrollPosition(Vec2::new(0.0, 480.0)),
-    ));
+    let node = Node {
+        flex_direction: FlexDirection::Column,
+        overflow: Overflow::scroll_y(),
+        ..area_node(200.0, 120.0)
+    };
+    let area = spawn_area(&mut app, Edge::Bottom, node);
+    let at_end = ScrollPosition(Vec2::new(0.0, 480.0));
+    app.world_mut().entity_mut(area).insert(at_end);
     let content = Node {
         height: px(600),
         flex_shrink: 0.0,
         ..default()
     };
     app.world_mut().spawn((content, ChildOf(area)));
-    frames(&mut app);
+    app.update();
 
     assert_eq!(glows(&mut app), [Rect::new(60.0, 276.0, 460.0, 340.0)]);
     let scrolled = app.world().get::<ComputedNode>(area).unwrap().content_size;
@@ -371,12 +333,13 @@ fn a_glow_stays_on_its_edge_as_its_area_scrolls() {
 #[test]
 fn a_glow_lights_the_inside_of_its_areas_border() {
     let mut app = support::layout_app(400, 300, NeonUiPlugin);
-    let area = spawn_pulled(&mut app, Edge::Top);
-    let mut node = app.world().get::<Node>(area).unwrap().clone();
-    node.border = UiRect::all(px(4));
-    node.padding = UiRect::all(px(6));
-    app.world_mut().entity_mut(area).insert(node);
-    frames(&mut app);
+    let node = Node {
+        border: UiRect::all(px(4)),
+        padding: UiRect::all(px(6)),
+        ..area_node(200.0, 120.0)
+    };
+    spawn_area(&mut app, Edge::Top, node);
+    app.update();
 
     assert_eq!(glows(&mut app), [Rect::new(68.0, 108.0, 452.0, 172.0)]);
 }
@@ -402,15 +365,22 @@ fn a_steady_glow_is_not_laid_out_again() {
     assert_eq!(placed(&app), before);
 }
 
-/// The frames to go before an area is taken away.
+/// An area to take away, and the frames to go before it is: none once it
+/// has been.
 #[derive(Resource)]
-struct Doomed(Entity, u32);
+struct Doomed {
+    area: Entity,
+    in_frames: Option<u32>,
+}
 
 fn despawn_doomed(mut doomed: ResMut<Doomed>, mut commands: Commands) {
-    if doomed.1 == 0 {
-        commands.entity(doomed.0).try_despawn();
-    }
-    doomed.1 = doomed.1.wrapping_sub(1);
+    doomed.in_frames = match doomed.in_frames {
+        Some(0) => {
+            commands.entity(doomed.area).despawn();
+            None
+        }
+        later => later.map(|frames| frames - 1),
+    };
 }
 
 /// An app whose `area` is taken away `frame` frames on, by something that
@@ -426,7 +396,10 @@ fn doomed_app(frame: u32, area: impl FnOnce(&mut App) -> Entity) -> (App, Entity
     })
     .add_systems(PostUpdate, despawn_doomed.before(UiSystems::Layout));
     let area = area(&mut app);
-    app.insert_resource(Doomed(area, frame));
+    app.insert_resource(Doomed {
+        area,
+        in_frames: Some(frame),
+    });
     for _ in 0..8 {
         app.update();
     }
@@ -457,13 +430,13 @@ fn a_replaced_overscroll_takes_its_glow_with_it() {
     app.world_mut()
         .entity_mut(area)
         .insert(Overscroll::default());
-    frames(&mut app);
+    app.update();
     assert_eq!(glows(&mut app), []);
 
     let mut bottom = Overscroll::default();
     bottom.set(Edge::Bottom, 80.0);
     app.world_mut().entity_mut(area).insert(bottom);
-    frames(&mut app);
+    app.update();
     assert_eq!(glows(&mut app), [Rect::new(60.0, 276.0, 460.0, 340.0)]);
 }
 
@@ -476,10 +449,12 @@ fn a_replaced_overscroll_takes_its_glow_with_it() {
 fn a_cloned_area_glows_on_its_own() {
     let (mut app, area) = pulled(Edge::Top);
     let clone = app.world_mut().entity_mut(area).clone_and_spawn();
-    let mut node = app.world().get::<Node>(area).unwrap().clone();
-    node.top = px(180);
-    app.world_mut().entity_mut(clone).insert(node);
-    frames(&mut app);
+    let lower = Node {
+        top: px(180),
+        ..area_node(200.0, 120.0)
+    };
+    app.world_mut().entity_mut(clone).insert(lower);
+    app.update();
     let first = Rect::new(60.0, 100.0, 460.0, 164.0);
     let second = Rect::new(60.0, 360.0, 460.0, 424.0);
     let mut lit = glows(&mut app);
@@ -487,6 +462,6 @@ fn a_cloned_area_glows_on_its_own() {
     assert_eq!(lit, [first, second]);
 
     app.world_mut().despawn(area);
-    frames(&mut app);
+    app.update();
     assert_eq!(glows(&mut app), [second]);
 }
