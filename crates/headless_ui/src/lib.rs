@@ -115,7 +115,7 @@ impl Plugin for HeadlessUiPlugin {
                         .in_set(UiPhase::VisualStates),
                     // Whichever runs first, a newcomer ends the frame in its
                     // widget's ink: a skin whose ink changes paints all of
-                    // its content.
+                    // its content, as `ContentInk` asks of it.
                     (paint::paint_newcomers, a11y::name_controls).in_set(UiPhase::Looks),
                 ),
             )

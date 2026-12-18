@@ -1,19 +1,28 @@
 //! When the kits' systems run: the [`UiPhase`]s of a frame.
 //!
-//! Every system of every kit is in exactly one phase, and the kits order
-//! phases, not pairs of systems. What a system reads and writes decides
-//! its phase:
+//! Every system of every kit is, in each schedule it runs in, in exactly
+//! one phase, one of that schedule's (the release of focus under a fade
+//! runs in two), and the kits order phases, not pairs of systems. What a
+//! system reads and writes decides its phase:
 //!
-//! - before layout, write only layout inputs; after it, only what is drawn;
+//! - nothing layout or visibility propagation reads is written after
+//!   [`UiPhase::FocusRings`], except past change detection, as
+//!   [`ImageRedraw`](crate::redraw::ImageRedraw) does; after layout, write
+//!   only what is drawn or read by the accessibility tree;
 //! - a pass that needs the last word goes at a schedule boundary;
 //! - each field has one owner, which writes it only on a real change;
 //! - invariants are kept in structure (relationships, required components,
 //!   children), not patched up by systems.
 //!
-//! A game orders its own systems against the phases: a system that sets a
-//! carousel's page or a dropdown from code, to move this frame, goes
-//! before [`UiPhase::Behaviour`]; one that colours nodes in `Last` goes
-//! before [`UiPhase::FinalPaint`].
+//! A game orders its own systems against the phases. One that changes a
+//! kit's widget from code (a carousel's page, a dropdown's choice, options
+//! or open state, a control disabled) goes before [`UiPhase::Parts`], where
+//! the kits' widgets and their headless parts take it up, so it shows in
+//! that frame. One that reads what the kits did in the frame (a look, a
+//! label, a [`ContentInk`](crate::paint::ContentInk)) goes after
+//! [`UiPhase::Looks`]. One that colours nodes in `Last` goes before
+//! [`UiPhase::FinalPaint`]. A system ordered against none of them may run
+//! on either side of any phase of its schedule, from frame to frame.
 
 use bevy::{
     a11y::AccessibilitySystems, camera::visibility::VisibilitySystems, input::InputSystems,
@@ -23,22 +32,25 @@ use bevy::{
 
 /// The phases of a frame the kits' systems run in, in the order they run.
 /// Layout (Bevy's [`UiSystems::Layout`]) comes between
-/// [`FocusRings`](UiPhase::FocusRings) and [`AfterLayout`](UiPhase::AfterLayout), and
-/// render extraction after [`FinalPaint`](UiPhase::FinalPaint).
+/// [`FocusRings`](UiPhase::FocusRings) and
+/// [`AfterLayout`](UiPhase::AfterLayout), and render extraction after
+/// [`FinalPaint`](UiPhase::FinalPaint).
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UiPhase {
     /// In `PreUpdate`, before Bevy's picking and focus dispatch send this
     /// frame's pointer events and keys, whose observers read kit state:
-    /// lost drags and swipes are forgotten, focus under a fade is let go,
-    /// and controls in a scroll are set to activate on a tap.
+    /// lost drags and swipes are forgotten, focus under a fade or on a
+    /// carousel's page off the keys is let go, and controls in a scroll
+    /// are set to activate on a tap.
     Ready,
     /// In `PreUpdate`, after picking and focus dispatch: what they and the
     /// window sent is read into kit state. Drags and swipes end, flings
     /// are caught, the window's size class is followed.
     Input,
-    /// In `Update`: kit widgets and their headless parts agree, and the
-    /// parts check and lock what they say (`Checked`,
-    /// `InteractionDisabled`), which the states follow.
+    /// The kits' first phase in `Update`: kit widgets and their headless
+    /// parts agree, and the parts check and lock what they say
+    /// (`Checked`, `InteractionDisabled`), which the states follow. A
+    /// game's change to a widget goes before it.
     Parts,
     /// In `Update`: quick taps settle, and every
     /// [`VisualState`](crate::interaction::VisualState) is worked out.
@@ -47,9 +59,11 @@ pub enum UiPhase {
     /// move, scrolls fling, fades tick, labels and displays show their
     /// values.
     Behaviour,
-    /// Last in `Update`: how widgets show what they now are. Skins ease,
-    /// content is painted, the palette's shared parts are lit, and
-    /// controls are named to screen readers.
+    /// The kits' last phase in `Update`: how widgets show what they now
+    /// are. Skins ease, content is painted, the palette's shared parts are
+    /// lit, and controls are named to screen readers. Nothing orders it
+    /// against a game's own `Update` systems: one that reads the looks
+    /// goes after it.
     Looks,
     /// In `PostUpdate`, before the UI is prepared and visibility
     /// propagated: the tree and layout inputs. Nodes are spawned,
@@ -57,8 +71,13 @@ pub enum UiPhase {
     /// (from the last layout), the text scale and the safe area applied.
     Structure,
     /// In `PostUpdate`, after Bevy's menus put focus on what they open and
-    /// before the frame's focus events and layout: focus under a fade is
-    /// let go, and focus rings (outlines, which layout reads) are drawn.
+    /// before the frame's focus events and layout: focus that can't stay
+    /// where it is (under a fade, on a carousel's page off the keys) is let
+    /// go, and then the focus rings (outlines, which layout reads) are
+    /// drawn. Bevy's `menu_on_lose_focus` and tab lists'
+    /// `update_tablist_derived_state` read the focus too, but are in no
+    /// set this can be ordered against: they may see focus let go here a
+    /// frame late.
     FocusRings,
     /// In `PostUpdate`, after layout and what Bevy works out from it
     /// (`UiSystems::PostLayout`: clipping, text, the accessibility nodes'
