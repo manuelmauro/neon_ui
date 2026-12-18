@@ -80,6 +80,8 @@ impl Plugin for HeadlessPlugin {
             .register_type::<SwipeThreshold>()
             .add_observer(pager::turn_pager)
             .add_observer(pager::swipe_pages)
+            .add_message::<bevy::picking::events::PointerPress>()
+            .add_message::<bevy::picking::events::PointerRelease>()
             .add_message::<bevy::picking::events::PointerDragEnd>()
             .add_message::<bevy::picking::events::PointerCancel>()
             // Ordered as `forget_lost_drags`, for the same reasons.

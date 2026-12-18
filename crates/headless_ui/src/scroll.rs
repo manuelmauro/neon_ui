@@ -14,13 +14,18 @@
 //! Let go while moving, the scroll flings on, slowing as native lists do,
 //! and lights the edge it runs into. A touch catches a fling: it stops
 //! the scroll, and doesn't press the control under it.
+//!
+//! A scroll follows one finger at a time (see [`grip`](crate::grip)): a
+//! second finger doesn't move it, and presses nothing once it scrolls;
+//! the first finger lifting, the second carries the drag on.
 
 use bevy::{
     input::touch::{TouchInput, TouchPhase},
     picking::{
         PickingSystems,
         events::{
-            PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll,
+            PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease,
+            PointerScroll, PointerState,
         },
         pointer::PointerId,
     },
@@ -33,6 +38,7 @@ use bevy::{
 };
 
 use crate::{
+    grip::{Finger, Fingers, Grip, Lift},
     interaction::TouchPress,
     overscroll::{Edge, Overscroll},
 };
@@ -96,18 +102,15 @@ impl Scroll {
 #[derive(Component, Clone, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct ScrollDrag {
-    /// The pointer driving the drag, from its first move; or the pointer
-    /// that caught a fling (the mouse's too), until it lets go.
-    pointer: Option<PointerId>,
+    /// Who is on the drag: the finger it follows, and the controls held
+    /// off under each finger (see [`grip`](crate::grip)).
+    grip: Grip,
     /// How far the drag went, in dp, until it picks its way.
     travelled: Vec2,
     scrolling: bool,
     /// The drag went sideways: it is not the scroll's, but a swipe's
     /// around it.
     sideways: bool,
-    /// The control the drag started on, held off while the scroll runs;
-    /// or the one under a touch that caught a fling, until it lifts.
-    held: Option<Entity>,
     /// The drag's latest movement: when, in seconds, and how far it had
     /// scrolled by then, in dp.
     #[reflect(ignore)]
@@ -274,19 +277,26 @@ fn drag_scroll(
         &mut Overscroll,
         &ComputedNode,
     )>,
-    parents: Query<&ChildOf>,
-    controls: Controls,
-    ui_scale: Res<UiScale>,
-    time: Res<Time<Real>>,
+    (parents, controls): (Query<&ChildOf>, Controls),
+    (ui_scale, time, pointers): (Res<UiScale>, Res<Time<Real>>, Option<Res<PointerState>>),
     mut commands: Commands,
 ) {
     let Ok((mut state, mut position, mut overscroll, node)) = scrolls.get_mut(drag.entity) else {
         return;
     };
+    let finger = Finger::new(drag.pointer.id, drag.button);
+    if !state.grip.follows(finger) {
+        // Another finger's: the scroll follows one. Once the scroll has
+        // the gesture, this finger is part of it, and the scrolls around
+        // don't take it either.
+        if state.scrolling {
+            drag.propagate(false);
+        }
+        return;
+    }
     if state.sideways {
         return;
     }
-    state.pointer.get_or_insert(drag.pointer.id);
     let scale = ui_scale.0.max(f32::EPSILON);
     let delta = drag.delta / scale;
     state.track(time.elapsed_secs_f64(), -delta.y);
@@ -302,12 +312,18 @@ fn drag_scroll(
             return;
         }
         state.scrolling = true;
-        if state.held.is_none()
+        // The control under a finger that caught a fling is held already.
+        if !state.grip.holds(finger)
             && let Some(control) = control_of(drag.original_event_target(), &parents, &controls)
         {
-            commands.entity(control).queue_silenced(hold);
-            state.held = Some(control);
+            state.grip.hold(finger, control, &mut commands);
         }
+        state.grip.hold_all_inside(
+            drag.entity,
+            pointers.as_deref(),
+            (&parents, &controls),
+            &mut commands,
+        );
     }
     // An inner scroll takes the drag; outer ones don't move with it.
     drag.propagate(false);
@@ -329,48 +345,108 @@ pub(crate) fn path<'a>(
     std::iter::once(target).chain(parents.iter_ancestors(target))
 }
 
-/// Ends the drags on the scrolls around each drag that ended: lets go of
-/// the held control, and flings on if the drag was still moving. A
-/// cancelled touch ends its drag too, without a fling. Picking sends the
-/// release's click before the drag's end, so the control has already
-/// refused it.
-fn end_drags(
-    mut ends: MessageReader<PointerDragEnd>,
-    mut cancels: MessageReader<PointerCancel>,
-    parents: Query<&ChildOf>,
-    mut scrolls: Query<(&mut ScrollDrag, &mut Overscroll)>,
+/// Follows each scroll's fingers: a press catches a fling, or lands on a
+/// scroll another finger drags; a lift ends the drag, or hands it over.
+///
+/// A press on a flinging scroll stops it, and the control under it is
+/// held off, so lifting doesn't activate it; the finger takes the drag,
+/// unless another has it already. A press on a scroll another finger is
+/// scrolling holds the control under it off too (see
+/// [`grip`](crate::grip)).
+///
+/// As the finger the drag follows lifts, or is cancelled, the drag is
+/// handed to another finger down inside the scroll, if any, which carries
+/// it on from there: it lets go of the lifted finger's control, and
+/// measures its own speed. Otherwise the drag ends: it lets go of the
+/// controls it held, and flings on if it was still moving as the finger
+/// lifted; a cancelled one doesn't fling. Another finger's lift lets go
+/// of the control under it. Picking sends the click before the release
+/// and the drag's end, so the control has already refused it.
+fn follow_fingers(
+    mut fingers: Fingers,
+    mut scrolls: Query<(Entity, &mut ScrollDrag, &mut Overscroll)>,
     time: Res<Time<Real>>,
     mut commands: Commands,
 ) {
-    let ended: Vec<(Entity, bool)> = ends
-        .read()
-        .map(|end| (end.entity, true))
-        .chain(cancels.read().map(|cancel| (cancel.entity, false)))
-        .collect();
-    let now = time.elapsed_secs_f64();
-    for (target, may_fling) in ended {
-        // Swipes and scrolls around the inner one followed the drag until
-        // it picked its way: they hear its end too.
-        for area in path(target, &parents) {
-            let Ok((mut state, mut overscroll)) = scrolls.get_mut(area) else {
+    for (finger, target) in fingers.presses() {
+        // Held by the innermost scroll it concerns.
+        let mut control = fingers.control_of(target);
+        for area in path(target, &fingers.parents) {
+            let Ok((_, mut state, _)) = scrolls.get_mut(area) else {
                 continue;
             };
-            // Pulled past an edge, the scroll lets the pull go rather than
-            // fling.
-            let pulled =
-                overscroll.pulled(Edge::Top) > 0.0 || overscroll.pulled(Edge::Bottom) > 0.0;
-            let fling = if may_fling && state.scrolling && !pulled {
-                state.fling_speed(now)
-            } else {
-                0.0
-            };
-            overscroll.release();
-            if let Some(control) = state.held.take() {
-                commands.entity(control).queue_silenced(release);
+            let caught = state.flinging();
+            if caught {
+                state.fling = 0.0;
+                if state.grip.driver().is_none() {
+                    state.grip.take(finger);
+                }
             }
-            *state = ScrollDrag { fling, ..default() };
+            let taken = state.scrolling;
+            if (caught || taken)
+                && let Some(control) = control.take()
+            {
+                state.grip.hold(finger, control, &mut commands);
+            }
         }
     }
+    let now = time.elapsed_secs_f64();
+    let lifts = fingers.lifts();
+    for (area, mut state, mut overscroll) in &mut scrolls {
+        // Only a scroll a lift concerns is written, so a resting one reads
+        // as unchanged.
+        let mut mine: Vec<Lift> = lifts
+            .iter()
+            .copied()
+            .filter(|lift| state.grip.has(lift.finger))
+            .collect();
+        mine.extend(fingers.gone(&state.grip));
+        for lift in mine {
+            lift_off(
+                area,
+                (&mut state, &mut overscroll),
+                lift,
+                &fingers,
+                now,
+                &mut commands,
+            );
+        }
+    }
+}
+
+/// `lift`'s finger is off the scroll `area`: see [`follow_fingers`].
+fn lift_off(
+    area: Entity,
+    (state, overscroll): (&mut ScrollDrag, &mut Overscroll),
+    lift: Lift,
+    fingers: &Fingers,
+    now: f64,
+    commands: &mut Commands,
+) {
+    let finger = lift.finger;
+    if !state.grip.has(finger) {
+        return;
+    }
+    if state.grip.driver() != Some(finger) {
+        state.grip.let_go(finger, commands);
+        return;
+    }
+    if let Some(next) = fingers.next_inside(area) {
+        state.grip.let_go(finger, commands);
+        state.grip.take(next);
+        state.track.clear();
+        return;
+    }
+    // Pulled past an edge, the scroll lets the pull go rather than fling.
+    let pulled = overscroll.pulled(Edge::Top) > 0.0 || overscroll.pulled(Edge::Bottom) > 0.0;
+    let fling = if lift.lifted && state.scrolling && !pulled {
+        state.fling_speed(now)
+    } else {
+        0.0
+    };
+    overscroll.release();
+    state.grip.let_go_all(commands);
+    *state = ScrollDrag { fling, ..default() };
 }
 
 /// Forgets the drags whose end never came: those of a touch the platform
@@ -396,15 +472,14 @@ pub(crate) fn forget_lost_drags(
     };
     for (mut state, mut overscroll) in &mut scrolls {
         if !state
-            .pointer
-            .is_some_and(|pointer| touch_lost(pointer, &touches))
+            .grip
+            .driver()
+            .is_some_and(|finger| touch_lost(finger.pointer, &touches))
         {
             continue;
         }
         overscroll.release();
-        if let Some(control) = state.held.take() {
-            commands.entity(control).queue_silenced(release);
-        }
+        state.grip.let_go_all(&mut commands);
         *state = ScrollDrag {
             fling: state.fling,
             ..default()
@@ -435,63 +510,6 @@ pub(crate) fn touch_lost(pointer: PointerId, touches: &Touches) -> bool {
     changed
         && !touches.just_released(id)
         && (touches.get_pressed(id).is_none() || touches.just_pressed(id))
-}
-
-/// A touch on a flinging scroll catches it: the scroll stops, and the
-/// control under the touch is held off, so lifting doesn't activate it.
-fn catch_flings(
-    mut presses: MessageReader<PointerPress>,
-    parents: Query<&ChildOf>,
-    controls: Controls,
-    mut scrolls: Query<&mut ScrollDrag>,
-    mut commands: Commands,
-) {
-    for press in presses.read() {
-        let mut caught = None;
-        for area in path(press.entity, &parents) {
-            if let Ok(mut state) = scrolls.get_mut(area)
-                && state.flinging()
-            {
-                state.fling = 0.0;
-                caught.get_or_insert(area);
-            }
-        }
-        let Some(scroll) = caught else {
-            continue;
-        };
-        if let Some(control) = control_of(press.entity, &parents, &controls)
-            && let Ok(mut state) = scrolls.get_mut(scroll)
-        {
-            commands.entity(control).queue_silenced(hold);
-            state.held = Some(control);
-            state.pointer = Some(press.pointer.id);
-        }
-    }
-}
-
-/// The touch that caught a fling lifts without dragging: the control it
-/// held off is enabled again (a drag lets go in `end_drags`). Picking
-/// sends the click before the release, so the control has refused it.
-fn let_go_caught(
-    mut releases: MessageReader<PointerRelease>,
-    parents: Query<&ChildOf>,
-    mut scrolls: Query<&mut ScrollDrag>,
-    mut commands: Commands,
-) {
-    for released in releases.read() {
-        for area in path(released.entity, &parents) {
-            let Ok(mut state) = scrolls.get_mut(area) else {
-                continue;
-            };
-            if state.scrolling {
-                continue;
-            }
-            if let Some(control) = state.held.take() {
-                commands.entity(control).queue_silenced(release);
-                state.pointer = None;
-            }
-        }
-    }
 }
 
 /// The mouse wheel takes over from a fling.
@@ -640,12 +658,7 @@ impl Plugin for ScrollPlugin {
                     .after(bevy::input::InputSystems)
                     .before(PickingSystems::ProcessInput),
             )
-            .add_systems(
-                PreUpdate,
-                (catch_flings, let_go_caught, end_drags)
-                    .chain()
-                    .after(PickingSystems::Last),
-            )
+            .add_systems(PreUpdate, follow_fingers.after(PickingSystems::Last))
             .add_systems(Update, fling)
             .add_observer(lock_held)
             .add_observer(unlock_held);
@@ -2410,5 +2423,550 @@ mod tests {
         let control = app.world().entity(button);
         assert!(control.contains::<HeldByScroll>(), "held off");
         assert!(!control.contains::<Pressed>(), "not pressed");
+    }
+
+    // One pointer per drag: each area follows the finger that started its
+    // drag, and only that one.
+
+    /// Touch `id`.
+    fn touch_n(id: u64) -> bevy::picking::events::Pointer {
+        pointer(PointerId::Touch(id))
+    }
+
+    /// A drag of `pointer`'s `button` on `on`, by `delta`.
+    fn drag_button(
+        app: &mut App,
+        pointer: bevy::picking::events::Pointer,
+        button: bevy::picking::pointer::PointerButton,
+        on: Entity,
+        delta: Vec2,
+    ) {
+        app.world_mut().trigger(PointerDrag {
+            entity: on,
+            pointer,
+            button,
+            distance: Vec2::ZERO,
+            delta,
+        });
+        app.update();
+    }
+
+    fn end_drag_button(
+        app: &mut App,
+        pointer: bevy::picking::events::Pointer,
+        button: bevy::picking::pointer::PointerButton,
+        on: Entity,
+    ) {
+        pick(
+            app,
+            PointerDragEnd {
+                entity: on,
+                pointer,
+                button,
+                distance: Vec2::ZERO,
+            },
+        );
+    }
+
+    fn press_with(app: &mut App, pointer: bevy::picking::events::Pointer, on: Entity) {
+        pick(
+            app,
+            PointerPress {
+                entity: on,
+                pointer,
+                button: bevy::picking::pointer::PointerButton::Primary,
+                hit: hit(),
+                count: 1,
+            },
+        );
+    }
+
+    /// `pointer` lifts off `on`, as picking sends it: the click, then the
+    /// release.
+    fn lift_with(app: &mut App, pointer: bevy::picking::events::Pointer, on: Entity) {
+        let primary = bevy::picking::pointer::PointerButton::Primary;
+        app.world_mut().write_message(PointerClick {
+            entity: on,
+            pointer: pointer.clone(),
+            button: primary,
+            hit: hit(),
+            duration: std::time::Duration::from_millis(80),
+            count: 1,
+        });
+        app.world_mut().trigger(PointerClick {
+            entity: on,
+            pointer: pointer.clone(),
+            button: primary,
+            hit: hit(),
+            duration: std::time::Duration::from_millis(80),
+            count: 1,
+        });
+        pick(
+            app,
+            PointerRelease {
+                entity: on,
+                pointer,
+                button: primary,
+                hit: hit(),
+            },
+        );
+    }
+
+    /// Picking has `pointer`'s primary button down on `on`, as it does
+    /// from a press until the release or cancel.
+    fn down(app: &mut App, pointer: PointerId, on: Entity) {
+        use bevy::picking::{events::PointerState, pointer::PointerButton};
+        let location = self::pointer(pointer).location();
+        app.world_mut()
+            .get_resource_or_init::<PointerState>()
+            .get_mut(pointer, PointerButton::Primary)
+            .pressing
+            .insert(on, (location, bevy::platform::time::Instant::now(), hit()));
+    }
+
+    /// Picking no longer has `pointer` down: it lifted, or was cancelled.
+    fn up(app: &mut App, pointer: PointerId) {
+        app.world_mut()
+            .resource_mut::<bevy::picking::events::PointerState>()
+            .clear(pointer);
+    }
+
+    /// A scroll 200 dp shorter than its content, with buttons A and B.
+    fn two_buttons(app: &mut App) -> (Entity, Entity, Entity) {
+        app.world_mut().commands().spawn_scene(bsn! {
+            @Scroll
+            Children [ @plain_button("A") -- @plain_button("B") ]
+        });
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let scroll = world
+            .query_filtered::<Entity, With<Scroll>>()
+            .single(world)
+            .unwrap();
+        let mut node = world.get_mut::<ComputedNode>(scroll).unwrap();
+        node.size = Vec2::new(200.0, 200.0);
+        node.content_size = Vec2::new(200.0, 400.0);
+        node.inverse_scale_factor = 1.0;
+        let children = world.get::<Children>(scroll).unwrap();
+        (scroll, children[0], children[1])
+    }
+
+    fn held(app: &App, control: Entity) -> bool {
+        app.world().entity(control).contains::<HeldByScroll>()
+    }
+
+    /// A second finger on a scroll another drags neither scrolls it nor,
+    /// lifting, ends the first one's drag.
+    ///
+    /// Wrong-answer: every finger's moves scroll it, adding up.
+    /// Ruled-out-by: the second finger's 30 dp leave it at the first's 20.
+    /// Wrong-answer: the latest finger to move drives it.
+    /// Ruled-out-by: the same 20.
+    /// Wrong-answer: any finger's end ends the drag.
+    /// Ruled-out-by: after the second finger's end, A still held and the
+    /// first finger's 5 dp scrolling at once, with no slop to pass again.
+    #[test]
+    fn a_second_finger_neither_adds_to_nor_ends_a_drag() {
+        let mut app = app();
+        let (scroll, a, b) = two_buttons(&mut app);
+        drag_with(&mut app, touch_n(1), a, Vec2::new(0.0, -20.0));
+        assert_eq!(scrolled(&app, scroll), 20.0);
+        drag_with(&mut app, touch_n(2), b, Vec2::new(0.0, -30.0));
+        assert_eq!(scrolled(&app, scroll), 20.0, "the second finger's moves");
+        end_drag_with(&mut app, touch_n(2), b);
+        assert!(held(&app, a), "the first finger's drag goes on");
+        drag_with(&mut app, touch_n(1), a, Vec2::new(0.0, -5.0));
+        assert_eq!(scrolled(&app, scroll), 25.0, "still scrolling");
+        end_drag_with(&mut app, touch_n(1), a);
+        assert!(!held(&app, a));
+    }
+
+    /// The finger driving a drag lifts while another is still down on the
+    /// scroll: that one carries the drag on from there, as Android's and
+    /// iOS's lists do. Nothing flings, the first finger's control is let
+    /// go, and the drag's speed is the new finger's alone.
+    ///
+    /// Wrong-answer: the first finger's lift ends the drag, flinging.
+    /// Ruled-out-by: no fling, though it flicked, beside the same flick
+    /// with no other finger down, which flings.
+    /// Wrong-answer: the drag ends, and the other finger starts a new one.
+    /// Ruled-out-by: its 5 dp scroll at once, short of the slop.
+    /// Wrong-answer: the drag hands over with the first finger's speed.
+    /// Ruled-out-by: the second finger, lifted without moving fast, doesn't
+    /// fling.
+    #[test]
+    fn a_finger_left_on_a_scroll_carries_its_drag_on() {
+        let flick = |app: &mut App, a: Entity| {
+            paced(app);
+            down(app, PointerId::Touch(1), a);
+            for _ in 0..3 {
+                drag_with(app, touch_n(1), a, Vec2::new(0.0, -20.0));
+            }
+            up(app, PointerId::Touch(1));
+            end_drag_with(app, touch_n(1), a);
+        };
+        let mut app = app();
+        let (scroll, a, _) = two_buttons(&mut app);
+        flick(&mut app, a);
+        assert!(fling_speed(&app, scroll) > 1000.0, "alone, it flings");
+
+        let mut app = self::app();
+        let (scroll, a, b) = two_buttons(&mut app);
+        down(&mut app, PointerId::Touch(2), b);
+        flick(&mut app, a);
+        assert_eq!(fling_speed(&app, scroll), 0.0, "handed over");
+        assert!(!held(&app, a), "the first finger's control is let go");
+        let at = scrolled(&app, scroll);
+        drag_with(&mut app, touch_n(2), b, Vec2::new(0.0, -5.0));
+        assert_eq!(scrolled(&app, scroll), at + 5.0, "carried on");
+        assert!(held(&app, b), "the scroll has the second finger's gesture");
+        up(&mut app, PointerId::Touch(2));
+        end_drag_with(&mut app, touch_n(2), b);
+        assert_eq!(fling_speed(&app, scroll), 0.0, "its own speed");
+        assert!(!held(&app, b));
+        assert_eq!(activated(&app), 0);
+    }
+
+    /// A finger landing on a list another finger is scrolling presses
+    /// nothing, as on a phone: the control under it is held off until it
+    /// lifts, and then let go without activating. Landing before the list
+    /// took the drag, it presses as usual.
+    ///
+    /// Wrong-answer: a second finger presses and taps as if alone.
+    /// Ruled-out-by: B not pressed, held, and not activated as it lifts.
+    /// Wrong-answer: the held control stays held once its finger lifts.
+    /// Ruled-out-by: B let go and enabled after the lift.
+    /// Wrong-answer: a finger's lift lets go of the control under it, held
+    /// or not by another finger too.
+    /// Ruled-out-by: A, the drag's, still held after a third finger on it
+    /// lifts.
+    /// Wrong-answer: any finger on a dragged area is held off.
+    /// Ruled-out-by: B pressed while the first drag is within the slop.
+    #[test]
+    fn a_finger_landing_on_a_scrolling_list_presses_nothing() {
+        let mut app = app();
+        let (_, a, b) = two_buttons(&mut app);
+        drag_with(&mut app, touch_n(1), a, Vec2::new(0.0, -20.0));
+        press_with(&mut app, touch_n(2), b);
+        let control = app.world().entity(b);
+        assert!(!control.contains::<Pressed>(), "not pressed");
+        assert!(control.contains::<HeldByScroll>(), "held off");
+        lift_with(&mut app, touch_n(2), b);
+        end_touch(&mut app, 2);
+        assert_eq!(activated(&app), 0, "not activated");
+        let control = app.world().entity(b);
+        assert!(!control.contains::<HeldByScroll>() && !control.contains::<InteractionDisabled>());
+        assert!(held(&app, a), "the first finger's drag goes on");
+        // A finger on the control the drag holds, lifting, leaves it held.
+        press_with(&mut app, touch_n(3), a);
+        lift_with(&mut app, touch_n(3), a);
+        assert!(held(&app, a), "still held by the drag");
+
+        // The control: the first finger is still within the slop.
+        let mut app = self::app();
+        let (_, a, b) = two_buttons(&mut app);
+        drag_with(&mut app, touch_n(1), a, Vec2::new(0.0, -3.0));
+        press_with(&mut app, touch_n(2), b);
+        assert!(app.world().entity(b).contains::<Pressed>(), "pressed");
+    }
+
+    /// Two buttons of a mouse on a scroll are two pointers: the second's
+    /// drag neither adds to nor ends the first's.
+    ///
+    /// Wrong-answer: a pointer is its id, whatever button: both buttons'
+    /// moves scroll it, and either's end ends the drag.
+    /// Ruled-out-by: the right button's 20 dp leave it at 20, and after its
+    /// end the left's 5 dp still scroll.
+    #[test]
+    fn a_mouse_drags_a_scroll_by_one_button() {
+        use bevy::picking::pointer::PointerButton;
+        let mut app = app();
+        let (scroll, a, _) = two_buttons(&mut app);
+        let dy = |dy| Vec2::new(0.0, dy);
+        drag_button(&mut app, mouse(), PointerButton::Primary, a, dy(-20.0));
+        drag_button(&mut app, mouse(), PointerButton::Secondary, a, dy(-20.0));
+        assert_eq!(scrolled(&app, scroll), 20.0);
+        end_drag_button(&mut app, mouse(), PointerButton::Secondary, a);
+        drag_button(&mut app, mouse(), PointerButton::Primary, a, dy(-5.0));
+        assert_eq!(scrolled(&app, scroll), 25.0);
+    }
+
+    /// A touch catching a fling while a drag is still under way (one
+    /// finger flung the scroll and lifted, another drags on) stops the
+    /// fling but leaves the drag its finger and its held control: each
+    /// control is let go as its own finger lifts.
+    ///
+    /// Wrong-answer: the catch takes the drag over, its control and its
+    /// finger in place of the drag's.
+    /// Ruled-out-by: A, the dragging finger's, let go as that finger ends,
+    /// not left held for good; B, the catcher's, let go as it lifts, while
+    /// A stays held.
+    #[test]
+    fn a_catch_leaves_a_drag_under_way_its_control() {
+        let mut app = app();
+        let (scroll, a, b) = two_buttons(&mut app);
+        paced(&mut app);
+        for _ in 0..3 {
+            drag(&mut app, a, -20.0);
+        }
+        end_drag_on(&mut app, a);
+        // A drag still going on as the scroll flings.
+        for _ in 0..3 {
+            drag(&mut app, a, -10.0);
+        }
+        assert!(fling_speed(&app, scroll) > 0.0);
+        assert!(held(&app, a));
+
+        press_with(&mut app, touch_n(2), b);
+        assert_eq!(fling_speed(&app, scroll), 0.0, "caught");
+        assert!(held(&app, b), "the catcher's control held off");
+        lift_with(&mut app, touch_n(2), b);
+        assert!(!held(&app, b), "let go as the catcher lifts");
+        assert!(held(&app, a), "the drag's still held");
+        end_drag_on(&mut app, a);
+        assert!(!held(&app, a), "let go as the drag ends");
+    }
+
+    /// A drag ends by its pointer's end or cancel wherever picking sends
+    /// it: to a target the drag no longer has under the scroll (a row
+    /// rebuilt or despawned mid-drag), the mouse's included, which is
+    /// never found lost. Another pointer's end there leaves it.
+    ///
+    /// Wrong-answer: a drag ends only by an end sent inside its area.
+    /// Ruled-out-by: the mouse's end elsewhere letting A go, and the
+    /// touch's cancel elsewhere too.
+    /// Wrong-answer: any end elsewhere ends it.
+    /// Ruled-out-by: touch 2's end elsewhere leaving A held.
+    #[test]
+    fn a_drag_ends_by_its_pointer_wherever_the_end_goes() {
+        let mut app = app();
+        let (_, a, _) = two_buttons(&mut app);
+        let elsewhere = app.world_mut().spawn(Node::default()).id();
+        drag_with(&mut app, mouse(), a, Vec2::new(0.0, -20.0));
+        end_drag_with(&mut app, touch_n(2), elsewhere);
+        assert!(held(&app, a), "another pointer's end");
+        end_drag_with(&mut app, mouse(), elsewhere);
+        assert!(!held(&app, a), "the mouse's end, elsewhere");
+
+        drag_with(&mut app, touch_n(1), a, Vec2::new(0.0, -20.0));
+        assert!(held(&app, a));
+        pick(
+            &mut app,
+            PointerCancel {
+                entity: elsewhere,
+                pointer: touch_n(1),
+                hit: hit(),
+            },
+        );
+        assert!(!held(&app, a), "the touch's cancel, elsewhere");
+
+        // A swipe: it ends, and turns the page.
+        let mut app = self::app();
+        let (_, pager, button) = paged(&mut app);
+        let elsewhere = app.world_mut().spawn(Node::default()).id();
+        drag_with(&mut app, mouse(), button, Vec2::new(-60.0, 0.0));
+        end_drag_with(&mut app, mouse(), elsewhere);
+        assert!(!held(&app, button), "the swipe's end, elsewhere");
+        assert_eq!(page(&app, pager), 2);
+    }
+
+    /// A drag whose pointer picking no longer has down is let go, though
+    /// no end or cancel reached the scroll: picking sends a cancel only to
+    /// what the pointer hovers, and a custom pointer is never found lost.
+    ///
+    /// Wrong-answer: a drag waits for its end or cancel.
+    /// Ruled-out-by: A let go once picking has the pointer up, with no
+    /// event since; held while picking has it down.
+    #[test]
+    fn a_drag_picking_no_longer_has_down_is_let_go() {
+        let custom = PointerId::Custom(bevy::asset::uuid::Uuid::from_u128(7));
+        let mut app = app();
+        let (_, a, _) = two_buttons(&mut app);
+        down(&mut app, custom, a);
+        drag_with(&mut app, pointer(custom), a, Vec2::new(0.0, -20.0));
+        app.update();
+        assert!(held(&app, a), "down");
+        up(&mut app, custom);
+        app.update();
+        assert!(!held(&app, a), "up");
+
+        // A swipe: let go, turning nothing.
+        let mut app = self::app();
+        let (_, pager, button) = paged(&mut app);
+        down(&mut app, custom, button);
+        drag_with(&mut app, pointer(custom), button, Vec2::new(-60.0, 0.0));
+        app.update();
+        assert!(held(&app, button), "a swipe, down");
+        up(&mut app, custom);
+        app.update();
+        assert!(!held(&app, button), "a swipe, up");
+        assert_eq!(page(&app, pager), 1, "as a cancel: no page turned");
+    }
+
+    /// The swipe area's pager page and how far its drag has gone.
+    fn swiped(app: &mut App) -> Vec2 {
+        let world = app.world_mut();
+        world
+            .query::<&crate::headless::PageSwipe>()
+            .single(world)
+            .unwrap()
+            .travelled()
+    }
+
+    /// A second finger on a paged list another swipes neither moves the
+    /// swipe nor, lifting, ends it.
+    ///
+    /// Wrong-answer: both fingers' moves add up.
+    /// Ruled-out-by: the swipe at the first finger's -60 after the
+    /// second's -60.
+    /// Wrong-answer: any finger's end ends the swipe.
+    /// Ruled-out-by: no page turned as the second finger ends, and the
+    /// page turned as the first does.
+    #[test]
+    fn a_second_finger_neither_adds_to_nor_ends_a_swipe() {
+        let mut app = app();
+        let (_, pager, button) = paged(&mut app);
+        lose_a_swipe(&mut app, button, -60.0);
+        drag_with(&mut app, touch_n(2), button, Vec2::new(-60.0, 0.0));
+        assert_eq!(swiped(&mut app), Vec2::new(-60.0, 0.0));
+        end_drag_with(&mut app, touch_n(2), button);
+        assert_eq!(page(&app, pager), 1, "the second finger's end");
+        assert!(held(&app, button), "the swipe goes on");
+        end_drag_on(&mut app, button);
+        assert_eq!(page(&app, pager), 2, "the first finger's end");
+    }
+
+    /// The finger swiping lifts while another is still down on the area:
+    /// that one carries the swipe on, as a phone's pages do. No page turns
+    /// as the first lifts, and the swipe's speed is the new finger's.
+    ///
+    /// Wrong-answer: the first finger's lift ends the swipe.
+    /// Ruled-out-by: the page that turns as it lifts alone stays put.
+    /// Wrong-answer: the swipe hands over with the first finger's speed,
+    /// a flick.
+    /// Ruled-out-by: the second finger, back to -40 dp (short of the 48 to
+    /// turn) and lifted slowly, turns nothing; and its first move, with
+    /// nothing to measure it from, leaves the speed at nothing.
+    #[test]
+    fn a_finger_left_on_a_swipe_carries_it_on() {
+        let swipe = |app: &mut App, button: Entity| {
+            paced(app);
+            down(app, PointerId::Touch(1), button);
+            lose_a_swipe(app, button, -60.0);
+            up(app, PointerId::Touch(1));
+            end_drag_on(app, button);
+        };
+        let mut app = app();
+        let (_, pager, button) = paged(&mut app);
+        swipe(&mut app, button);
+        assert_eq!(page(&app, pager), 2, "alone, it turns");
+
+        let mut app = self::app();
+        let (_, pager, button) = paged(&mut app);
+        down(&mut app, PointerId::Touch(2), button);
+        swipe(&mut app, button);
+        assert_eq!(page(&app, pager), 1, "handed over");
+        assert_eq!(swiped(&mut app), Vec2::new(-60.0, 0.0));
+        drag_with(&mut app, touch_n(2), button, Vec2::new(20.0, 0.0));
+        assert_eq!(swiped(&mut app), Vec2::new(-40.0, 0.0), "carried on");
+        let world = app.world_mut();
+        let velocity = world
+            .query::<&crate::headless::PageSwipe>()
+            .single(world)
+            .unwrap()
+            .velocity();
+        assert_eq!(velocity, Vec2::ZERO, "one move of its own: no speed yet");
+        up(&mut app, PointerId::Touch(2));
+        end_drag_with(&mut app, touch_n(2), button);
+        assert_eq!(page(&app, pager), 1, "its own speed: no flick");
+        assert!(!held(&app, button));
+    }
+
+    /// A finger landing on an area another finger swipes presses nothing:
+    /// the control under it is held off until it lifts.
+    ///
+    /// Wrong-answer: a second finger presses and taps as if alone.
+    /// Ruled-out-by: B not pressed, and not activated as it lifts.
+    #[test]
+    fn a_finger_landing_on_a_swipe_presses_nothing() {
+        use crate::headless::{PageSwipe, Pager};
+        let mut app = app();
+        app.world_mut().commands().spawn_scene(bsn! {
+            PageSwipe
+            Pager { pages: 3 }
+            Node
+            Children [ @plain_button("A") -- @plain_button("B") ]
+        });
+        app.update();
+        let world = app.world_mut();
+        let area = world
+            .query_filtered::<Entity, With<PageSwipe>>()
+            .single(world)
+            .unwrap();
+        let children = world.get::<Children>(area).unwrap();
+        let (a, b) = (children[0], children[1]);
+        drag_with(&mut app, touch_n(1), a, Vec2::new(-30.0, 0.0));
+        assert!(held(&app, a));
+        press_with(&mut app, touch_n(2), b);
+        assert!(!app.world().entity(b).contains::<Pressed>(), "not pressed");
+        lift_with(&mut app, touch_n(2), b);
+        end_touch(&mut app, 2);
+        assert_eq!(activated(&app), 0, "not activated");
+        assert!(!held(&app, b));
+        assert!(held(&app, a), "the swipe goes on");
+    }
+
+    /// A second finger on an area that has the gesture is part of it: the
+    /// area around doesn't take that finger's drag either, though it never
+    /// saw the first finger's (taken at its first move).
+    ///
+    /// Wrong-answer: an area ignores a second finger's drag and lets it
+    /// go on to the area around.
+    /// Ruled-out-by: the swipe around a scrolled list turning no page for
+    /// the second finger's swipe, and the scroll around a swiped area not
+    /// scrolling for the second finger's drag up.
+    #[test]
+    fn a_second_finger_goes_no_further_than_the_area_with_the_gesture() {
+        use crate::headless::{PageSwipe, Pager};
+        let mut app = app();
+        app.world_mut().commands().spawn_scene(bsn! {
+            PageSwipe
+            Pager { pages: 2 }
+            Node
+            Children [
+                @Scroll
+                Children [ @plain_button("ROW") ]
+            ]
+        });
+        app.update();
+        let world = app.world_mut();
+        let scroll = world
+            .query_filtered::<Entity, With<Scroll>>()
+            .single(world)
+            .unwrap();
+        let pager = world
+            .query_filtered::<Entity, With<Pager>>()
+            .single(world)
+            .unwrap();
+        let button = world
+            .query_filtered::<Entity, With<Button>>()
+            .single(world)
+            .unwrap();
+        let mut node = world.get_mut::<ComputedNode>(scroll).unwrap();
+        node.size = Vec2::new(200.0, 200.0);
+        node.content_size = Vec2::new(200.0, 400.0);
+        node.inverse_scale_factor = 1.0;
+        drag_with(&mut app, touch_n(1), button, Vec2::new(0.0, -20.0));
+        drag_with(&mut app, touch_n(2), button, Vec2::new(-30.0, 0.0));
+        drag_with(&mut app, touch_n(2), button, Vec2::new(-30.0, 0.0));
+        end_drag_with(&mut app, touch_n(2), button);
+        assert_eq!(page(&app, pager), 0, "no page turned");
+
+        let mut app = self::app();
+        let (scroll, _, button) = paged(&mut app);
+        drag_with(&mut app, touch_n(1), button, Vec2::new(-30.0, 0.0));
+        drag_with(&mut app, touch_n(2), button, Vec2::new(0.0, -30.0));
+        assert_eq!(scrolled(&app, scroll), 0.0, "not scrolled");
     }
 }

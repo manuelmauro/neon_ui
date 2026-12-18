@@ -606,3 +606,111 @@ fn an_inner_carousel_keeps_its_swipes() {
     lift(&mut app, rows[0]);
     assert_eq!(page(&app, outer), 1);
 }
+
+/// Touch `id`.
+fn touch(id: u64) -> Pointer {
+    let mut pointer = pointer();
+    pointer.id = PointerId::Touch(id);
+    pointer
+}
+
+/// Moves touch `id` on `on` by `dx` dp, in moves of 4 dp a frame.
+fn slide_with(app: &mut App, id: u64, on: Entity, dx: f32) {
+    let moves = (dx.abs() / 4.0).round().max(1.0) as usize;
+    for _ in 0..moves {
+        app.world_mut().trigger(PointerDrag {
+            entity: on,
+            pointer: touch(id),
+            button: PointerButton::Primary,
+            distance: Vec2::ZERO,
+            delta: Vec2::new(dx / moves as f32, 0.0),
+        });
+        app.update();
+    }
+}
+
+fn lift_with(app: &mut App, id: u64, on: Entity) {
+    let end = PointerDragEnd {
+        entity: on,
+        pointer: touch(id),
+        button: PointerButton::Primary,
+        distance: Vec2::ZERO,
+    };
+    app.world_mut().trigger(end.clone());
+    app.world_mut().write_message(end);
+    app.update();
+}
+
+/// Picking has touch `id` down on `on`, as from its press to its lift.
+fn down(app: &mut App, id: u64, on: Entity) {
+    use bevy::picking::events::PointerState;
+    let location = touch(id).location();
+    let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
+    app.world_mut()
+        .get_resource_or_init::<PointerState>()
+        .get_mut(PointerId::Touch(id), PointerButton::Primary)
+        .pressing
+        .insert(on, (location, bevy::platform::time::Instant::now(), hit));
+}
+
+/// Picking no longer has touch `id` down.
+fn up(app: &mut App, id: u64) {
+    app.world_mut()
+        .resource_mut::<bevy::picking::events::PointerState>()
+        .clear(PointerId::Touch(id));
+}
+
+/// A second finger on a carousel another pans neither pans it nor,
+/// lifting, lets go of the pan: the pages follow the first finger alone.
+///
+/// Wrong-answer: both fingers' moves pan it, adding up.
+/// Ruled-out-by: the pan still a quarter after the second finger's 100 dp.
+/// Wrong-answer: any finger's lift lets the pan go.
+/// Ruled-out-by: still dragged, nothing committed, as the second lifts;
+/// and the first finger's 120 dp more panning on from there.
+#[test]
+fn a_second_finger_neither_pans_nor_lets_go_of_a_carousel() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let on = button(&mut app, carousel, 0);
+    drag(&mut app, on, -100.0);
+    assert_eq!(pan(&app, carousel), 0.25);
+    slide_with(&mut app, 2, on, -100.0);
+    assert_eq!(pan(&app, carousel), 0.25, "the second finger's moves");
+    lift_with(&mut app, 2, on);
+    assert!(app.world().get::<Carousel>(carousel).unwrap().dragging());
+    assert!(committed(&app).is_empty());
+    slide(&mut app, on, -120.0, 4.0);
+    assert!((pan(&app, carousel) - 0.55).abs() < 1e-5);
+    frames(&mut app, 10);
+    lift(&mut app, on);
+    assert_eq!(committed(&app), [1]);
+}
+
+/// The finger panning a carousel lifts while another is still down on it:
+/// that one carries the pan on from where it is, as a phone's pages do.
+///
+/// Wrong-answer: the first finger's lift lets the pan go, and the other
+/// finger takes it afresh, past the slop.
+/// Ruled-out-by: still dragged and nothing committed as the first lifts,
+/// and the second finger's 100 dp panning a quarter page on from there.
+#[test]
+fn a_finger_left_on_a_carousel_carries_the_pan_on() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let on = button(&mut app, carousel, 0);
+    down(&mut app, 1, on);
+    down(&mut app, 2, on);
+    drag(&mut app, on, -150.0);
+    assert!((pan(&app, carousel) - 0.375).abs() < 1e-5);
+    up(&mut app, 1);
+    lift(&mut app, on);
+    assert!(app.world().get::<Carousel>(carousel).unwrap().dragging());
+    assert!(committed(&app).is_empty());
+    slide_with(&mut app, 2, on, -100.0);
+    assert!((pan(&app, carousel) - 0.625).abs() < 1e-5, "carried on");
+    frames(&mut app, 10);
+    up(&mut app, 2);
+    lift_with(&mut app, 2, on);
+    assert_eq!(committed(&app), [1]);
+}
