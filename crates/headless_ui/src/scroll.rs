@@ -1021,6 +1021,8 @@ mod tests {
         app.world_mut().entity_mut(scroll).insert(Scroll);
         app.update();
         assert_eq!(activates_on(&app, control), (false, true), "a scroll again");
+        assert_eq!(activates_on(&app, inner), (false, false), "no control");
+        assert!(!app.world().entity(inner).contains::<TapsInScroll>());
     }
 
     /// A control a game despawns as another is held to a tap, in the same

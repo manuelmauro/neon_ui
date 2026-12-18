@@ -184,7 +184,7 @@ fn update_focus_rings(
     ),
 ) {
     // Both read, so that neither is left to be read next time.
-    let unmarked = unmarked.read().count() + unmarked_within.read().count() > 0;
+    let unmarked = unmarked.read().count() + unmarked_within.read().count() != 0;
     let marked = !marked.is_empty();
     if !focus.is_changed() && !focus_visible.is_changed() && !unmarked && !marked {
         return;
@@ -427,11 +427,13 @@ pub(crate) mod tests {
     }
 
     /// A widget that stops being an indicator while its ring shows has its
-    /// own outline back at once, focus staying where it is.
+    /// own outline back at once, focus staying where it is; and so does a
+    /// group that stops being one, around it.
     ///
     /// Wrong answer: rings let go of only as the focus moves, which leaves
     /// the ring on, and the game's outline held back, until it does.
-    /// Ruled out by: the gold outline back with the focus unmoved.
+    /// Ruled out by: the gold outline back with the focus unmoved, on the
+    /// widget and on the group.
     #[test]
     fn a_widget_no_longer_an_indicator_has_its_own_outline_back() {
         let (mut app, w) = app();
@@ -440,7 +442,21 @@ pub(crate) mod tests {
             .entity_mut(w.ringed)
             .remove::<FocusIndicator>();
         app.update();
-        assert_eq!(outline(&app, w.ringed), Some(own()));
+        assert_eq!(outline(&app, w.ringed), Some(own()), "a widget");
+
+        let (mut app, _) = self::app();
+        let world = app.world_mut();
+        let group = world
+            .spawn((Node::default(), FocusWithinIndicator, own()))
+            .id();
+        let inside = world.spawn((Node::default(), ChildOf(group))).id();
+        focus(&mut app, Some(inside));
+        assert_eq!(outline(&app, group), Some(ring(&app)), "lit");
+        app.world_mut()
+            .entity_mut(group)
+            .remove::<FocusWithinIndicator>();
+        app.update();
+        assert_eq!(outline(&app, group), Some(own()), "a group");
     }
 
     /// A ring a fade has cleared, a fade of no time begun late in a frame,
