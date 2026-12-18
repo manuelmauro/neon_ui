@@ -231,7 +231,8 @@ impl Plugin for AnimPlugin {
         if app.is_plugin_added::<AnimPlugin>() {
             return;
         }
-        app.register_type::<FadeOut>()
+        app.add_plugins(crate::popup::PopupPlugin)
+            .register_type::<FadeOut>()
             .add_observer(start_fade)
             .add_observer(stop_fade)
             .add_observer(adopt_newcomer::<ChildOf>)

@@ -1006,7 +1006,8 @@ fn scroll_into_view(
 /// placed, then focused options scrolled into view,
 /// after layout.
 pub(super) fn plugin(app: &mut App) {
-    app.register_type::<Dropdown>()
+    app.add_plugins(crate::popup::PopupPlugin)
+        .register_type::<Dropdown>()
         .register_type::<DropdownPlacement>()
         .register_type::<DropdownPopup>()
         .register_type::<DropdownList>()

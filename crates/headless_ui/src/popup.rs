@@ -19,9 +19,77 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 /// is no root: Bevy lays it out, draws it and sends its input in that
 /// parent, and it is under that parent for the kit as well, its owner
 /// only despawning it.
+///
+/// A node can't be its own popup's owner, nor be under it: a `PopupOf`
+/// naming what is under the popup is taken off as it is put on, with a
+/// warning, as Bevy takes off a relationship naming the entity itself. A
+/// `ChildOf` that moves an owner under its own popup makes a loop, the
+/// game's error, as a loop of `ChildOf` is in Bevy; the kit's walks end on
+/// one, but what they cover in it is then left undefined.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[relationship(relationship_target = Popups)]
 pub struct PopupOf(#[entities] pub Entity);
+
+/// What the kit does with popups wherever they are walked: added by the
+/// fades and by the headless widgets. Added more than once, it sets up
+/// once.
+pub(crate) struct PopupPlugin;
+
+impl Plugin for PopupPlugin {
+    fn build(&self, app: &mut App) {
+        // While a plugin builds it isn't counted as added yet, so this
+        // finds only an earlier one.
+        if app.is_plugin_added::<PopupPlugin>() {
+            return;
+        }
+        app.add_observer(refuse_loop);
+    }
+
+    fn is_unique(&self) -> bool {
+        false
+    }
+}
+
+/// Takes off a `PopupOf` that names what is under the popup. An observer,
+/// not a hook: it runs after the relationship is linked, so taking it off
+/// unlinks it.
+fn refuse_loop(insert: On<Insert<PopupOf>>, tree: UiTree, mut commands: Commands) {
+    let entity = insert.entity;
+    // A popup with a parent is under that parent, and one naming itself
+    // Bevy refuses.
+    let Ok(&PopupOf(owner)) = tree.owners.get(entity) else {
+        return;
+    };
+    if owner == entity || tree.parents.contains(entity) {
+        return;
+    }
+    if tree.up(owner).any(|e| e == entity) {
+        warn!(
+            "PopupOf({owner}) on {entity} names a node under it, which would put it under itself; \
+             the PopupOf has been removed"
+        );
+        commands.entity(entity).remove::<PopupOf>();
+    }
+}
+
+/// `start`, then each entity `above` the last, until there is none, or
+/// the walk is found going round a loop (by Brent's method: a mark moved
+/// on at each power of two steps, and met again only on a loop), which
+/// costs a comparison a step.
+fn walk_up(
+    start: Entity,
+    above: impl Fn(Entity) -> Option<Entity>,
+) -> impl Iterator<Item = Entity> {
+    let (mut mark, mut steps, mut lap) = (start, 0u32, 1u32);
+    std::iter::successors(Some(start), move |&e| {
+        let next = above(e).filter(|&next| next != mark)?;
+        steps += 1;
+        if steps == lap {
+            (mark, steps, lap) = (next, 0, lap.saturating_mul(2));
+        }
+        Some(next)
+    })
+}
 
 /// The popups of a node (see [`PopupOf`]), despawned with it.
 #[derive(Component, Debug, Default, PartialEq, Eq)]
@@ -65,20 +133,25 @@ impl UiTree<'_, '_> {
         }
     }
 
-    /// `entity`, then everything it is under, nearest first.
+    /// `entity`, then everything it is under, nearest first. On a loop
+    /// (see [`PopupOf`]) it ends, some of the loop given twice.
     pub(crate) fn up(&self, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
-        std::iter::successors(Some(entity), |&e| self.above(e))
+        walk_up(entity, |e| self.above(e))
     }
 
     /// `entity`, then everything under it: its children; its popups but
-    /// those with a parent, which are under that parent; and theirs.
+    /// those with a parent, which are under that parent; and theirs. A
+    /// walk down reaches a loop only from a node on it, as each node is
+    /// under one other, so it ends there, back at `entity`.
     pub(crate) fn down(&self, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
+        let start = entity;
         let mut stack = vec![entity];
         std::iter::from_fn(move || {
             let entity = stack.pop()?;
-            stack.extend(self.children.get(entity).into_iter().flatten());
+            let children = self.children.get(entity).into_iter().flatten();
             let popups = self.popups.get(entity).into_iter().flatten();
-            stack.extend(popups.filter(|&&popup| !self.parents.contains(popup)));
+            let popups = popups.filter(|&&popup| !self.parents.contains(popup));
+            stack.extend(children.chain(popups).filter(|&&e| e != start));
             Some(entity)
         })
     }
@@ -290,5 +363,76 @@ mod tests {
         assert_eq!(alpha(&app, popup), alpha(&app, owner));
         assert!(alpha(&app, owner) < 1.0);
         assert_eq!(alpha(&app, host), 1.0);
+    }
+
+    /// A `PopupOf` that would put a node under itself, its owner being
+    /// under it, is taken off as it is put on, as Bevy takes off a
+    /// relationship to the entity itself; a fade on it then runs.
+    ///
+    /// Wrong answer: a walk up from the popup that goes round the loop for
+    /// ever. Ruled out by the frames finishing, and the popup left a root.
+    #[test]
+    fn a_popup_of_what_is_under_it_is_refused() {
+        let mut app = fade_app();
+        let popup = node(&mut app);
+        let part = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ChildOf(popup),
+            ))
+            .id();
+        app.world_mut().entity_mut(popup).insert(PopupOf(part));
+        app.world_mut().entity_mut(popup).insert(FADE);
+        frames(&mut app, 3);
+        assert_eq!(app.world().get::<PopupOf>(popup), None);
+        assert!(app.world().get::<Popups>(part).is_none());
+        assert!(inert(&app, part));
+        assert_eq!(alpha(&app, part), alpha(&app, popup));
+    }
+
+    /// A loop that a `ChildOf` closes through a popup, an owner moved
+    /// under its own popup, is the game's error, as a loop of `ChildOf`
+    /// is in Bevy; the kit's walks still end on it, from a node on the
+    /// loop and from one under it.
+    ///
+    /// Wrong answer: walks that stop only at a root, and so go round the
+    /// loop for ever. Ruled out by the frames finishing.
+    #[test]
+    fn walks_end_on_a_loop_through_a_popup() {
+        let mut app = fade_app();
+        let owner = node(&mut app);
+        let popup = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                PopupOf(owner),
+            ))
+            .id();
+        let part = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ChildOf(popup),
+            ))
+            .id();
+        let under = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ChildOf(part),
+            ))
+            .id();
+        app.world_mut().entity_mut(owner).insert(FADE);
+        app.world_mut().entity_mut(owner).insert(ChildOf(part));
+        frames(&mut app, 3);
+        for e in [owner, popup, part, under] {
+            assert!(inert(&app, e));
+            assert!(alpha(&app, e) < 1.0);
+        }
     }
 }
