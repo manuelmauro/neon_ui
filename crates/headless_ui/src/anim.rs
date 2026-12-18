@@ -654,7 +654,7 @@ impl Colours for InlineImage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::time::TimeUpdateStrategy;
+    use bevy::{time::TimeUpdateStrategy, ui::widget::ImageNodeSize};
     use std::time::Duration;
 
     fn app() -> App {
@@ -1377,6 +1377,67 @@ mod tests {
         fades_and_comes_back(image, |i| vec![i.color]);
     }
 
+    /// An image's tint fades, and comes back, without marking the image
+    /// as changed, which would lay the screen out: the mark is on its
+    /// `ImageNodeSize`, as `ImageRedraw` writes it.
+    ///
+    /// Wrong answers: the tint dimmed again each frame from what it shows,
+    /// or put back other than as it was; and the tint written as a change
+    /// to the `ImageNode`. Ruled out by: a red tint, not the white an
+    /// image has by default, checked exactly 0.4 s in and once put back;
+    /// the image's own change tick checked never to move.
+    #[test]
+    fn an_image_tint_fades_and_comes_back() {
+        let mut app = app();
+        let root = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ImageNode {
+                    color: RED,
+                    ..default()
+                },
+            ))
+            .id();
+        app.update();
+        let ticks = |app: &App| {
+            let image = app.world().entity(root);
+            [
+                image.get_ref::<ImageNode>().unwrap().last_changed(),
+                image.get_ref::<ImageNodeSize>().unwrap().last_changed(),
+            ]
+        };
+        let [image, _] = ticks(&app);
+        let tint = |app: &App| app.world().get::<ImageNode>(root).unwrap().color;
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        for _ in 0..5 {
+            app.update();
+        }
+        let left = alpha(&app, root);
+        assert!(left > 0.0 && left < 1.0, "fading: {left}");
+        assert_eq!(tint(&app), faded(RED, left), "as faint as the background");
+        let [_, size] = ticks(&app);
+        app.update();
+        assert_ne!(ticks(&app)[1], size, "drawn again as it fades");
+        for _ in 0..10 {
+            app.update();
+        }
+        let then = ticks(&app);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(ticks(&app), then, "a finished fade writes nothing");
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(tint(&app), RED, "put back");
+        let [now, size] = ticks(&app);
+        assert_ne!(size, then[1], "put back, as a change to be drawn");
+        assert_eq!(now, image, "never laid out");
+    }
+
     fn gradient_colours(gradients: &[Gradient]) -> Vec<Color> {
         let mut colours = Vec::new();
         for gradient in gradients {
@@ -1611,11 +1672,14 @@ mod tests {
     /// come back each as it was once the fade is taken away; so do they
     /// after a component before them has gone.
     ///
-    /// Wrong answer: a colour known by what the fade left it as alone,
+    /// Wrong answers: a colour known by what the fade left it as alone,
     /// when a fade that is over leaves all of them clear and alike, so
-    /// that one comes back in another's alpha. Ruled out by: four sides of
-    /// one red, at four alphas (one of them clear), and a ring of that red
-    /// taken away before them.
+    /// that one comes back in another's alpha; and components numbered
+    /// among those the node has, so that the sides, a component earlier
+    /// once the one before them has gone, are found nowhere and taken for
+    /// written clear. Ruled out by: four sides of one red, at four alphas
+    /// (one of them clear), and a corner fill of that red, drawn before
+    /// them, taken away.
     #[test]
     fn colours_alike_but_for_alpha_come_back_each_as_it_was() {
         let red = |alpha| Color::srgba(1.0, 0.0, 0.0, alpha);
@@ -1628,11 +1692,7 @@ mod tests {
         let mut app = app();
         let root = app
             .world_mut()
-            .spawn((
-                Node::default(),
-                Outline::new(Val::Px(2.0), Val::ZERO, red(0.9)),
-                border,
-            ))
+            .spawn((Node::default(), OuterColor(red(0.9)), border))
             .id();
         app.world_mut()
             .entity_mut(root)
@@ -1645,7 +1705,7 @@ mod tests {
             [b.top, b.right, b.bottom, b.left]
         };
         assert_eq!(sides(&app), [red(0.0); 4], "faded all the way");
-        app.world_mut().entity_mut(root).remove::<Outline>();
+        app.world_mut().entity_mut(root).remove::<OuterColor>();
         for _ in 0..2 {
             app.update();
         }
