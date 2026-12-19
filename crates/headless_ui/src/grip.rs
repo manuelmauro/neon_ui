@@ -16,8 +16,8 @@
 //!   lifts. So is the control under each finger already down on it.
 //! - When the finger the drag follows lifts, or is cancelled, while
 //!   another is still down on the area, that one carries the drag on from
-//!   where it is; but not one another area has the gesture under, whose
-//!   drags this area never sees.
+//!   where it is; but not one on an area inside it that has the gesture,
+//!   whose gesture that finger is part of.
 //! - An area inside one that has the gesture takes none: every finger on
 //!   it is the outer area's.
 //! - A drag ends by its finger, wherever picking sends the end: picking
@@ -298,7 +298,8 @@ impl FingersDown<'_, '_> {
 
     /// The finger to carry a drag on `area` on as its finger lifts:
     /// another picking has down inside it, the earliest pressed, but not
-    /// one `lost`, nor one another area has (see [`Taken::passes`]).
+    /// one `lost`, nor one on an area inside it that has the gesture,
+    /// whose gesture the finger is part of (see [`Taken::between`]).
     /// Picking forgets a finger as it lifts, or is cancelled, so not the
     /// one that did.
     pub fn next_inside(
@@ -309,7 +310,7 @@ impl FingersDown<'_, '_> {
     ) -> Option<Finger> {
         self.down_inside(area)
             .into_iter()
-            .find(|&(finger, on)| !lost(finger) && !taken.passes(area, finger, on, &self.parents))
+            .find(|&(finger, on)| !lost(finger) && !taken.between(on, area, &self.parents))
             .map(|(finger, _)| finger)
     }
 
@@ -373,9 +374,19 @@ impl Fingers<'_, '_> {
     }
 }
 
-/// The finger each area has the gesture under, kept as lifts change it
-/// within a frame: an area can't hand its drag to one another area has.
-pub(crate) struct Taken(Vec<(Entity, Finger)>);
+/// The areas that have the gesture, as the frame's lifts start: what an
+/// area handing its drag on goes by.
+///
+/// Only an area between a finger and the area handing over matters. A
+/// finger's drags reach the areas on its path alone, so no area off it
+/// can have the gesture under it. One between is the finger's to carry
+/// on with (rule 2 of `follow-one-finger-per-drag-area`). One around the
+/// area handing over leaves it nothing to take: an area inside one with
+/// the gesture takes none (rule 3), so the finger it follows there drives
+/// nothing. And lifts never give an area a gesture, only take one away
+/// or hand it to another of the area's fingers, so the areas that have
+/// one as the lifts start are all those between that ever can.
+pub(crate) struct Taken(Vec<Entity>);
 
 impl Taken {
     /// Of `areas`, each with the finger it has the gesture under, if any.
@@ -383,41 +394,19 @@ impl Taken {
         Taken(
             areas
                 .into_iter()
-                .filter_map(|(area, finger)| Some((area, finger?)))
+                .filter_map(|(area, finger)| finger.map(|_| area))
                 .collect(),
         )
     }
 
-    /// Whether an area other than `area` has the gesture under `finger`.
-    pub fn elsewhere(&self, area: Entity, finger: Finger) -> bool {
-        self.0
-            .iter()
-            .any(|&(other, under)| other != area && under == finger)
-    }
-
-    /// Whether `area` can't be handed `finger`, down on `on`: another area
-    /// has the gesture under it, whose drags `area` would never see; or an
-    /// area between `on` and `area` has a gesture, so the finger is part
-    /// of it (it is that area's to carry on with). The second holds
-    /// however the areas' lifts are ordered: the inner area may not have
-    /// taken the finger yet this frame.
-    pub fn passes(
-        &self,
-        area: Entity,
-        finger: Finger,
-        on: Entity,
-        parents: &Query<&ChildOf>,
-    ) -> bool {
-        self.elsewhere(area, finger)
-            || path(on, parents)
-                .take_while(|&e| e != area)
-                .any(|e| self.0.iter().any(|&(other, _)| other == e))
-    }
-
-    /// `area` has the gesture under `finger` now, if any.
-    pub fn set(&mut self, area: Entity, finger: Option<Finger>) {
-        self.0.retain(|&(other, _)| other != area);
-        self.0.extend(finger.map(|finger| (area, finger)));
+    /// Whether an area between `on` and `area` (`on` included, `area`
+    /// not) has the gesture: a finger down on `on` is part of it, for
+    /// that area to carry on with, however the areas' lifts are ordered
+    /// in the frame.
+    pub fn between(&self, on: Entity, area: Entity, parents: &Query<&ChildOf>) -> bool {
+        path(on, parents)
+            .take_while(|&e| e != area)
+            .any(|e| self.0.contains(&e))
     }
 }
 

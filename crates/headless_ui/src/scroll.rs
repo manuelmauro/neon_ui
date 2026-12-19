@@ -298,8 +298,8 @@ fn drag_scroll(
 /// [`grip`](crate::grip)).
 ///
 /// As the finger the drag follows lifts, or is cancelled, the drag is
-/// handed to another finger down inside the scroll, if any (but one
-/// another area has the gesture under), which carries it on from there,
+/// handed to another finger down inside the scroll, if any (but one on
+/// an area inside it that has the gesture), which carries it on from there,
 /// measuring its own speed. Otherwise the drag ends, and flings on if it
 /// was still moving as the finger lifted; a cancelled one doesn't fling.
 /// Each finger off the scroll drops what it held; picking sends the click
@@ -334,14 +334,13 @@ pub(crate) fn follow_fingers(
     }
     let now = time.elapsed_secs_f64();
     let lifts = fingers.lifts();
-    let mut taken = areas.p0().taken();
+    let taken = areas.p0().taken();
     for (area, mut state, mut overscroll) in &mut areas.p1() {
         // Only a scroll a lift concerns is written, so a resting one reads
         // as unchanged.
         for lift in fingers.off(&state.grip, &lifts) {
             let next = || fingers.down.next_inside(area, &taken, |_| false);
             lift_off((&mut state, &mut overscroll), lift, next, now);
-            taken.set(area, state.gesture());
         }
     }
 }
@@ -399,13 +398,12 @@ pub(crate) fn forget_lost_drags(
         return;
     };
     let lost = |finger: Finger| touch_lost(finger.pointer, &touches);
-    let mut taken = areas.p0().taken();
+    let taken = areas.p0().taken();
     let now = time.elapsed_secs_f64();
     for (area, mut state, mut overscroll) in &mut areas.p1() {
         for lift in state.grip.lost(lost) {
             let next = || down.next_inside(area, &taken, lost);
             lift_off((&mut state, &mut overscroll), lift, next, now);
-            taken.set(area, state.gesture());
         }
     }
 }

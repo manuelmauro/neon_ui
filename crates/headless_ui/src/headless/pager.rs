@@ -471,14 +471,13 @@ pub(crate) fn forget_lost_swipes(
         return;
     };
     let lost = |finger: Finger| touch_lost(finger.pointer, &touches);
-    let mut taken = areas.p0().taken();
+    let taken = areas.p0().taken();
     for (area, mut swipe, mut overscroll) in &mut areas.p1() {
         for lift in swipe.grip.lost(lost) {
             let next = || down.next_inside(area, &taken, lost);
             if let Some(ended) = lift_off((&mut swipe, &mut overscroll), lift, next) {
                 lost_swipes.0.push((area, ended));
             }
-            taken.set(area, swipe.gesture());
         }
     }
 }
@@ -488,8 +487,8 @@ pub(crate) fn forget_lost_swipes(
 /// or hands it over.
 ///
 /// As the finger the swipe follows lifts, or is cancelled, the swipe is
-/// handed to another finger down inside the area, if any (but one another
-/// area has the gesture under), which carries it on from where it is (a
+/// handed to another finger down inside the area, if any (but one on an
+/// area inside it that has the gesture), which carries it on from where it is (a
 /// carousel's pan with it), its speed measured afresh. Otherwise the swipe
 /// ends, and turns the page if it went far enough, or commits a carousel
 /// to a page; a cancelled one turns nothing. Each finger off the area
@@ -539,7 +538,7 @@ pub(crate) fn end_swipes(
             (area, swiped, false, threshold)
         })
         .collect();
-    let mut taken = areas.p0().taken();
+    let taken = areas.p0().taken();
     for (area, mut swipe, mut overscroll, threshold) in &mut areas.p1() {
         // Only an area a lift concerns is written.
         for lift in fingers.off(&swipe.grip, &lifts) {
@@ -547,7 +546,6 @@ pub(crate) fn end_swipes(
             if let Some(swiped) = lift_off((&mut swipe, &mut overscroll), lift, next) {
                 ended.push((area, swiped, lift.end == End::Lifted, threshold.copied()));
             }
-            taken.set(area, swipe.gesture());
         }
     }
     for (area, ended, may_turn, threshold) in ended {

@@ -70,12 +70,15 @@ of a mouse are two fingers), recorded in a `Grip`:
    turns, a carousel stays grabbed, and the speed is measured afresh.
    Before the drag has picked its way, the new finger's own drag picks
    it. Fingers pressed at one instant (picking stamps a frame's presses
-   alike) go in a fixed order. The drag isn't handed to a finger another
-   area has the gesture under, whose drags it would never see, nor to one
-   on an area inside it that has the gesture: that finger is part of the
-   inner area's gesture (rule 2), even before the inner area has taken it
-   in the frame both lift in, as a list's lifts are seen to before a
-   swipe's inside it.
+   alike) go in a fixed order. The drag isn't handed to a finger on an
+   area inside it that has the gesture: that finger is part of the inner
+   area's gesture (rule 2), even before the inner area has taken it in
+   the frame both lift in, as a list's lifts are seen to before a swipe's
+   inside it. No other area can have the gesture under a finger down
+   inside this one but one around it, and then this one takes no gesture
+   (rule 3): it may follow that finger, which drives nothing here. So the
+   areas with the gesture as the frame's lifts start are all the rule
+   goes by: lifts never give an area a gesture.
 5. **Ends are matched by finger.** Each area reads every release and
    drag end, wherever picking sent it, and keeps its own fingers'. A
    finger picking no longer has down, with neither heard, was cancelled.
