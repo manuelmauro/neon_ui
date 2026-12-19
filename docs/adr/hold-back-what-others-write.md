@@ -361,9 +361,17 @@ How each is kept to its rule:
   (`UiSystems::Stack`) and so before a pointer can reach it, not as it
   comes: a page copied whole is copied
   before its children, and a shield given it as it landed would be a
-  second once its own was copied. A page taken out of its carousel has
-  its shield hidden, and a node no longer a page loses its shield, so
-  neither is left under one it can't be tapped through.
+  second once its own was copied. `Structure` keeps every shield over
+  exactly one page, its only one, whatever moved or copied it: a page
+  taken out of its carousel has its shield hidden, kept for a carousel
+  it may be put back in, and any other shield is despawned (over a node
+  no longer a page, which loses it at once as well, over a copy of a
+  page that is none, over a node it was moved onto, or a second over a
+  page), so no node is left under one it can't be tapped through. Such
+  a node has back, too, what the carousel wrote to the page (its
+  translation, visibility and grid cell), as a node is spawned with
+  them, so it shows; and a copy of a page is not parked with it, as
+  nothing would let go of one that is no page.
 - **A copy** of a node is held by the mark if the node is marked, and by
   the kit's holders as their rules find it, as a node spawned there is:
   a copy on a page off the keys is held as it lands there, and one with
