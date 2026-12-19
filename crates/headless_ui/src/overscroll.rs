@@ -33,7 +33,7 @@ const PULL_SCALE: f32 = 80.0;
 /// How long a glow takes to fade once the drag lets go.
 const FADE_SECONDS: f32 = 0.35;
 /// How far a fling running into an edge pulls it, in seconds of its speed.
-const ABSORB_SECONDS: f32 = 0.04;
+pub(crate) const ABSORB_SECONDS: f32 = 0.04;
 
 /// The colour edges glow in. A kit keeps it in step with its palette;
 /// insert your own to change it.
@@ -72,8 +72,12 @@ impl Edge {
 pub struct Overscroll {
     /// The pull past each edge, in dp, while a drag holds it.
     pulled: [f32; 4],
-    /// How lit each edge is, 0 to 1.
+    /// How lit each edge is, 0 to 1: written only by the glows, each
+    /// frame, so it is what that frame draws.
     glow: [f32; 4],
+    /// How lit a fling struck each edge since the glows last lit them:
+    /// they light the edge as much, then fade it from there.
+    struck: [f32; 4],
     /// Whether a drag is pulling.
     held: bool,
 }
@@ -116,10 +120,12 @@ impl Overscroll {
     }
 
     /// A fling ran into `edge` at `speed` dp a second: the edge lights up
-    /// as if pulled for [`ABSORB_SECONDS`] at that speed, and fades.
+    /// as if pulled for [`ABSORB_SECONDS`] at that speed, and fades. The
+    /// light shows, and its fade starts, once the glows next light the
+    /// edges, so the frame it hits draws it whole, at any frame rate.
     pub fn absorb(&mut self, edge: Edge, speed: f32) {
         let i = edge.index();
-        self.glow[i] = self.glow[i].max(lit(speed.abs() * ABSORB_SECONDS));
+        self.struck[i] = self.struck[i].max(lit(speed.abs() * ABSORB_SECONDS));
     }
 
     /// The drag let go: the glow fades.
@@ -138,21 +144,29 @@ impl Overscroll {
         self.glow[edge.index()]
     }
 
-    /// Lights each edge by its pull while held, and fades it after.
+    /// Lights each edge by its pull while held, and fades it after, from
+    /// a fling's light where one struck it since.
     fn advance(&mut self, seconds: f32) {
         for i in 0..4 {
-            self.glow[i] = if self.held {
+            let glow = if self.held {
                 lit(self.pulled[i])
             } else {
                 (self.glow[i] - seconds / FADE_SECONDS).max(0.0)
             };
+            self.glow[i] = glow.max(self.struck[i]);
         }
+        self.struck = [0.0; 4];
+    }
+
+    /// Whether the glows have anything to light or fade.
+    fn lighting(&self) -> bool {
+        self.held || self.glow != [0.0; 4] || self.struck != [0.0; 4]
     }
 }
 
 /// How lit an edge pulled `dp` past is: quickly at first, then less and
 /// less, never past full.
-fn lit(dp: f32) -> f32 {
+pub(crate) fn lit(dp: f32) -> f32 {
     1.0 - (-dp.max(0.0) / PULL_SCALE).exp()
 }
 
@@ -209,7 +223,7 @@ fn glow_edges(
 ) {
     let seconds = time.delta_secs();
     for (area, mut overscroll, children) in &mut areas {
-        if overscroll.held || overscroll.glow != [0.0; 4] {
+        if overscroll.lighting() {
             overscroll.advance(seconds);
         }
         let children = children.map_or(&[][..], |children| &children[..]);
