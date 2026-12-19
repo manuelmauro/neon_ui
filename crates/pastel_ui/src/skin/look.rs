@@ -16,9 +16,10 @@ pub const EDGE_WIDTH: f32 = 1.5;
 #[reflect(Clone, PartialEq)]
 pub struct Look {
     pub fill: Tint,
-    /// A pattern printed over the fill, inside the corners. The pattern
-    /// of a skin is the first its looks have; a look without one fades it
-    /// out, and a look with another prints in its ink.
+    /// A pattern printed over the fill, inside the corners. A look
+    /// without one fades out the pattern printed before it, and a widget
+    /// put on in such a look is printed with the first its skin's looks
+    /// have, in no ink.
     pub pattern: Option<PatternFill>,
     /// The thin ink frame.
     pub edge: Tint,

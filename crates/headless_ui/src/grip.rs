@@ -281,15 +281,20 @@ impl FingersDown<'_, '_> {
     }
 
     /// The finger to carry a drag on `area` on as its finger lifts:
-    /// another picking has down inside it, the earliest pressed, but for
-    /// those `passed` (one another area has the gesture under, whose drags
-    /// that area takes, so this one would never see them). Picking forgets
-    /// a finger as it lifts, or is cancelled, so not the one that did.
-    pub fn next_inside(&self, area: Entity, passed: impl Fn(Finger) -> bool) -> Option<Finger> {
+    /// another picking has down inside it, the earliest pressed, but not
+    /// one `lost`, nor one another area has (see [`Taken::passes`]).
+    /// Picking forgets a finger as it lifts, or is cancelled, so not the
+    /// one that did.
+    pub fn next_inside(
+        &self,
+        area: Entity,
+        taken: &Taken,
+        lost: impl Fn(Finger) -> bool,
+    ) -> Option<Finger> {
         self.down_inside(area)
             .into_iter()
+            .find(|&(finger, on)| !lost(finger) && !taken.passes(area, finger, on, &self.parents))
             .map(|(finger, _)| finger)
-            .find(|&finger| !passed(finger))
     }
 
     /// The control under a press of `target`.
@@ -332,23 +337,23 @@ impl Fingers<'_, '_> {
         releases.chain(ends).collect()
     }
 
-    /// The fingers off this frame, for `grip`'s drag: every one of
-    /// `lifts`, lifted (one not on the drag leaves it as it was); and
-    /// those on it picking no longer has down, cancelled.
+    /// The fingers on `grip`'s drag off this frame: those of `lifts`,
+    /// lifted, and those picking no longer has down, cancelled. A lift of
+    /// a finger not on the drag isn't the drag's, so an area no lift
+    /// concerns is left unwritten.
     pub fn off(&self, grip: &Grip, lifts: &[Finger]) -> Vec<Lift> {
-        let lifted = lifts.iter().map(|&finger| Lift {
-            finger,
-            end: End::Lifted,
-        });
-        let gone = grip
-            .fingers()
-            .into_iter()
-            .filter(|&finger| !lifts.contains(&finger) && !self.down.down(finger))
-            .map(|finger| Lift {
-                finger,
-                end: End::Cancelled,
-            });
-        lifted.chain(gone).collect()
+        let mut off = Vec::new();
+        for finger in grip.fingers() {
+            let end = if lifts.contains(&finger) {
+                End::Lifted
+            } else if !self.down.down(finger) {
+                End::Cancelled
+            } else {
+                continue;
+            };
+            off.push(Lift { finger, end });
+        }
+        off
     }
 }
 
@@ -385,6 +390,25 @@ impl Taken {
         self.0
             .iter()
             .any(|&(other, under)| other != area && under == finger)
+    }
+
+    /// Whether `area` can't be handed `finger`, down on `on`: another area
+    /// has the gesture under it, whose drags `area` would never see; or an
+    /// area between `on` and `area` has a gesture, so the finger is part
+    /// of it (it is that area's to carry on with). The second holds
+    /// however the areas' lifts are ordered: the inner area may not have
+    /// taken the finger yet this frame.
+    pub fn passes(
+        &self,
+        area: Entity,
+        finger: Finger,
+        on: Entity,
+        parents: &Query<&ChildOf>,
+    ) -> bool {
+        self.elsewhere(area, finger)
+            || path(on, parents)
+                .take_while(|&e| e != area)
+                .any(|e| self.0.iter().any(|&(other, _)| other == e))
     }
 
     /// `area` has the gesture under `finger` now, if any.

@@ -94,7 +94,11 @@ more.
    Before the drag has picked its way, the new finger's own drag picks
    it. Fingers pressed at one instant (picking stamps a frame's presses
    alike) go in a fixed order. The drag isn't handed to a finger another
-   area has the gesture under, whose drags it would never see.
+   area has the gesture under, whose drags it would never see, nor to one
+   on an area inside it that has the gesture: that finger is part of the
+   inner area's gesture (rule 2), even before the inner area has taken it
+   in the frame both lift in, as a list's lifts are seen to before a
+   swipe's inside it.
 5. **Ends are matched by finger.** Each area reads every release and
    drag end, wherever picking sent it, and keeps its own fingers'. A
    finger picking no longer has down, with neither heard, was cancelled.
@@ -142,8 +146,11 @@ Rejected:
   init it, and its tests keep it as picking would, or drive picking
   itself.
 - `follow_fingers` (scrolls), `end_swipes` (swipes) and the sweep
-  `let_go_of_strays` run in that order after picking: the first two each
-  read what the other's areas have the gesture under.
+  `let_go_of_strays` run in that order in `UiPhase::Input`, after
+  picking: the first two each read what the other's areas have the
+  gesture under. `forget_lost_drags` and `forget_lost_swipes` run in
+  `UiPhase::Ready`, before `PickingSystems::ProcessInput` (see
+  `order-the-kits-systems-by-phases`).
 - Another button's hold is per frame, as Bevy's widgets read one state
   for all of a frame's pointer events: a primary press or lift on the
   same control in the very frame another button lands or lifts on it is
@@ -154,13 +161,13 @@ Rejected:
   `ActivateOnPress` activates as the finger lands, before any area can
   hold it; inside a scroll the kit turns those into tap controls, inside
   a swipe it doesn't.
-- This line has no record of how the kit holds a component back on a
-  node others write (on `fix/held-overrides`, `hold-back-what-others-write`
-  and `crate::hold`). There, `HeldByScroll` is one stateless holder of
-  `InteractionDisabled`, counted once per node however many areas hold
-  it. That fits this decision: the claims live in the grips, which never
-  release, and the sweep (`let_go_of_strays`, which that line already
-  has) asks each area on a control's path whether its grip claims it. A
-  holder kind with several claimants per node keeps its claims in the
-  claimants and is let go by a sweep, not by any one of them; that line's
-  record should say so when the two meet.
+- The hold is `HeldByScroll`, one stateless holder of
+  `InteractionDisabled` (see `hold-back-what-others-write`), counted once
+  per node however many areas claim it. The claims live in the grips; an
+  area claiming a control puts the hold on (a control held already is
+  left as it is), and the sweep asks each area on a control's path
+  whether its grip claims it. That ADR records the pattern: a holder kind
+  with several claimants per node is kept by a sweep over the claimants.
+- A game that takes the hold off a control mid-drag has its way until
+  every finger claiming it lifts: no new claim, a finger's or another
+  area's, holds it again meanwhile (`HoldTakenOff`).

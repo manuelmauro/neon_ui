@@ -119,7 +119,7 @@ fn trace(app: &mut App, area: Entity, steps: &[Step], every: usize) -> String {
             Slide { dx, frames } => {
                 let each = dx / frames as f32;
                 for _ in 0..frames {
-                    support::drag(app, area, Vec2::new(each, 0.0));
+                    ui_testkit::drag(app, area, Vec2::new(each, 0.0));
                     record(app, format!("move {}", fixed(each, 1)), &mut rows);
                 }
             }
@@ -129,7 +129,7 @@ fn trace(app: &mut App, area: Entity, steps: &[Step], every: usize) -> String {
                 }
             }
             Lift => {
-                support::end_drag(app, area);
+                ui_testkit::end_drag(app, area);
                 record(app, "lift".to_owned(), &mut rows);
             }
             Settle => {
