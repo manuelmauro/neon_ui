@@ -171,7 +171,11 @@ fit:
   `OverscrollGlow` a kit lights in `Looks`. In `Looks` too, nothing
   would order it after that, and a glow lit in a palette's first frame
   was painted in the default colour; in `Structure` a glow is laid out,
-  in its kit's colour, in the frame it is lit.
+  in its kit's colour, in the frame it is lit (pinned by
+  `a_pulled_edge_glows_laid_out_in_that_frame`). A colour a game sets
+  after `Looks` shines in that frame too, which pins `Structure` over
+  `Looks` whatever order the executor picks
+  (`a_glow_shines_in_a_colour_set_after_the_looks`).
 
 The names changed too. `State` became `VisualStates`, which no Bevy name
 meets under a glob import (Bevy's `State<S>` does). `Focus` became

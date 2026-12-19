@@ -437,6 +437,11 @@ fn despawn_doomed(mut doomed: ResMut<Doomed>, mut commands: Commands) {
 /// runs before the glows: its despawn is queued before the glows' work,
 /// and both are applied together after, the despawn first. No glow is
 /// left in any frame after the area has gone.
+///
+/// With `PostUpdate`'s sync points off, the glows' commands are applied
+/// only at the end of `PostUpdate`, after layout, so in this app a glow is
+/// laid out a frame late. Assert here only whether a glow is there, never
+/// where it lies.
 fn doomed_app(frame: u32, area: impl FnOnce(&mut App) -> Entity) -> (App, Entity) {
     let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
     app.edit_schedule(PostUpdate, |schedule| {
