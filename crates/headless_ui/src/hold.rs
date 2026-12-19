@@ -491,7 +491,11 @@ enum Stage<K> {
     /// A copy, written by Bevy's entity cloning, not yet landed: what it
     /// keeps of the copied node is aside ([`Copies`]) until it lands
     /// ([`landed`]).
-    Copying,
+    Copying {
+        /// Whether it is to be held, or let go of, at the command flush
+        /// the clone makes already ([`arrived`]).
+        queued: bool,
+    },
     /// A copy, landed: the copy is held by it, or let go of, at the
     /// command flush the clone makes ([`copy_now`]).
     Copied(Copied<K>),
@@ -541,7 +545,7 @@ impl<K: Kind> Record<K> {
     pub(crate) fn held(&self) -> Option<&K> {
         match &self.stage {
             Stage::Holding(kind) => Some(kind),
-            Stage::Landed | Stage::Copying | Stage::Copied(_) => None,
+            Stage::Landed | Stage::Copying { .. } | Stage::Copied(_) => None,
         }
     }
 
@@ -550,7 +554,7 @@ impl<K: Kind> Record<K> {
     pub(crate) fn held_mut(&mut self) -> Option<&mut K> {
         match &mut self.stage {
             Stage::Holding(kind) => Some(kind),
-            Stage::Landed | Stage::Copying | Stage::Copied(_) => None,
+            Stage::Landed | Stage::Copying { .. } | Stage::Copied(_) => None,
         }
     }
 
@@ -561,7 +565,7 @@ impl<K: Kind> Record<K> {
 
     /// Whether it is a copy, not yet holding ([`copy_now`]).
     fn copy(&self) -> bool {
-        matches!(self.stage, Stage::Copying | Stage::Copied(_))
+        matches!(self.stage, Stage::Copying { .. } | Stage::Copied(_))
     }
 
     /// What it keeps of `node`, its node in `world`, as the game set it:
@@ -571,7 +575,7 @@ impl<K: Kind> Record<K> {
         match &self.stage {
             Stage::Holding(kind) => Some(kind.clone()),
             Stage::Copied(copy) => K::copied(copy.clone(), world, node),
-            Stage::Landed | Stage::Copying => None,
+            Stage::Landed | Stage::Copying { .. } => None,
         }
     }
 }
@@ -586,12 +590,12 @@ fn copy_record<K: Kind>(source: &SourceComponent, ctx: &mut ComponentCloneCtx) {
     let Some(record) = source.read::<Record<K>>() else {
         return;
     };
-    if let Stage::Landed | Stage::Copying = record.stage {
+    if let Stage::Landed | Stage::Copying { .. } = record.stage {
         return;
     }
     ctx.write_target_component(Record::<K> {
         holders: Holders::default(),
-        stage: Stage::Copying,
+        stage: Stage::Copying { queued: false },
     });
     let (node, copy, moving) = (ctx.source(), ctx.target(), ctx.moving());
     ctx.queue_deferred(move |world: &mut World, _: &mut dyn EntityMapper| {
@@ -820,7 +824,7 @@ fn take_orphan<K: Kind>(world: &mut DeferredWorld, entity: Entity) -> Option<Rec
         match &mut orphan.stage {
             Stage::Holding(kept) => K::moved(kept, world, entity, true),
             Stage::Copied(_) => orphan.stage = Stage::Landed,
-            Stage::Landed | Stage::Copying => {}
+            Stage::Landed | Stage::Copying { .. } => {}
         }
     }
     Some(orphan)
@@ -830,13 +834,13 @@ fn take_orphan<K: Kind>(world: &mut DeferredWorld, entity: Entity) -> Option<Rec
 /// the node held by it, or let go of, at the command flush the clone
 /// makes ([`copy_now`]), before any command a game's observer of the clone
 /// queues, which Bevy runs after this hook: so a game that copies the
-/// copy as it lands copies it held, as any node held.
+/// copy as it lands copies it held, as any node held, its stand-ins on.
 fn arrived<K: Kind>(mut world: DeferredWorld, context: HookContext) {
     let entity = context.entity;
-    if world
-        .get::<Record<K>>(entity)
-        .is_some_and(|record| matches!(record.stage, Stage::Copying))
+    if let Some(mut record) = world.get_mut::<Record<K>>(entity)
+        && let Stage::Copying { queued } = &mut record.stage
     {
+        *queued = true;
         queue_copy_now::<K>(&mut world, entity);
     }
 }
@@ -852,8 +856,9 @@ fn queue_copy_now<K: Kind>(world: &mut DeferredWorld, entity: Entity) {
 /// A record's `on_insert` hook: a copy landing on a node, made by Bevy's
 /// entity cloning, takes what it keeps from aside ([`Copies`]), and has
 /// the node held by it, or let go of, at the command flush the clone
-/// makes ([`copy_now`]), if nothing has that done already ([`arrived`],
-/// [`settle`]). Copied over a record of the node's own, kept aside as it
+/// makes ([`copy_now`]), once: unless the record's `on_add` hook has that
+/// done ([`arrived`]), or the settle of the node's own record, which this
+/// copy is written over ([`settle`]). Copied over a record of the node's own, kept aside as it
 /// was written over ([`orphaned`]), it takes that record's holders, which
 /// are still on the node. A holder's hook, which runs before, counts
 /// itself in it already ([`count`]). What is to be done to the copy as it
@@ -864,7 +869,7 @@ fn landed<K: Kind>(mut world: DeferredWorld, context: HookContext) {
     let Some(landed) = world
         .entity(entity)
         .get_ref::<Record<K>>()
-        .filter(|record| matches!(record.stage, Stage::Copying))
+        .filter(|record| matches!(record.stage, Stage::Copying { .. }))
         .map(|record| record.last_changed())
     else {
         return;
@@ -883,11 +888,17 @@ fn landed<K: Kind>(mut world: DeferredWorld, context: HookContext) {
     let mut record = world
         .get_mut::<Record<K>>(entity)
         .expect("the record landing");
+    // Queued already by the record's `on_add` hook, if the node had no
+    // record; and if it had, by the settle of the record written over,
+    // which finds it taken back ([`settle`]).
+    let queued = matches!(record.stage, Stage::Copying { queued: true }) || orphan.is_some();
     if let Some(orphan) = orphan {
         record.holders.ids.extend(orphan.holders.ids);
     }
     record.stage = Stage::Copied(copy);
-    queue_copy_now::<K>(&mut world, entity);
+    if !queued {
+        queue_copy_now::<K>(&mut world, entity);
+    }
 }
 
 /// Holds `entity`, a copy landed on it, by its record, keeping what the
