@@ -130,25 +130,11 @@ impl Kind for HiddenFlag {
         Ok(())
     }
 
-    /// A node held that is shown was shown by someone else, which
-    /// [`hide_again`] hasn't seen yet.
-    fn look(node: &mut EntityWorldMut) {
-        let Some(shown) = node
-            .get::<AccessibilityNode>()
-            .map(|a11y| !a11y.is_hidden())
-        else {
-            return;
-        };
-        if let Some(mut record) = node.get_mut::<HeldHidden>()
-            && let Some(held) = record.held_mut()
-        {
-            held.see_shown(shown);
-        }
-    }
-
     /// The flag came with the copy's accessibility node, if the clone
-    /// wrote one; one a game's observer showed as it landed is the copy's
-    /// own write.
+    /// wrote one. A node shown was shown by someone else: on the node,
+    /// unseen by [`hide_again`] yet, or on the copy, by a game's observer
+    /// as it landed. Only the kit hides it, so that is exact, and the
+    /// node needs no look as it is copied.
     fn came_with(copy: &mut Self, world: &World, node: Entity, landed: Tick) -> bool {
         let Some(a11y) = world
             .entity(node)

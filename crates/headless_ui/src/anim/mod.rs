@@ -2168,9 +2168,11 @@ mod tests {
         }
     }
 
-    /// Spawns a white node under a white root, and has the root fade out
+    /// Spawns a node under a white root, with every colour of a component
+    /// that is a colour and nothing else white, and has the root fade out
     /// for a while: the node is half dimmed. Gives the root and the node.
     fn half_faded(app: &mut App) -> (Entity, Entity) {
+        let white = Color::WHITE;
         let root = app
             .world_mut()
             .spawn((Node::default(), BackgroundColor(Color::WHITE)))
@@ -2178,8 +2180,9 @@ mod tests {
         let node = app
             .world_mut()
             .spawn((
-                Node::default(),
-                BackgroundColor(Color::WHITE),
+                (Node::default(), BackgroundColor(white), OuterColor(white)),
+                (TextColor(white), TextBackgroundColor(white)),
+                (StrikethroughColor(white), UnderlineColor(white)),
                 ChildOf(root),
             ))
             .id();
@@ -2244,19 +2247,39 @@ mod tests {
         }
     }
 
-    /// A colour the game wrote on a faded node since the fade last painted
-    /// it, even just as the fade left it, is the copy's as it is the
-    /// node's: what both have once the fade is taken away.
+    /// Each colour of a faded node that is a colour and nothing else, the
+    /// game wrote since the fade last painted it, even just as the fade
+    /// left it, is the copy's as it is the node's: what both have once
+    /// the fade is taken away.
     ///
     /// Wrong answer: the copy's colour, as the clone wrote it just as the
     /// fade left the node's, taken for the fade's, so that the copy has
-    /// the node's white back (ruled out by the copy's colour the node's).
+    /// the node's white back (ruled out by each of the copy's colours the
+    /// node's: its background, outer colour, text, text background,
+    /// strikethrough and underline).
     #[test]
     fn a_colour_written_just_before_a_faded_node_is_copied_is_the_copys() {
         let mut app = app();
         let (root, node) = half_faded(&mut app);
-        let written = app.world().get::<BackgroundColor>(node).unwrap().0;
-        app.world_mut().get_mut::<BackgroundColor>(node).unwrap().0 = written;
+        let colours = |app: &App, entity: Entity| {
+            let node = app.world().entity(entity);
+            [
+                node.get::<BackgroundColor>().unwrap().0,
+                node.get::<OuterColor>().unwrap().0,
+                node.get::<TextColor>().unwrap().0,
+                node.get::<TextBackgroundColor>().unwrap().0,
+                node.get::<StrikethroughColor>().unwrap().0,
+                node.get::<UnderlineColor>().unwrap().0,
+            ]
+        };
+        let written = colours(&app, node);
+        let mut entity = app.world_mut().entity_mut(node);
+        entity.get_mut::<BackgroundColor>().unwrap().0 = written[0];
+        entity.get_mut::<OuterColor>().unwrap().0 = written[1];
+        entity.get_mut::<TextColor>().unwrap().0 = written[2];
+        entity.get_mut::<TextBackgroundColor>().unwrap().0 = written[3];
+        entity.get_mut::<StrikethroughColor>().unwrap().0 = written[4];
+        entity.get_mut::<UnderlineColor>().unwrap().0 = written[5];
         let copy = app
             .world_mut()
             .entity_mut(node)
@@ -2265,8 +2288,7 @@ mod tests {
             });
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
-        let colour = |entity| app.world().get::<BackgroundColor>(entity).unwrap().0;
-        assert_eq!(colour(node), written, "the node's write");
-        assert_eq!(colour(copy), written, "the copy's, as the node's");
+        assert_eq!(colours(&app, node), written, "the node's writes");
+        assert_eq!(colours(&app, copy), written, "the copy's, as the node's");
     }
 }
