@@ -571,6 +571,36 @@ fn a_glow_shines_as_lit_as_its_edge() {
     shines(&mut app, "recoloured");
 }
 
+/// The glow colour a game's system sets next, once.
+#[derive(Resource, Default)]
+struct Recolour(Option<Color>);
+
+fn recolour(mut next: ResMut<Recolour>, mut glow: ResMut<OverscrollGlow>) {
+    if let Some(colour) = next.0.take() {
+        glow.0 = colour;
+    }
+}
+
+/// A glow colour a game sets in `Update` after the kits' `Looks`, as a
+/// game that reads or follows what the kits did is told to, shines in
+/// that frame. With `a_glow_shines_as_lit_as_its_edge`, it pins the glows
+/// to `UiPhase::Structure`, whatever order the executor picks.
+///
+/// Wrong answer: painting the glows in `Looks`, where a kit lights the
+/// colour too; the game's colour then shows a frame late.
+#[test]
+fn a_glow_shines_in_a_colour_set_after_the_looks() {
+    let (mut app, _) = pulled(Edge::Top);
+    app.init_resource::<Recolour>()
+        .add_systems(Update, recolour.after(UiPhase::Looks));
+    app.update();
+    let red = Color::srgb(1.0, 0.0, 0.0);
+    app.world_mut().resource_mut::<Recolour>().0 = Some(red);
+    app.update();
+    let light = light(&mut app);
+    assert_eq!(light, red.with_alpha(light.alpha()));
+}
+
 /// A pointer over a row under a lit glow is over the row: the glow lets it
 /// through.
 ///
