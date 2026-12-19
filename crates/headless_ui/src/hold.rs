@@ -392,11 +392,13 @@ pub(crate) trait Kind: Clone + Send + Sync + 'static {
     fn stand(node: &mut EntityWorldMut) -> Result<(), Gone>;
 
     /// Forgets in `kept`, what the record of `node` in `world` kept,
-    /// what Bevy's entity cloning moved off the node with the record
-    /// (`move_components`), which is the copy's now: the game's, which
-    /// the node no longer has. What the clone left on the node is the
-    /// node's still.
-    fn moved(_kept: &mut Self, _world: &World, _node: Entity) {}
+    /// what Bevy's entity cloning moved off the node (`move_components`),
+    /// which is the copy's now: the game's, which the node no longer has.
+    /// What the clone left on the node is the node's still. `with_record`
+    /// if the move took the record too; if not, Bevy's `InsertMode::Keep`
+    /// kept the record of the node it moved onto, and the stand-ins it
+    /// moved say what it took ([`land_over`]).
+    fn moved(_kept: &mut Self, _world: &World, _node: Entity, _with_record: bool) {}
 
     /// Called as the holders of it on `node` change: the first takes the
     /// node over, another joins them, one lets go, the last lets go.
@@ -622,10 +624,14 @@ fn report<K: Kind>(world: &mut World, node: Entity, copy: Entity, moving: bool, 
             offered: false,
             landed,
         };
-        world
-            .resource_mut::<Copies<K>>()
-            .0
-            .insert(copy, Pending { copied });
+        world.resource_mut::<Copies<K>>().0.insert(
+            copy,
+            Pending {
+                node,
+                moving,
+                copied,
+            },
+        );
         world.commands().queue(move |world: &mut World| {
             let _gone = land_over::<K>(world, copy);
         });
@@ -669,6 +675,10 @@ fn as_the_game_set<K: Kind>(world: &mut World, node: Entity) -> Option<K> {
 /// copied onto, from the first report of it ([`report`]) until it lands
 /// ([`landed`], [`land_over`]).
 struct Pending<K> {
+    /// The node copied.
+    node: Entity,
+    /// Whether the clone moves what it copies off the node.
+    moving: bool,
     copied: Copied<K>,
 }
 
@@ -705,9 +715,17 @@ fn land_over<K: Kind>(world: &mut World, copy: Entity) -> Result<(), Gone> {
     {
         return Ok(());
     }
-    let Some(Pending { mut copied }) = copies.0.remove(&copy) else {
+    let Some(Pending {
+        node,
+        moving,
+        mut copied,
+    }) = copies.0.remove(&copy)
+    else {
         return Ok(());
     };
+    if moving && copied.offered {
+        took_off::<K>(world, node)?;
+    }
     let Ok(mut node) = world.get_entity_mut(copy) else {
         return Ok(());
     };
@@ -724,6 +742,27 @@ fn land_over<K: Kind>(world: &mut World, copy: Entity) -> Result<(), Gone> {
     K::hold(&mut node)
 }
 
+/// Has the record of `K` on `node`, which a move under Bevy's
+/// `InsertMode::Keep` left there, forget what the move took off it, as the
+/// stand-ins it took say ([`Kind::moved`]), and puts its stand-ins right.
+/// The move is the copy's: the game's part is the copy's now, not the
+/// node's too.
+fn took_off<K: Kind>(world: &mut World, node: Entity) -> Result<(), Gone> {
+    let Some(mut kept) = world.get::<Record<K>>(node).and_then(Record::held).cloned() else {
+        return Ok(());
+    };
+    K::moved(&mut kept, world, node, false);
+    let Ok(mut source) = world.get_entity_mut(node) else {
+        return Ok(());
+    };
+    if let Some(mut record) = source.get_mut::<Record<K>>()
+        && let Some(held) = record.held_mut()
+    {
+        *held = kept;
+    }
+    K::stand(&mut source)
+}
+
 /// Takes back the record of `K` kept aside for `entity` ([`Orphans`]),
 /// if any. One that Bevy's entity cloning moved off the node
 /// ([`report`]) keeps only what the move left on it
@@ -733,7 +772,7 @@ fn take_orphan<K: Kind>(world: &mut DeferredWorld, entity: Entity) -> Option<Rec
     let mut orphan = world.resource_mut::<Orphans<K>>().0.remove(&entity)?;
     if world.resource_mut::<Copies<K>>().1.remove(&entity) {
         match &mut orphan.stage {
-            Stage::Holding(kept) => K::moved(kept, world, entity),
+            Stage::Holding(kept) => K::moved(kept, world, entity, true),
             Stage::Copied(_) => orphan.stage = Stage::Landed,
             Stage::Landed | Stage::Copying => {}
         }
@@ -784,7 +823,9 @@ fn landed<K: Kind>(mut world: DeferredWorld, context: HookContext) {
     else {
         return;
     };
-    let Pending { copied: mut copy } = world
+    let Pending {
+        copied: mut copy, ..
+    } = world
         .resource_mut::<Copies<K>>()
         .0
         .remove(&entity)
@@ -1465,10 +1506,18 @@ impl<T: Holdable> Kind for Whole<T> {
         Some(kept)
     }
 
-    /// The game's `T` went with the record, held off; held on or at a
-    /// value, if the move took `T`.
-    fn moved(kept: &mut Self, world: &World, node: Entity) {
-        if matches!(T::HELD, HeldAs::Off) || !world.entity(node).contains::<T>() {
+    /// The game's `T` went if its stand-in did ([`Own`]): held off, `T` is
+    /// on neither node for the clone's filter to see; and over a held node
+    /// whose record Bevy's `InsertMode::Keep` kept, `T` on show there was
+    /// kept too. Held on or at a value, with the record, `T` went if the
+    /// move took it.
+    fn moved(kept: &mut Self, world: &World, node: Entity, with_record: bool) {
+        let node = world.entity(node);
+        let took = match T::HELD {
+            HeldAs::On(_) | HeldAs::At { .. } if with_record => !node.contains::<T>(),
+            _ => !node.contains::<Own<T>>(),
+        };
+        if took {
             kept.without = None;
         }
     }
@@ -3782,6 +3831,90 @@ mod tests {
                 let at = format!("{kind:?} game {game}");
                 assert_eq!(has(&app, kind, copy), game_has(kind), "{at}");
             }
+        }
+    }
+
+    /// A held node moved by a clone that keeps what the node it lands on
+    /// has (Bevy's `InsertMode::Keep`) onto a held node the game gave none
+    /// of what is held gives that node the game's, and is left with none,
+    /// as a move of the node as the game set it would: a tab index of 5,
+    /// a lock, a shade of 5 on the other once every holder lets go, and
+    /// none on the node, of each kind.
+    ///
+    /// Wrong answer: the game's given to the other and kept on the node
+    /// too, so that the game has two (ruled out by none on the node).
+    #[test]
+    fn a_node_moved_under_keep_onto_a_held_node_takes_what_it_gives() {
+        for kind in KINDS {
+            let mut app = app();
+            let node = spawn_with(&mut app, kind, game_has(kind));
+            holding_by(&mut app, kind, node, true);
+            let target = spawn_with(&mut app, kind, None);
+            holding_nth(&mut app, kind, 1, target, true);
+            app.update();
+            EntityCloner::build_opt_out(app.world_mut())
+                .insert_mode(bevy::ecs::bundle::InsertMode::Keep)
+                .move_components(true)
+                .clone_entity(node, target);
+            app.world_mut().flush();
+            app.update();
+            holding_by(&mut app, kind, node, false);
+            holding_nth(&mut app, kind, 1, target, false);
+            app.update();
+            assert_eq!(
+                has(&app, kind, target),
+                game_has(kind),
+                "{kind:?}: the other"
+            );
+            assert_eq!(has(&app, kind, node), None, "{kind:?}: the node");
+        }
+    }
+
+    /// A held node moved by a clone told to leave out what is held off (a
+    /// deny of it, or an opt-in clone that allows only the game's holder)
+    /// keeps it, as a move of the node as the game set it would: the tab
+    /// index of 5 once let go of, and none on the copy.
+    ///
+    /// Wrong answer: what is held off taken off the node by every move,
+    /// though the clone was told to leave it (ruled out by the 5 kept).
+    #[test]
+    fn a_move_that_leaves_what_is_held_off_leaves_it_on_the_node() {
+        for opt_in in [false, true] {
+            let mut app = app();
+            let node = spawn_with(&mut app, Kind::Off, Some(5));
+            holding_copied(&mut app, Kind::Off, node, true);
+            app.update();
+            let copy = if opt_in {
+                app.world_mut()
+                    .entity_mut(node)
+                    .clone_and_spawn_with_opt_in(|builder| {
+                        builder.allow::<CopiedA>().move_components(true);
+                    })
+            } else {
+                app.world_mut()
+                    .entity_mut(node)
+                    .clone_and_spawn_with_opt_out(|builder| {
+                        builder
+                            .deny::<(TabIndex, AutoDirectionalNavigation)>()
+                            .move_components(true);
+                    })
+            };
+            app.world_mut().flush();
+            app.update();
+            for entity in [node, copy] {
+                holding_copied(&mut app, Kind::Off, entity, false);
+            }
+            app.update();
+            assert_eq!(
+                has(&app, Kind::Off, node),
+                Some(5),
+                "opt-in {opt_in}: the node"
+            );
+            assert_eq!(
+                has(&app, Kind::Off, copy),
+                None,
+                "opt-in {opt_in}: the copy"
+            );
         }
     }
 }
