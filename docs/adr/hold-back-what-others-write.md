@@ -289,7 +289,7 @@ after the node comes so (below):
 
 | Holder | Holds | Held while |
 |---|---|---|
-| `scroll::HeldByScroll` (public to read, no state, made only by the kit) | `InteractionDisabled` | a scroll or swipe has the drag it took from the control; one no scroll or swipe around it holds any more (moved out mid-drag) is let go of after the drags end in `PreUpdate` |
+| `scroll::HeldByScroll` (public to read, no state, made only by the kit) | `InteractionDisabled` | a scroll or swipe on the control's path claims it: a finger on the control is part of a gesture the area took (see `follow-one-finger-per-drag-area`); one no area claims any more (every such finger lifted, or the control moved out mid-drag) is let go of after the drags end in `PreUpdate` |
 | `stepper::AtItsEnd` | `InteractionDisabled` | the key's stepper (the nearest around it) is at the key's end |
 | `pager::NowhereToTurn` | `InteractionDisabled` | the step's pager (the nearest around it) has nowhere to turn it |
 | `choice::OfALockedChoice` | `InteractionDisabled` | the option is a child of a `disabled` `Choice` |
@@ -322,6 +322,15 @@ How each is kept to its rule:
   where a ring comes and takes it off where one goes, only as the focus,
   its visibility or the indicators change. A ring restyled is followed
   by its hold.
+- **A scroll's hold** has several claimants on one node: the scrolls
+  and swipes on its path, each claiming the control under each of its
+  fingers in its `Grip`. The claims live in the claimants, not in the
+  holder, which has no state: an area puts the hold on as it claims a
+  control, never lets go itself, and one sweep (`let_go_of_strays`,
+  after every area has taken and dropped its claims for the frame) lets
+  go of each control no area on its path claims. A holder kind with
+  several claimants per node is kept this way, by a sweep over the
+  claimants, not by any one of them.
 - **A scroll's taps** follow `tap_where_scrolled`, which applies the
   rule to a subtree whenever a control is given `ActivateOnPress`, a
   node is given a parent or made a root, or a `Scroll` is put on or
@@ -368,11 +377,12 @@ How each is kept to its rule:
   `popups-are-roots-under-their-owner`): a node's popups are under it
   for the fade and the carousel alike.
 - **A game that takes `HeldByScroll` off a control mid-drag** has its
-  way until the finger lifts: the control is let go of, and neither the
-  scroll nor the swipe holds it again for that drag, so the release
-  reaches it. Whatever reconciles a drag's claims on controls must keep
-  this: it lets go of controls no drag claims, and never holds again one
-  a game let go of.
+  way until the fingers lift: the control is let go of, and no claim
+  holds it again while any area still claims it, a new finger's or
+  another area's, so the release reaches it. The kit takes the hold off
+  only where no area claims it, so a hold taken off where one does is
+  the game's, and the control is marked (`scroll::HoldTakenOff`) until
+  the sweep finds it claimed by none; a drag after that holds it as any.
 
 The **colours** a fade dims are a thing held too (`anim::ColourTracks`,
 a node's record of them), but their own kind's: what it keeps is

@@ -24,7 +24,7 @@
 
 use crate::schedule::UiPhase;
 use bevy::{
-    ecs::event::EventPattern,
+    ecs::{event::EventPattern, system::SystemParam},
     input::touch::{TouchInput, TouchPhase},
     picking::{
         PickingSystems,
@@ -220,10 +220,57 @@ pub struct HeldByScroll(());
 hold::holder!(HeldByScroll, InteractionDisabled, kit);
 
 /// Holds off `control`, the target of a gesture a scroll or swipe took:
-/// its release must not activate it.
+/// its release must not activate it. Held already, it is left as it is;
+/// and so is one whose hold the game took off while an area still claims
+/// it ([`HoldTakenOff`]).
 pub(crate) fn hold_control(mut control: EntityWorldMut) {
+    if control.contains::<HoldTakenOff>() {
+        return;
+    }
     control.remove::<Pressed>();
     hold::hold_with(&mut control, HeldByScroll(()));
+}
+
+/// A control a scroll or swipe claims whose [`HeldByScroll`] someone else
+/// took off (the game: the kit lets go only of a control no area claims).
+/// The game has its way until no area claims the control any more, every
+/// finger it was claimed under lifted: no claim holds it again meanwhile,
+/// a new finger's or another area's, so its release reaches it. Taken off
+/// by [`let_go_of_strays`] then; never copied with the control.
+#[derive(Component, Debug)]
+#[component(clone_behavior = Ignore)]
+pub(crate) struct HoldTakenOff;
+
+/// Whether the scrolls and swipes on a control's path claim it.
+#[derive(SystemParam)]
+pub(crate) struct Claims<'w, 's> {
+    parents: Query<'w, 's, &'static ChildOf>,
+    scrolls: Query<'w, 's, &'static ScrollDrag>,
+    swipes: Query<'w, 's, &'static PageSwipe>,
+}
+
+impl Claims<'_, '_> {
+    /// Whether an area on `control`'s path claims it.
+    fn claimed(&self, control: Entity) -> bool {
+        path(control, &self.parents).any(|area| {
+            self.scrolls
+                .get(area)
+                .is_ok_and(|state| state.grip.claims(control))
+                || self
+                    .swipes
+                    .get(area)
+                    .is_ok_and(|swipe| swipe.claims(control))
+        })
+    }
+}
+
+/// A scroll's hold taken off a control an area still claims: the game's,
+/// so it stays off for the drag (see [`HoldTakenOff`]). A control
+/// despawned is gone, and needs nothing.
+fn note_hold_taken_off(remove: On<Remove<HeldByScroll>>, claims: Claims, mut commands: Commands) {
+    if claims.claimed(remove.entity) {
+        commands.entity(remove.entity).try_insert(HoldTakenOff);
+    }
 }
 
 /// Lets go of a held control.
@@ -443,29 +490,33 @@ fn lift_off(
     }
 }
 
+/// The controls a scroll's hold is on, or was taken off mid-drag: whether
+/// each is held, and whether it is marked [`HoldTakenOff`].
+type HeldOrTakenOff<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, Has<HeldByScroll>, Has<HoldTakenOff>),
+    Or<(With<HeldByScroll>, With<HoldTakenOff>)>,
+>;
+
 /// Lets go of each control no scroll or swipe on its path holds off any
 /// more: every area that held it has let it go. Areas hold controls
 /// alone, and two can hold one (a list scrolling around a swipe, a finger
 /// on a control in both); only this lets go, so a control is let go once
 /// the last area holding it does. It also lets go of a control moved out
 /// from under the area holding it, whose drag's end would never reach
-/// that area.
-pub(crate) fn let_go_of_strays(
-    held: Query<Entity, With<HeldByScroll>>,
-    parents: Query<&ChildOf>,
-    scrolls: Query<&ScrollDrag>,
-    swipes: Query<&PageSwipe>,
-    mut commands: Commands,
-) {
-    for control in &held {
-        let holds = path(control, &parents).any(|area| {
-            scrolls
-                .get(area)
-                .is_ok_and(|state| state.grip.claims(control))
-                || swipes.get(area).is_ok_and(|swipe| swipe.claims(control))
-        });
-        if !holds {
+/// that area. A control whose hold the game took off is the kit's to hold
+/// again once no area claims it ([`HoldTakenOff`]).
+pub(crate) fn let_go_of_strays(held: HeldOrTakenOff, claims: Claims, mut commands: Commands) {
+    for (control, held, taken_off) in &held {
+        if claims.claimed(control) {
+            continue;
+        }
+        if held {
             commands.entity(control).queue_silenced(release_control);
+        }
+        if taken_off {
+            commands.entity(control).try_remove::<HoldTakenOff>();
         }
     }
 }
@@ -732,6 +783,7 @@ impl Plugin for ScrollPlugin {
             // Picking's `InteractionPlugin` keeps it; a game without it
             // has no fingers down.
             .init_resource::<PointerState>()
+            .add_observer(note_hold_taken_off)
             .add_observer(tap_on_press_in_scroll)
             .add_observer(tap_where_moved::<Insert<ChildOf>>)
             .add_observer(tap_where_moved::<Remove<ChildOf>>)
