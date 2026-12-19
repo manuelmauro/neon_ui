@@ -153,8 +153,10 @@ impl Plugin for HeadlessPlugin {
         crate::hold::watch::<pager::NowhereToTurn>(app);
         crate::hold::watch::<choice::OfALockedChoice>(app);
         // A swipe holds the control it takes the gesture from, as a scroll
-        // does, with or without the scrolls' plugin.
+        // does, with or without the scrolls' plugin, and the sweep lets it
+        // go.
         crate::hold::watch::<crate::scroll::HeldByScroll>(app);
+        crate::scroll::add_claims(app);
         dropdown::plugin(app);
         carousel::plugin(app);
     }

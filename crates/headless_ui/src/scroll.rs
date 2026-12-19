@@ -490,6 +490,34 @@ fn lift_off(
     }
 }
 
+/// Lets go of what the drag areas claim no more ([`let_go_of_strays`]),
+/// and marks a hold the game took off ([`HoldTakenOff`]): for the
+/// scrolls' plugin and the headless widgets' alike, as either has areas
+/// that claim controls. Added once, by whichever comes first.
+struct ClaimsPlugin;
+
+impl Plugin for ClaimsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_observer(note_hold_taken_off).add_systems(
+            PreUpdate,
+            // After every area has taken its holds and let them go this
+            // frame, the forgotten drags' too: the scrolls' in
+            // `follow_fingers`, the swipes' in `end_swipes`.
+            let_go_of_strays
+                .after(follow_fingers)
+                .after(crate::headless::pager::end_swipes)
+                .in_set(UiPhase::Input),
+        );
+    }
+}
+
+/// Adds [`ClaimsPlugin`] unless it is in already.
+pub(crate) fn add_claims(app: &mut App) {
+    if !app.is_plugin_added::<ClaimsPlugin>() {
+        app.add_plugins(ClaimsPlugin);
+    }
+}
+
 /// The controls a scroll's hold is on, or was taken off mid-drag: whether
 /// each is held, and whether it is marked [`HoldTakenOff`].
 type HeldOrTakenOff<'w, 's> = Query<
@@ -783,7 +811,6 @@ impl Plugin for ScrollPlugin {
             // Picking's `InteractionPlugin` keeps it; a game without it
             // has no fingers down.
             .init_resource::<PointerState>()
-            .add_observer(note_hold_taken_off)
             .add_observer(tap_on_press_in_scroll)
             .add_observer(tap_where_moved::<Insert<ChildOf>>)
             .add_observer(tap_where_moved::<Remove<ChildOf>>)
@@ -799,18 +826,11 @@ impl Plugin for ScrollPlugin {
                     forget_lost_drags
                         .in_set(UiPhase::Ready)
                         .before(PickingSystems::ProcessInput),
-                    // After every area has taken its holds and let them go
-                    // this frame, the forgotten drags' too: the scrolls'
-                    // here, the swipes' in `end_swipes`.
-                    (
-                        follow_fingers,
-                        let_go_of_strays.after(crate::headless::pager::end_swipes),
-                    )
-                        .chain()
-                        .in_set(UiPhase::Input),
+                    follow_fingers.in_set(UiPhase::Input),
                 ),
             )
             .add_systems(Update, fling.in_set(UiPhase::Behaviour));
+        add_claims(app);
         hold::watch::<HeldByScroll>(app);
         hold::watch::<TapsInScroll>(app);
     }
