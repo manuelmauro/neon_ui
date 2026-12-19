@@ -21,7 +21,7 @@ use neon_ui::{
         PageChanged, PageSwipe, Pager, PagerStep, ReducedMotion,
     },
     overscroll::{Edge, Overscroll},
-    scroll::DRAG_SLOP,
+    scroll::{DRAG_SLOP, HeldByScroll},
 };
 use ui_testkit::{cancel, end_drag, frames, headless_app, pointer};
 
@@ -212,6 +212,29 @@ fn the_pages_follow_the_finger() {
     assert!((pan(&app, carousel) - 0.1).abs() < 1e-5, "back with it");
     assert_eq!(page(&app, carousel), 0);
     assert!(committed(&app).is_empty());
+}
+
+/// A swipe holds off the button it starts on until the finger lifts, in
+/// an app with the headless widgets alone, without the scrolls' plugin:
+/// the button is let go as the swipe ends, and taps again.
+///
+/// Wrong-answer: only the scrolls' plugin lets go of what a swipe held.
+/// Ruled-out-by: the button's hold and lock gone once the finger lifts.
+#[test]
+fn a_swipe_lets_go_of_its_button_without_the_scrolls_plugin() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let on = button(&mut app, carousel, 0);
+    drag(&mut app, on, -100.0);
+    let held = |app: &App| app.world().entity(on).contains::<HeldByScroll>();
+    assert!(held(&app), "held while it swipes");
+    lift(&mut app, on);
+    assert!(!held(&app), "let go");
+    assert!(
+        !app.world()
+            .entity(on)
+            .contains::<bevy::ui::InteractionDisabled>()
+    );
 }
 
 /// Let go half way, the carousel commits to the next page, tells the game
