@@ -2,7 +2,6 @@
 
 use bevy::{prelude::*, ui::InteractionDisabled};
 use pastel_ui::{
-    PastelUiPlugins,
     calligraphy::{Swash, swash},
     containers::{heading, rule, screen_root, tape},
     controls::{PastelCheckbox, PastelChoice, PastelPager, PastelStepper, PastelTextButton},
@@ -13,18 +12,12 @@ use pastel_ui::{
     theme::{self, Tint},
 };
 
-pub fn add(app: &mut App) {
-    app.add_plugins(PastelUiPlugins)
-        .insert_resource(ClearColor(theme::pastel::CREAM))
-        .add_systems(Startup, spawn);
-}
-
-fn spawn(mut commands: Commands) {
-    commands.spawn_scene(bsn! {
+/// The settings of a tea party game.
+pub fn tea_party() -> impl Scene {
+    bsn! {
         @theme::paper()
         Children [
             @screen_root()
-            Node { position_type: PositionType::Absolute }
             Children [
                 @PastelScroll
                 Node {
@@ -47,7 +40,25 @@ fn spawn(mut commands: Commands) {
                 ]
             ]
         ]
-    });
+    }
+}
+
+/// A scrolling list of `rows` checkboxes.
+pub fn list(rows: usize) -> impl Scene {
+    let rows: Vec<_> = (0..rows)
+        .map(|row| {
+            let label = format!("Option {row}");
+            bsn! { @PastelCheckbox { @label: label } }
+        })
+        .collect();
+    bsn! {
+        @screen_root()
+        Children [
+            @PastelScroll
+            Node { flex_grow: 1., min_height: px(0) }
+            Children [ {rows} ]
+        ]
+    }
 }
 
 fn title() -> impl Scene {
@@ -109,8 +120,8 @@ fn pattern_card() -> impl Scene {
             bsn! {
                 Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(4) }
                 Children [
-                    @patterned(fill, BorderRadius::all(px(14)))
-                    Node { width: px(64), height: px(64) }
+                    @patterned(fill)
+                    Node { width: px(64), height: px(64), border_radius: BorderRadius::all(px(14)) }
                     @{background}
                     --
                     @theme::text(label, theme::FONT_XS, Tint::TEXT_MUTED)

@@ -8,7 +8,7 @@ use neon_ui::anim::{AfterFade, AnimPlugin, FadeOut};
 use support::{Align::*, Column, Row, fixed};
 
 fn app() -> App {
-    let mut app = support::headless_app();
+    let mut app = ui_testkit::headless_app();
     app.add_plugins(AnimPlugin);
     app
 }
