@@ -516,9 +516,8 @@ fn hold_control(mut control: EntityWorldMut) {
     hold::hold_with(&mut control, HeldByDragArea(()));
 }
 
-/// A control a drag area claims whose [`HeldByDragArea`] someone else
-/// took off (the game: the kit lets go only of a control no area claims).
-/// The game has its way until no area claims the control any more, every
+/// A control a drag area claims whose [`HeldByDragArea`] someone other
+/// than the kit took off: the game. The game has its way until no area claims the control any more, every
 /// finger it was claimed under lifted: no claim holds it again meanwhile,
 /// a new finger's or another area's, so its release reaches it. Taken off
 /// by [`let_go_of_strays`] then; never copied with the control.
@@ -526,23 +525,35 @@ fn hold_control(mut control: EntityWorldMut) {
 #[component(clone_behavior = Ignore)]
 pub(crate) struct HoldTakenOff;
 
-/// A drag area's hold taken off a control an area still claims: the
-/// game's, so it stays off for the drag (see [`HoldTakenOff`]). A control
-/// despawned is gone, and needs nothing.
+/// The control the kit is letting go of, while it does
+/// ([`release_control`]): its hold's removal is the kit's own, not the
+/// game's ([`note_hold_taken_off`]).
+#[derive(Resource, Default)]
+struct LettingGo(Option<Entity>);
+
+/// A drag area's hold taken off a control an area still claims, by
+/// someone other than the kit ([`LettingGo`]): the game's, so it stays off
+/// for the drag (see [`HoldTakenOff`]). A control despawned is gone, and
+/// needs nothing.
 fn note_hold_taken_off(
     remove: On<Remove<HeldByDragArea>>,
+    letting_go: Res<LettingGo>,
     areas: DragAreas,
     parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
-    if areas.claimed(remove.entity, &parents) {
+    if letting_go.0 != Some(remove.entity) && areas.claimed(remove.entity, &parents) {
         commands.entity(remove.entity).try_insert(HoldTakenOff);
     }
 }
 
-/// Lets go of a held control.
-fn release_control(mut control: EntityWorldMut) {
-    hold::let_go::<HeldByDragArea>(&mut control);
+/// Lets go of a held control, as the kit: the hold's removal isn't taken
+/// for the game's ([`LettingGo`]).
+pub(crate) fn release_control(control: &mut EntityWorldMut) {
+    let id = control.id();
+    control.world_scope(|world| world.resource_mut::<LettingGo>().0 = Some(id));
+    hold::let_go::<HeldByDragArea>(control);
+    control.world_scope(|world| world.resource_mut::<LettingGo>().0 = None);
 }
 
 /// Has `grip` hold `control` off under `finger`: claimed anew, it is
@@ -602,6 +613,7 @@ impl Plugin for GripPlugin {
             // Picking's `InteractionPlugin` keeps it; a game without it
             // has no fingers down.
             .init_resource::<PointerState>()
+            .init_resource::<LettingGo>()
             .add_observer(note_hold_taken_off)
             .configure_sets(PreUpdate, (Lifts::Scrolls, Lifts::Swipes).chain())
             .add_systems(
@@ -656,7 +668,9 @@ pub(crate) fn let_go_of_strays(
             continue;
         }
         if held {
-            commands.entity(control).queue_silenced(release_control);
+            commands
+                .entity(control)
+                .queue_silenced(|mut control: EntityWorldMut| release_control(&mut control));
         }
         if taken_off {
             commands.entity(control).try_remove::<HoldTakenOff>();

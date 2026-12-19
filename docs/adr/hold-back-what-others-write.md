@@ -384,10 +384,13 @@ How each is kept to its rule:
 - **A game that takes `HeldByDragArea` off a control mid-drag** has its
   way until the fingers lift: the control is let go of, and no claim
   holds it again while any area still claims it, a new finger's or
-  another area's, so the release reaches it. The kit takes the hold off
-  only where no area claims it, so a hold taken off where one does is
-  the game's, and the control is marked (`grip::HoldTakenOff`) until
-  the sweep finds it claimed by none; a drag after that holds it as any.
+  another area's, so the release reaches it. The kit's own let-go says
+  it is the kit's (`grip::release_control` names the control it lets go
+  of as it does), so a hold taken off by anyone else where an area
+  claims the control is the game's, as a fact rather than by what the
+  kit happens not to do. The control is marked (`grip::HoldTakenOff`)
+  until the sweep finds it claimed by none; a drag after that holds it
+  as any.
 
 The **colours** a fade dims are a thing held too (`anim::ColourTracks`,
 a node's record of them), but their own kind's: what it keeps is

@@ -4535,6 +4535,35 @@ mod tests {
             fingers.frame(&mut app, &[(f2, Up)]);
             assert_eq!(activated(&app), 1, "its tap reaches it");
         }
+
+        /// The kit letting go of a control an area still claims (as a drag
+        /// it cancels would) is the kit's own doing, not the game's: the
+        /// control is left unmarked, and a claim holds it again.
+        ///
+        /// Wrong-answer: any removal of the hold from a claimed control is
+        /// taken for the game's, so the kit's own leaves the control
+        /// unheld for the rest of the drag, its release tapping it.
+        /// Ruled-out-by: no `HoldTakenOff` on the control the kit let go
+        /// of mid-drag, and the next finger's claim holding it.
+        #[test]
+        fn the_kits_own_let_go_is_not_taken_for_the_games() {
+            let mut app = app();
+            let (_, a, _) = two_buttons(&mut app);
+            let (f1, f2) = (finger(1), finger(2));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f1, Down(a))]);
+            fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            assert!(held(&app, a), "held");
+            let mut control = app.world_mut().entity_mut(a);
+            crate::grip::release_control(&mut control);
+            assert!(
+                !control.contains::<crate::grip::HoldTakenOff>(),
+                "not marked"
+            );
+            app.update();
+            fingers.frame(&mut app, &[(f2, Down(a))]);
+            assert!(held(&app, a), "held again");
+        }
     }
 
     /// A scroll's hold taken off the control by anyone, not only by the
