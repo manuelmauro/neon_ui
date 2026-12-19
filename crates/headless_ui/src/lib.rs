@@ -49,7 +49,7 @@ pub mod anim;
 pub mod children;
 pub mod color;
 pub mod focus;
-mod grip;
+pub mod grip;
 pub mod headless;
 mod hold;
 pub mod interaction;
@@ -109,19 +109,13 @@ impl Plugin for HeadlessUiPlugin {
             )
             .add_observer(interaction::lock_put_on)
             .add_observer(interaction::lock_taken_off)
-            .add_observer(interaction::track_touch_presses)
             .add_systems(
                 Update,
                 (
-                    // A tap picking missed is activated while its press
-                    // still shows; the quick taps' presses are then let go,
-                    // and the states follow both.
-                    (
-                        scroll::activate_missed_taps,
-                        interaction::release_touch_presses,
-                        interaction::update_visual_states,
-                    )
-                        .chain()
+                    // After the taps picking missed are rescued, and the
+                    // quick taps' presses let go (`grip::Taps`).
+                    interaction::update_visual_states
+                        .after(grip::Taps)
                         .in_set(UiPhase::VisualStates),
                     // Whichever runs first, a newcomer ends the frame in its
                     // widget's ink: a skin whose ink changes paints all of

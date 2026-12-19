@@ -13,8 +13,9 @@
 
 use bevy::{
     ecs::{
-        component::ComponentIdFor,
+        component::{ComponentId, ComponentIdFor},
         entity::{EntityHashMap, EntityHashSet},
+        system::SystemParam,
     },
     input::touch::{TouchInput, TouchPhase},
     input_focus::{InputFocus, InputFocusVisible, tab_navigation::TabIndex},
@@ -31,8 +32,8 @@ use bevy::{
 
 use crate::{
     focus::FocusIndicator,
+    grip::{HeldByDragArea, UnderAnotherButton},
     hold::{self, Held, HeldAs, Holdable},
-    scroll::HeldByScroll,
 };
 
 /// Marks a widget made with [`interactive`].
@@ -48,7 +49,7 @@ pub struct Interactive;
 /// rule of [`crate::hold`]: a cursor the game gives it meanwhile, or takes
 /// away, is the widget's once it is enabled again, or no longer
 /// interactive, and the pointer given here is only the one it starts
-/// with. A control a scroll holds off looks enabled, and keeps its
+/// with. A control a drag area holds off looks enabled, and keeps its
 /// cursor. The cursor is held, and let go of, as the lock changes, before
 /// picking next copies it to the window, so the window shows a lock in
 /// the frame it is first seen.
@@ -68,10 +69,10 @@ pub fn interactive() -> impl Scene {
 /// look component requires it and reads it.
 ///
 /// - **Disabled** beats everything: [`InteractionDisabled`], unless it is
-///   there only by a scroll's hold on the control (see
-///   [`HeldByScroll`](crate::scroll::HeldByScroll)), which locks it only to
-///   refuse the release: it looks disabled exactly while it would be
-///   locked without that hold.
+///   there only by the kit's refusals ([`HeldByDragArea`], refusing the
+///   release; [`UnderAnotherButton`], refusing another button's press or
+///   click), which lock it only to refuse input: it looks disabled
+///   exactly while it would be locked without them.
 /// - **Pressed** while the pointer that pressed it stays on it (sliding off
 ///   cancels a tap, and looks so), or until the key that pressed it is let
 ///   go.
@@ -177,7 +178,7 @@ pub(crate) fn update_visual_states(
     mut widgets: Query<StateQuery>,
     (focus, focus_visible): (Res<InputFocus>, Res<InputFocusVisible>),
     (hover_map, parents, mouse): Pointers,
-    scroll: ComponentIdFor<HeldByScroll>,
+    refusals: Refusals,
     mut commands: Commands,
 ) {
     let focused = focus.get().filter(|_| focus_visible.0);
@@ -207,21 +208,36 @@ pub(crate) fn update_visual_states(
             by.is_some_and(|by| by.is_none_or(|pointer| on_widget(pointer, mouse_over, fingers)));
         // Keyboard focus looks like hover, so the keyboard user sees where they are.
         let hovered = mouse_over || focused == Some(entity);
-        let disabled = looks_disabled(locked, held, scroll.get());
+        let disabled = looks_disabled(locked, held, &refusals.ids());
         state.set_if_neq(VisualState::of(disabled, pressed, hovered));
     }
 }
 
-/// Whether a widget looks disabled: locked, unless only a scroll holds
-/// it locked (`scroll`, [`HeldByScroll`]'s id), which it does only to
-/// refuse the release: then only if it would be locked without the hold.
-/// A lock not held yet is the game's own.
+/// The ids of the kit's holds that lock a control only to refuse input,
+/// not to disable it: a drag area's ([`HeldByDragArea`]), refusing the
+/// release, and another button's ([`UnderAnotherButton`]), refusing its
+/// press or click.
+#[derive(SystemParam)]
+pub(crate) struct Refusals<'s> {
+    area: ComponentIdFor<'s, HeldByDragArea>,
+    button: ComponentIdFor<'s, UnderAnotherButton>,
+}
+
+impl Refusals<'_> {
+    fn ids(&self) -> [ComponentId; 2] {
+        [self.area.get(), self.button.get()]
+    }
+}
+
+/// Whether a widget looks disabled: locked, unless only the kit's
+/// refusals hold it locked (`refusals`, see [`Refusals`]): then only if it
+/// would be locked without them. A lock not held yet is the game's own.
 fn looks_disabled(
     locked: bool,
     held: Option<&Held<InteractionDisabled>>,
-    scroll: bevy::ecs::component::ComponentId,
+    refusals: &[ComponentId],
 ) -> bool {
-    held.and_then(|held| held.has_without(scroll))
+    held.and_then(|held| held.has_without(refusals))
         .unwrap_or(locked)
 }
 
@@ -256,7 +272,7 @@ impl Holdable for InteractionDisabled {
 /// Holds the cursor of `entity` if it is interactive and has come to look
 /// disabled, and lets go of it if it no longer does, or is no longer
 /// interactive. It goes by the lock as the look does ([`looks_disabled`]),
-/// not by `InteractionDisabled` alone, which a scroll's hold puts on a
+/// not by `InteractionDisabled` alone, which a drag area's hold puts on a
 /// control that looks enabled. A command, run at the flush after anything
 /// it goes by changes: the lock or interactivity put on or taken off
 /// ([`lock_put_on`], [`lock_taken_off`]), or a holder of the lock joining or leaving
@@ -264,7 +280,10 @@ impl Holdable for InteractionDisabled {
 /// next copies the cursor to the window, and a frame no one locks or
 /// unlocks anything costs nothing here.
 fn follow_the_lock(world: &mut World, entity: Entity) {
-    let scroll = world.register_component::<HeldByScroll>();
+    let refusals = [
+        world.register_component::<HeldByDragArea>(),
+        world.register_component::<UnderAnotherButton>(),
+    ];
     let Ok(node) = world.get_entity_mut(entity) else {
         return;
     };
@@ -272,7 +291,7 @@ fn follow_the_lock(world: &mut World, entity: Entity) {
         && looks_disabled(
             node.contains::<InteractionDisabled>(),
             node.get::<Held<InteractionDisabled>>(),
-            scroll,
+            &refusals,
         );
     if disabled != node.contains::<LooksDisabled>() {
         hold::holding::<LooksDisabled>(disabled)(node);

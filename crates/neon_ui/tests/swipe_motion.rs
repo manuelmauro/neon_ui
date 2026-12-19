@@ -6,9 +6,9 @@ mod support;
 
 use bevy::prelude::*;
 use neon_ui::{
+    grip::DRAG_SLOP,
     headless::{Carousel, CarouselPage, PageSwipe, Pager},
     overscroll::{Edge, Overscroll},
-    scroll::DRAG_SLOP,
 };
 use support::{Align::*, Column, Row, fixed};
 

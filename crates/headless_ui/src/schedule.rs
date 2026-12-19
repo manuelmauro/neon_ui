@@ -28,8 +28,14 @@
 //! on either side of any phase of its schedule, from frame to frame.
 
 use bevy::{
-    a11y::AccessibilitySystems, camera::visibility::VisibilitySystems, input::InputSystems,
-    input_focus::InputFocusSystems, picking::PickingSystems, prelude::*, ui::UiSystems,
+    a11y::AccessibilitySystems,
+    camera::visibility::VisibilitySystems,
+    ecs::schedule::{InternedScheduleLabel, ScheduleLabel},
+    input::InputSystems,
+    input_focus::InputFocusSystems,
+    picking::PickingSystems,
+    prelude::*,
+    ui::UiSystems,
     ui_widgets::MenuFocusSystem,
 };
 
@@ -121,6 +127,36 @@ pub enum UiPhase {
     /// stands then: as the fade dimmed it the frame before, or undimmed if
     /// it was written since.
     FinalPaint,
+}
+
+impl UiPhase {
+    /// Every phase, in the order they run.
+    pub const ALL: [UiPhase; 12] = [
+        UiPhase::Ready,
+        UiPhase::Hovered,
+        UiPhase::Input,
+        UiPhase::Parts,
+        UiPhase::VisualStates,
+        UiPhase::Behaviour,
+        UiPhase::Looks,
+        UiPhase::Structure,
+        UiPhase::FocusRings,
+        UiPhase::BeforeLayout,
+        UiPhase::AfterLayout,
+        UiPhase::FinalPaint,
+    ];
+
+    /// The schedule the phase is configured in: in any other it orders
+    /// nothing. A phase added here must go in [`UiPhase::ALL`] too.
+    pub fn schedule(self) -> InternedScheduleLabel {
+        use UiPhase::*;
+        match self {
+            Ready | Hovered | Input => PreUpdate.intern(),
+            Parts | VisualStates | Behaviour | Looks => Update.intern(),
+            Structure | FocusRings | BeforeLayout | AfterLayout => PostUpdate.intern(),
+            FinalPaint => Last.intern(),
+        }
+    }
 }
 
 /// Configures the phases. Every public plugin of headless_ui adds it, so
