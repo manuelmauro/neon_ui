@@ -180,7 +180,7 @@ pub struct TapToActivate;
 #[derive(Debug, Default)]
 pub(crate) struct TapsInScroll;
 
-hold::holder!(TapsInScroll, (ActivateOnPress, TapToActivate));
+hold::holder!(TapsInScroll, (ActivateOnPress, TapToActivate), kit);
 
 /// Whether a control activates on press: it doesn't, held in a scroll.
 impl Holdable for ActivateOnPress {
@@ -206,7 +206,7 @@ impl Holdable for TapToActivate {
 #[derive(Debug)]
 pub struct HeldByScroll(());
 
-hold::holder!(HeldByScroll, InteractionDisabled);
+hold::holder!(HeldByScroll, InteractionDisabled, kit);
 
 /// Holds off `control`, the target of a gesture a scroll or swipe took:
 /// its release must not activate it.

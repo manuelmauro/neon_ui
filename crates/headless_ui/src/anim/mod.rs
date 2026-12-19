@@ -173,7 +173,7 @@ struct Fading {
 #[derive(Debug, Default)]
 pub(crate) struct Faded;
 
-hold::holder!(Faded, (Pickable, Keys, HiddenFlag, ColourTracks));
+hold::holder!(Faded, (Pickable, Keys, HiddenFlag, ColourTracks), kit);
 
 /// A node's record of its colours, held by a fade.
 type Dimmed = Record<ColourTracks>;

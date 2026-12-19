@@ -31,8 +31,9 @@
 //! follows what is held (the cursor follows the lock) can go by either.
 //! The node is recorded once, as it is held, at the command flush after
 //! its first holder lands. A node copied by Bevy's entity cloning is
-//! copied as its writers set it, and held as the holders' rules have the
-//! copy ([`Record`], [`holder!`]). What a holder holds a node for is its own;
+//! copied as the game set it, as the clone was told to, and held as the
+//! holders' rules have the copy ([`Record`], [`holder!`]). What a holder
+//! holds a node for is its own;
 //! what counts as under a node is the kit's
 //! [`UiTree`](crate::popup::UiTree).
 //!
@@ -171,27 +172,35 @@ pub(crate) trait Holder: Component {
 /// Declares `$holder`, a type with no `Component` of its own, a holder of
 /// `$holds` ([`Holder`]): its component, mutable unless `immutable`, with
 /// the records of what it holds required, its counting hooks, and how a
-/// copy of a node it holds has it, and nothing else. The one way to make a
-/// holder, so that none can forget a record or a hook, or have a hook of
-/// its own that would stand in for one.
+/// copy of a node it holds has it, by who puts it on, and nothing else.
+/// The one way to make a holder, so that none can forget a record or a
+/// hook, or have a hook of its own that would stand in for one.
 ///
-/// A node copied with Bevy's entity cloning is the node as its writers set
-/// it ([`Record`]), and its holders are as the holders' rules have them.
-/// A holder the kit puts on by a rule of its own is not copied: what it
-/// holds a node for is the node's place or state in the kit (a page off
-/// the keys, a fade over it, the focus on it), which the copy has only if
-/// the rule finds it there, and the rule, which runs as a node comes
-/// where it applies, holds the copy anew. A holder the game puts on,
-/// `copied`, is the game's, and copied as any of its components, so that
-/// it holds the copy as it holds the node.
+/// A node copied with Bevy's entity cloning is the node as the game set
+/// it ([`Record`]), and so are its holders:
+///
+/// - `kit`: one the kit puts on by a rule of its own, which holds a node
+///   while something about it in the kit is so (a page off the keys, a
+///   fade over it, the focus on it), is the rule's, and not copied. To
+///   the kit's rules a copy is a node spawned as the game set it, which
+///   each holds where it finds it so, at its next run, as it would hold a
+///   node spawned there. Copied, it would hold the copy where no rule
+///   gave it, and most rules would let go of it at their next run, but
+///   not all: no rule would let go of a copy of a page off the keys put
+///   nowhere.
+/// - `game`: one the game puts on is the game's, and copied as any of its
+///   components, so that it holds the copy as it holds the node.
 macro_rules! holder {
-    ($holder:ident, $holds:ty) => {
+    ($holder:ident, $holds:ty, kit) => {
         $crate::hold::holder!(@impl $holder, $holds, Mutable, Ignore);
     };
-    ($holder:ident, $holds:ty, copied) => {
+    ($holder:ident, $holds:ty, kit, immutable) => {
+        $crate::hold::holder!(@impl $holder, $holds, Immutable, Ignore);
+    };
+    ($holder:ident, $holds:ty, game) => {
         $crate::hold::holder!(@impl $holder, $holds, Mutable, clone::<Self>());
     };
-    ($holder:ident, $holds:ty, immutable, copied) => {
+    ($holder:ident, $holds:ty, game, immutable) => {
         $crate::hold::holder!(@impl $holder, $holds, Immutable, clone::<Self>());
     };
     (@impl $holder:ident, $holds:ty, $mutability:ident, $($clone:tt)+) => {
@@ -1439,12 +1448,12 @@ macro_rules! test_holder {
     ($name:ident, $holds:ty) => {
         #[derive(Debug, Default)]
         struct $name;
-        $crate::hold::holder!($name, $holds);
+        $crate::hold::holder!($name, $holds, kit);
     };
-    ($name:ident, $holds:ty, copied) => {
+    ($name:ident, $holds:ty, game) => {
         #[derive(Clone, Debug, Default)]
         struct $name;
-        $crate::hold::holder!($name, $holds, copied);
+        $crate::hold::holder!($name, $holds, game);
     };
 }
 #[cfg(test)]
@@ -1477,9 +1486,9 @@ mod tests {
     test_holder!(S0, Shade);
     test_holder!(S1, Shade);
     // Holders the game puts on, of each kind: copied with a node.
-    test_holder!(CopiedA, Keys, copied);
-    test_holder!(CopiedL, InteractionDisabled, copied);
-    test_holder!(CopiedS, Shade, copied);
+    test_holder!(CopiedA, Keys, game);
+    test_holder!(CopiedL, InteractionDisabled, game);
+    test_holder!(CopiedS, Shade, game);
 
     /// A component held at a value: 0.
     #[derive(Component, Clone, Copy, Debug, PartialEq)]

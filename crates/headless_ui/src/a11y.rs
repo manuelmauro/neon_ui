@@ -58,7 +58,7 @@ use bevy::{a11y::AccessibilityNode, ecs::change_detection::Tick, prelude::*};
 #[reflect(Component, Clone, Default, PartialEq)]
 pub struct HiddenFromScreenReaders;
 
-hold::holder!(HiddenFromScreenReaders, HiddenFlag, immutable, copied);
+hold::holder!(HiddenFromScreenReaders, HiddenFlag, game, immutable);
 
 /// The screen readers' hidden flag of a node's `AccessibilityNode`, held
 /// set: the one field held, not a whole component. Its holders share one

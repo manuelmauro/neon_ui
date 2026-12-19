@@ -83,7 +83,7 @@ impl FocusRing {
 #[derive(Debug, Default)]
 pub(crate) struct Ringed;
 
-hold::holder!(Ringed, Outline);
+hold::holder!(Ringed, Outline, kit);
 
 /// A widget's outline: held at the ring, as [`FocusRing`] has it, and
 /// restyled with it ([`hold_rings_back`]). One ring for every widget: the

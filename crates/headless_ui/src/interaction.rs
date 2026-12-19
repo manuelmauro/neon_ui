@@ -230,7 +230,7 @@ fn looks_disabled(
 #[derive(Debug, Default)]
 pub(crate) struct LooksDisabled;
 
-hold::holder!(LooksDisabled, EntityCursor);
+hold::holder!(LooksDisabled, EntityCursor, kit);
 
 /// The cursor on a widget: "not allowed" while it looks disabled.
 impl Holdable for EntityCursor {
