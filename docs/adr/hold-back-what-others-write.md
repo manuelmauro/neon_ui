@@ -167,6 +167,16 @@ as a public holder taken off by hand left the node locked for good.
   what that write sets off (a game's observer of it, run at the write's
   flush) meets a held node, so a write it makes is seen as any write
   while held is.
+- A node despawned as the kit writes to it, by what the write sets off,
+  is left alone: its record goes with it, nothing is put back, no
+  holder is told of, and what was still to be held or put back there,
+  another component of the same holder's or the holder itself, isn't.
+  Only those writes can despawn it in the middle of a hold or a let go:
+  the kit holds and lets go from commands, whose flushes run only what
+  they set off, so putting a record on or taking it off runs no one's
+  code. A caller that writes to the node before it holds it (a scroll
+  takes the press off the control it holds) hands on a node that may be
+  gone, and `hold_with` leaves one gone alone.
 - A holder is a marker component on each node it holds (`Holder`,
   naming the components it holds: one, or a tuple), put on by `hold`
   and taken off by `let_go`. Its `on_remove` hook (`released`) lets go
@@ -331,11 +341,13 @@ What this does not cover, held by a rule of its own:
 - During the first half of a slide, the page going away keeps the keys
   and the focus, and the page coming in, though it takes taps, is off
   the keys until the pan is half way to it.
-- A game that writes a node again from an observer of what the kit
-  writes there as it holds it has its write seen as any write while
-  held: a key put back as the keys are taken off is held off and is the
-  node's after; a lock or a value taken away as it is put on is held
-  anew.
+- A game that despawns a node from an observer of what the kit writes
+  there as it holds it or lets it go (a key taken off or put back, a
+  lock, a value, a press taken off a control a scroll holds) despawns
+  it, and the kit goes on with every other node. One that writes the
+  node again from there has its write seen as any write while held: a
+  key put back as the keys are taken off is held off and is the node's
+  after; a lock or a value taken away as it is put on is held anew.
 - A key that a game writes on a held node is recorded and is the node's
   once it is let go. One that a game takes off a held node can't be
   seen, because the node has none, so the one from before comes back.

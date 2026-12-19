@@ -201,12 +201,13 @@ pub(crate) trait Record: Component<Mutability = Mutable> + Sized {
 
     /// Holds `node`, whose record is on it already, so that a write the
     /// kit's own sets off (a game's observer of it) is seen as any write
-    /// while held is.
+    /// while held is. That observer may despawn the node.
     fn hold(node: &mut EntityWorldMut);
 
     /// Puts back on `node`, which no holder holds any more, what it would
     /// have without them. The record is off the node already, so that
-    /// what is put back isn't seen as a write.
+    /// what is put back isn't seen as a write. A game's observer of what
+    /// is put back may despawn the node.
     fn put_back(self, node: &mut EntityWorldMut);
 
     /// Called as the holders of it on `node` change: the first takes the
@@ -216,7 +217,18 @@ pub(crate) trait Record: Component<Mutability = Mutable> + Sized {
 
 /// Has `holder` hold what `R` records on `node`: joins the holders there,
 /// or, the first, takes the node over: puts the record on, then holds it.
+///
+/// A node despawned is left alone, its record gone with it: nothing is
+/// put back, and no holder is told of. Only what the kit writes to what
+/// others observe can despawn it, at the flush of that write: holding the
+/// node, putting back what it held, or, before this, holding another
+/// thing for the same holder. The kit holds and lets go from commands,
+/// whose flushes run what they set off, not what was queued before, so
+/// putting a record on or taking it off runs no one's code.
 pub(crate) fn seize_record<R: Record>(node: &mut EntityWorldMut, holder: ComponentId) {
+    if node.is_despawned() {
+        return;
+    }
     if let Some(mut record) = node.get_mut::<R>() {
         if record.holders().add(holder) {
             R::holders_changed(node);
@@ -225,12 +237,18 @@ pub(crate) fn seize_record<R: Record>(node: &mut EntityWorldMut, holder: Compone
     }
     node.insert(R::record(node, Holders(vec![holder])));
     R::hold(node);
-    R::holders_changed(node);
+    if !node.is_despawned() {
+        R::holders_changed(node);
+    }
 }
 
 /// Has `holder` let go of what `R` records on `node`: leaves the holders
 /// there, and, the last, puts back what the node would have without them.
+/// A node despawned is left alone, as [`seize_record`] leaves it.
 pub(crate) fn release_record<R: Record>(node: &mut EntityWorldMut, holder: ComponentId) {
+    if node.is_despawned() {
+        return;
+    }
     let Some(mut record) = node.get_mut::<R>() else {
         return;
     };
@@ -244,7 +262,9 @@ pub(crate) fn release_record<R: Record>(node: &mut EntityWorldMut, holder: Compo
     }
     if let Some(record) = node.take::<R>() {
         record.put_back(node);
-        R::holders_changed(node);
+        if !node.is_despawned() {
+            R::holders_changed(node);
+        }
     }
 }
 
@@ -300,14 +320,18 @@ pub(crate) fn register<H: Holder>(app: &mut App) {
 }
 
 /// Has `holder` hold `node`, unless one of its kind holds it already,
-/// which leaves it as it is: holds what it holds, then puts it on.
+/// which leaves it as it is: holds what it holds, then puts it on. A node
+/// despawned, before (by what its caller did to it) or as it is held, is
+/// left alone, as [`seize_record`] leaves it.
 pub(crate) fn hold_with<H: Holder>(node: &mut EntityWorldMut, holder: H) {
-    if node.contains::<H>() {
+    if node.is_despawned() || node.contains::<H>() {
         return;
     }
     let id = node.world_scope(World::register_component::<H>);
     H::Holds::seize(node, id);
-    node.insert(holder);
+    if !node.is_despawned() {
+        node.insert(holder);
+    }
 }
 
 /// Has `H` hold `node`, unless it holds it already.
@@ -506,7 +530,9 @@ impl<T: Holdable> Record for Held<T> {
         match self.without {
             Some(without) => {
                 node.insert(without);
-                T::put_back(node);
+                if !node.is_despawned() {
+                    T::put_back(node);
+                }
             }
             None => {
                 node.remove::<T>();
@@ -708,6 +734,11 @@ mod tests {
 
     impl Holdable for Shade {
         const HELD: HeldAs<Self> = HeldAs::At(|_| Shade(0));
+
+        /// Its holders change only on a node there: one gone has none.
+        fn holders_changed(node: &mut EntityWorldMut) {
+            assert!(!node.is_despawned(), "holders changed on a node gone");
+        }
     }
 
     fn app() -> App {
@@ -1009,6 +1040,97 @@ mod tests {
             };
         }
         node.id()
+    }
+
+    /// Has a game's observer of what the kit writes as it holds or puts
+    /// back on `node`, by `kind`, despawn it: the keys taken off or put
+    /// back, the lock or the shade put on.
+    fn despawn_as_written(app: &mut App, kind: Kind, node: Entity) {
+        fn despawn(entity: Entity, node: Entity, commands: &mut Commands) {
+            if entity == node {
+                commands.entity(node).try_despawn();
+            }
+        }
+        let world = app.world_mut();
+        match kind {
+            Kind::Off => {
+                world.add_observer(move |e: On<Remove<TabIndex>>, mut c: Commands| {
+                    despawn(e.entity, node, &mut c);
+                });
+                world.add_observer(move |e: On<Insert<TabIndex>>, mut c: Commands| {
+                    despawn(e.entity, node, &mut c);
+                });
+            }
+            Kind::On => {
+                world.add_observer(move |e: On<Insert<InteractionDisabled>>, mut c: Commands| {
+                    despawn(e.entity, node, &mut c);
+                });
+            }
+            Kind::At => {
+                world.add_observer(move |e: On<Insert<Shade>>, mut c: Commands| {
+                    despawn(e.entity, node, &mut c);
+                });
+            }
+        }
+        world.flush();
+    }
+
+    /// A node a game's observer despawns as the first holder writes what
+    /// it holds there, of each kind (the keys taken off, a lock put on, a
+    /// shade put on), is left gone; one beside it, held alike, is held,
+    /// and has what it had back once let go.
+    ///
+    /// Wrong answer: a hold that carries on after its write as if the
+    /// node were there, putting on its record, telling of its holders and
+    /// putting on its holder, which panics. Ruled out by: the node gone,
+    /// and the one beside held, then as it was.
+    #[test]
+    fn a_node_despawned_as_it_is_taken_over_is_left_gone() {
+        for kind in KINDS {
+            let mut app = app();
+            let (had, held) = match kind {
+                Kind::Off => (Some(3), None),
+                Kind::On => (None, Some(1)),
+                Kind::At => (None, Some(0)),
+            };
+            let node = spawn_with(&mut app, kind, had);
+            let beside = spawn_with(&mut app, kind, had);
+            despawn_as_written(&mut app, kind, node);
+            holding_by(&mut app, kind, node, true);
+            holding_by(&mut app, kind, beside, true);
+            assert!(app.world().get_entity(node).is_err(), "{kind:?}: gone");
+            assert_eq!(has(&app, kind, beside), held, "{kind:?}: beside held");
+            holding_by(&mut app, kind, beside, false);
+            assert_eq!(has(&app, kind, beside), had, "{kind:?}: beside let go");
+        }
+    }
+
+    /// A node a game's observer despawns as the last holder puts back
+    /// what it had, of each kind (its keys, its lock, its shade), is left
+    /// gone; one beside it, let go of alike, has what it had back.
+    ///
+    /// Wrong answer: a let go that carries on after it puts back as if
+    /// the node were there: a key's own put back (a tab's list told) and
+    /// the next key's, and its holders told of, which panic. Ruled out
+    /// by: the node gone, and the one beside as it was.
+    #[test]
+    fn a_node_despawned_as_what_was_held_is_put_back_is_left_gone() {
+        for kind in KINDS {
+            let mut app = app();
+            let node = spawn_with(&mut app, kind, Some(3));
+            let beside = spawn_with(&mut app, kind, Some(3));
+            holding_by(&mut app, kind, node, true);
+            holding_by(&mut app, kind, beside, true);
+            despawn_as_written(&mut app, kind, node);
+            holding_by(&mut app, kind, node, false);
+            holding_by(&mut app, kind, beside, false);
+            assert!(app.world().get_entity(node).is_err(), "{kind:?}: gone");
+            let had = match kind {
+                Kind::On => Some(1),
+                _ => Some(3),
+            };
+            assert_eq!(has(&app, kind, beside), had, "{kind:?}: beside let go");
+        }
     }
 
     /// A game's write that the kit's own write sets off, as the first
