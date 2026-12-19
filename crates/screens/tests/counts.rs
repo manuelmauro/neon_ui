@@ -198,7 +198,9 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
         // The pattern, to be drawn again in its new colour.
         ("ImageNodeSize", 1),
         // The sheet lifts and tilts, and takes its pattern and label along.
-        // Screen readers are told where the button and the label are now.
+        // Bevy tells screen readers where the button and its pattern are
+        // now: the pattern is hidden from them, but has its node all the
+        // same. The label has none.
         ("UiGlobalTransform", 3),
         ("AccessibilityNode", 2),
     ]);

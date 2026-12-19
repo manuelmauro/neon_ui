@@ -344,6 +344,85 @@ fn a_pattern_covers_its_node_from_the_frame_it_spawns_or_resizes() {
     }
 }
 
+/// Screen readers skip what only decorates: the pattern printed on a
+/// button or a card, and a swash, are hidden from assistive technology,
+/// and stay hidden as Bevy notes their images change; the button they
+/// are on is still read, named by its caption.
+///
+/// Wrong answers: Bevy's own, an image with no name for each pattern and
+/// swash; a decoration hidden as it spawns but shown again once Bevy, as
+/// an image changes, makes it an image once more (ruled out by the
+/// changes after the first check); and a decoration kept from the tree
+/// with the widget it is on (ruled out by the button, read with its
+/// caption).
+#[test]
+fn screen_readers_skip_decoration() {
+    use accesskit::Role;
+    use bevy::a11y::AccessibilityNode;
+    use pastel_ui::calligraphy::{Swash, swash};
+    let mut app = app();
+    let fill = PatternFill::new(Pattern::Grain, Tint::TEXT).scaled(10.0);
+    spawn(
+        &mut app,
+        bsn_list! {
+            @PastelTextButton { @label: "Pour", @skin: skin::BUTTON_FORWARD }
+            --
+            @patterned(fill)
+            Node { width: px(300), height: px(100) }
+            --
+            @swash(Swash::Curl, Tint::FORWARD)
+            Node { width: px(56) }
+        },
+    );
+    // Whether a screen reader meets `entity`: it is in the tree, and
+    // neither it nor any node above it there is hidden. Bevy hangs a node
+    // under its parent when that has a node, and under the window if not.
+    let read = |app: &App, entity: Entity| {
+        let world = app.world();
+        let above = |e: Entity| {
+            world
+                .get::<ChildOf>(e)
+                .map(ChildOf::parent)
+                .filter(|&parent| world.get::<AccessibilityNode>(parent).is_some())
+        };
+        world.get::<AccessibilityNode>(entity).is_some()
+            && std::iter::successors(Some(entity), |&e| above(e))
+                .all(|e| !world.get::<AccessibilityNode>(e).unwrap().is_hidden())
+    };
+    let decorations = |app: &mut App| {
+        let curl = Swash::Curl.handle();
+        let mut images = app
+            .world_mut()
+            .query_filtered::<(Entity, &ImageNode, Has<PatternLayer>), ()>();
+        images
+            .iter(app.world())
+            .filter(|(_, image, layer)| *layer || image.image == curl)
+            .map(|(entity, ..)| entity)
+            .collect::<Vec<_>>()
+    };
+    let check = |app: &mut App, when: &str| {
+        let found = decorations(app);
+        assert_eq!(found.len(), 3, "{when}: two patterns and a swash");
+        for entity in found {
+            assert!(!read(app, entity), "{when}: {entity} is read");
+        }
+        let button = one::<PastelTextButton>(app);
+        assert!(read(app, button), "{when}: the button is read");
+        let node = app.world().get::<AccessibilityNode>(button).unwrap();
+        assert_eq!(node.role(), Role::Button, "{when}");
+        assert_eq!(node.label(), Some("Pour"), "{when}");
+    };
+    check(&mut app, "spawned");
+    for entity in decorations(&mut app) {
+        app.world_mut()
+            .get_mut::<ImageNode>(entity)
+            .unwrap()
+            .set_changed();
+    }
+    app.update();
+    check(&mut app, "changed");
+}
+
 /// The radii of `node`'s corners as drawn, in physical px.
 fn corners(app: &App, node: Entity) -> [Vec2; 4] {
     let r = app

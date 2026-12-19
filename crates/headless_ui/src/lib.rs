@@ -30,7 +30,8 @@
 //!   to, and a bounded fallback scale for very narrow windows.
 //! - [`tokens`]: the mobile-first spacing, touch targets and type scale,
 //!   and the player's [`TextScale`](tokens::TextScale).
-//! - [`a11y`]: names controls to screen readers by what they say.
+//! - [`a11y`]: names controls to screen readers by what they say, and
+//!   keeps decoration from them.
 //! - [`color`]: compositing and WCAG contrast, for palettes and their tests.
 //!
 //! A kit adds [`HeadlessUiPlugin`] (it may be added more than once: each
@@ -79,6 +80,7 @@ impl Plugin for HeadlessUiPlugin {
             .register_type::<paint::InkIcon>()
             .register_type::<paint::InkMark>()
             .register_type::<a11y::Names>()
+            .register_type::<a11y::Decoration>()
             .add_systems(
                 PreUpdate,
                 tokens::apply_text_scale.run_if(resource_changed::<tokens::TextScale>),
@@ -86,6 +88,7 @@ impl Plugin for HeadlessUiPlugin {
             .add_observer(interaction::track_touch_presses)
             .add_observer(interaction::show_disabled_cursor)
             .add_observer(interaction::show_enabled_cursor)
+            .add_observer(a11y::hide_new_nodes)
             .configure_sets(
                 Update,
                 (

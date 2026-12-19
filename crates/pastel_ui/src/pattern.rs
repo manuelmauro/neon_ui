@@ -23,7 +23,7 @@ use bevy::{
     prelude::*,
     ui::UiSystems,
 };
-use headless_ui::redraw::ImageRedraw;
+use headless_ui::{a11y::Decoration, redraw::ImageRedraw};
 
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
@@ -245,9 +245,11 @@ impl PatternFill {
 }
 
 /// The node a pattern is drawn on: an image filling its parent, under the
-/// parent's other children, that takes no pointer.
+/// parent's other children, that takes no pointer and that screen readers
+/// skip.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default, PartialEq)]
+#[require(Decoration)]
 pub struct PatternLayer {
     /// A tile's side, in dp.
     pub scale: f32,
