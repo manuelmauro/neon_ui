@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: Follow one finger per drag area
-description: 'A scroll, swipe or carousel follows one finger (a pointer''s primary button; other buttons drag nothing) at a time and hands its drag to a finger left on it as that one lifts or is cancelled; once an area has the gesture, every finger on it is part of it: the controls under them are held off, and areas inside it take none; ends are matched by finger, not by where picking sends them; and an area only claims the controls it holds off, which one sweep lets go once no area claims them.'
+description: 'A scroll, swipe or carousel follows one finger (a pointer''s primary button; other buttons drag nothing and activate no control) at a time and hands its drag to a finger left on it as that one lifts or is cancelled; once an area has the gesture, every finger on it is part of it: the controls under them are held off, and areas inside it take none; ends are matched by finger, not by where picking sends them; and an area only claims the controls it holds off, which one sweep lets go once no area claims them.'
 tags: [architecture, input]
 generated:
   by: arkouda/0.8.0
@@ -33,7 +33,12 @@ own, and ended on any finger's end. With two fingers on one area:
 - every mouse button dragged, as picking reports a drag for each: a
   right- or middle-button drag scrolled a list, turned a page or panned a
   carousel, which no desktop list does, and two buttons dragging together
-  counted twice.
+  counted twice;
+- every mouse button activated a kit control, as Bevy's widgets take a
+  press and a click of any button: a right click activated a button,
+  toggled a checkbox and chose a radio button, at rest or on a row of a
+  moving list, where no desktop control answers anything but its
+  primary button.
 
 Ends were missed, too. Picking sends a drag's end to the control the drag
 started on, which a game may have rebuilt or despawned since, a release
@@ -53,9 +58,21 @@ so nothing inside it sees them. iOS pans go on while any touch remains.
 A drag area follows one finger, a pointer's primary button held down (a
 touch, a pen or the mouse's left button: picking reports every touch as
 primary), recorded in a `Grip`. A pointer's other buttons are no fingers:
-their drags move no area, a control under one isn't held off, and its
-press catches no fling. A right click on a row of a scrolling list is the
-row's affair, as on a desktop, not part of the gesture.
+their drags move no area, a control under one isn't held off by the
+area, and its press catches no fling.
+
+A pointer's other buttons activate no kit control either, at rest or
+under a gesture, as on a desktop: a right or middle click on a button,
+a checkbox or a radio button does nothing to it, and a game that wants
+one (for a context menu) reads it from picking. Bevy's widgets take a
+press and a click of any button and read only whether the control is
+disabled or pressed, and their observers run in no order the kit can
+rely on. So before picking sends a frame's pointer events, the kit
+holds off each control another button is about to press or lift on, for
+that frame (`refuse_other_buttons`): disabled, looking enabled, its
+press kept, as the primary may be down on it. The sweep lets it go once
+the events are sent, and lets go of a press no finger holds down any
+more.
 
 1. **One finger moves the area.** The area follows the finger its drag
    starts with (or the one that catches its fling). Another finger's
@@ -100,6 +117,15 @@ Rejected:
 - **Every button a finger.** What picking reports, and what the areas
   first did: two buttons of a mouse were two fingers, and a right-button
   drag scrolled. No platform drags a list by any button but the primary.
+- **Leave another button's click to the control.** With other buttons no
+  part of a gesture, Bevy's widgets activated the row a right click hit
+  on a moving list. No desktop control answers its other buttons.
+- **Strip the press another button leaves.** Bevy clicks a button only
+  if pressed, but toggles a checkbox and chooses a radio button whether
+  pressed or not, and activates one given `ActivateOnPress` as the button
+  lands. Only a control disabled before the event refuses all of them.
+- **Hold for as long as the other button is down.** The primary's taps
+  on the control would be refused all that time.
 - **Sum or average the fingers' moves.** What the areas did, and what no
   platform does for a list or pages.
 - **Each area lets go of what it held.** Simple within one area, wrong
@@ -118,6 +144,12 @@ Rejected:
 - `follow_fingers` (scrolls), `end_swipes` (swipes) and the sweep
   `let_go_of_strays` run in that order after picking: the first two each
   read what the other's areas have the gesture under.
+- Another button's hold is per frame, as Bevy's widgets read one state
+  for all of a frame's pointer events: a primary press or lift on the
+  same control in the very frame another button lands or lifts on it is
+  refused with it, and so may be Enter or Space on it that frame (Bevy
+  dispatches keys in no order against picking). Making it exact takes
+  Bevy's widgets reading the button.
 - A control held off doesn't activate on its lift. One given
   `ActivateOnPress` activates as the finger lands, before any area can
   hold it; inside a scroll the kit turns those into tap controls, inside

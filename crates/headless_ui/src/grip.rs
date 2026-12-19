@@ -6,8 +6,9 @@
 //! `docs/adr`, says why):
 //!
 //! - A finger is a pointer's primary button: a touch, a pen, the mouse's
-//!   left button. A right or middle button drags nothing and is no part
-//!   of a gesture, as on a desktop.
+//!   left button. A right or middle button drags nothing, is no part of
+//!   a gesture and activates no control, as on a desktop (see
+//!   [`refuse_other_buttons`](crate::scroll::refuse_other_buttons)).
 //! - An area follows one finger at a time, as Android's and iOS's lists
 //!   and pages do. Another finger on it doesn't move it, and its lift
 //!   doesn't end the drag.
@@ -78,7 +79,8 @@ pub(crate) fn path<'a>(
 /// on: picking reports a drag for each button, but a right or middle
 /// button dragged on a desktop list scrolls nothing. A pointer's other
 /// buttons are no fingers: they move no area, are no part of its gesture,
-/// and catch no fling.
+/// and catch no fling (and activate no control: see
+/// [`refuse_other_buttons`](crate::scroll::refuse_other_buttons)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub(crate) struct Finger {
     pub pointer: PointerId,
