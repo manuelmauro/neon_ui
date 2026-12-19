@@ -11,6 +11,7 @@
 //! What only decorates, a printed pattern or an ornament, is marked
 //! [`Decoration`] and skipped.
 
+use crate::anim::Faded;
 use bevy::{
     a11y::AccessibilityNode,
     ecs::{lifecycle::HookContext, world::DeferredWorld},
@@ -24,7 +25,9 @@ use bevy::{
 /// gives it, or none, and while it is marked that node is hidden,
 /// whenever it is put in. A node that is hidden stays so as Bevy makes it
 /// an image again whenever its image changes, setting its role and label.
-/// The mark owns the node's hidden flag: taking it off shows the node.
+/// The mark and a [`FadeOut`](crate::anim::FadeOut) each hold the
+/// node's hidden flag, and the node is shown only when neither does:
+/// taking the mark off shows it unless a fade still covers it.
 ///
 /// Mark a leaf: a decoration holds nothing to read. Bevy hangs a node's
 /// accessible children under it, so a hidden decoration hides those too,
@@ -42,6 +45,10 @@ fn hide(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
 }
 
 fn show(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    // A fade holds it hidden too, and shows it as it goes.
+    if world.entity(entity).contains::<Faded>() {
+        return;
+    }
     if let Some(mut node) = world.get_mut::<AccessibilityNode>(entity) {
         node.clear_hidden();
     }

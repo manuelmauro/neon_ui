@@ -2,11 +2,19 @@
 
 mod colours;
 mod held;
+mod inert;
 
-use bevy::{picking::Pickable, prelude::*};
+use bevy::{
+    a11y::AccessibilitySystems,
+    input_focus::{InputFocusSystems, tab_navigation::TabIndex},
+    picking::Pickable,
+    prelude::*,
+    ui::{UiSystems, auto_directional_navigation::AutoDirectionalNavigation},
+    ui_widgets::MenuFocusSystem,
+};
 
 use colours::{ColourTracks, Painted};
-use held::{Holder, hold_back, pass_our_tick};
+use held::{Hidden, Holder, hide_again, hide_new_node, hold_back, hold_off, pass_our_tick};
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -57,19 +65,46 @@ pub enum AfterFade {
 ///   them taken away then, come back by place. A shadow or stop written
 ///   as the fade shows another of its component is taken for that one.
 /// - What is spawned or moved under the node while it fades, or after it
-///   has faded and stayed, fades with it; what is moved out from under it
-///   is put back, as if the fade were taken away.
+///   has faded and stayed, fades with it, and is inert as it comes there;
+///   what is moved out from under it is put back, as if the fade were
+///   taken away.
 /// - A fade inside a fade multiplies: the inner node is as faint as both
 ///   make it.
-/// - The node and everything under it take no pointer from the moment the
-///   fade begins: the fade holds each at [`Pickable::IGNORE`], so nothing
-///   hovers or presses a node on its way out, nor one left faded with
-///   [`AfterFade::Stay`]. A `Pickable` anyone else puts on such a node,
-///   writes or takes away meanwhile, even `IGNORE` itself, is recorded,
-///   and the node is held off the pointer again in that frame's
-///   [`FadeSystems`] (written after the frame's picking, as in `Update`,
-///   it is never picked): what was written comes back when the fade is
-///   taken away.
+/// - The node and everything under it are inert from the moment the fade
+///   begins, as HTML's `inert` makes them, so nothing hovers, presses,
+///   focuses or reads out a node on its way out, nor one left faded with
+///   [`AfterFade::Stay`]:
+///   - they take no pointer: the fade holds each at [`Pickable::IGNORE`].
+///     A `Pickable` anyone else puts on such a node, writes or takes away
+///     meanwhile, even `IGNORE` itself, is recorded, and the node is held
+///     off the pointer again in that frame's [`FadeSystems`] (written
+///     after the frame's picking, as in `Update`, it is never picked):
+///     what was written comes back when the fade is taken away;
+///   - they leave the tab order and directional navigation: the fade
+///     holds their [`TabIndex`] and [`AutoDirectionalNavigation`] off
+///     them, so they can't be focused at all. One put on such a node
+///     meanwhile is recorded and taken off again as it is put there, and
+///     the latest comes back when the fade is taken away. One taken off
+///     meanwhile can't be seen, as the node has none, so the one from
+///     before comes back;
+///   - [`InputFocus`](bevy::input_focus::InputFocus) on one, or on a node
+///     around it, is let go, so no key reaches them: in `PostUpdate`,
+///     after a menu puts focus on what it opens, before Bevy sends the
+///     frame's focus events and before the focus rings are drawn; and in
+///     `PreUpdate`, before keys are sent to what has focus. Focus put on
+///     one before the rings are drawn is let go in that frame (Bevy
+///     sends the focus it gained, then lost). A key sent in the same frame as the one
+///     that began the fade, as a second Enter, still reaches it. Nothing
+///     is focused after, as in HTML when what has focus can no longer
+///     take it;
+///   - screen readers don't see them: the fade holds each one's
+///     `AccessibilityNode` hidden, whenever it is put there, and a node
+///     shown by anyone else meanwhile is hidden again before Bevy builds
+///     the accessibility tree, and shown when the fade is taken away. A
+///     node hidden in place by anyone else meanwhile looks as the fade
+///     holds it, so comes back as it was before. A
+///     [`Decoration`](crate::a11y::Decoration) holds the node hidden
+///     too, and it is shown only once neither does.
 /// - Inserting it again on a node already fading keeps the time it has
 ///   faded for, not how far it got: the new `seconds` and `then` apply to
 ///   that time, so the fade never starts over, but a longer `seconds`
@@ -77,12 +112,14 @@ pub enum AfterFade {
 ///   quarter of the way), a shorter one darkens it, and one lengthened
 ///   past its end, even after it ended, picks up from there.
 /// - Removing it puts the node back, in that frame's [`FadeSystems`]: its
-///   colours unfaded, and on the pointer as it was, or as last written
-///   while it faded. A write made before then, as one made along with
-///   the removal, stands.
+///   colours unfaded, and on the pointer, in the tab order, on the arrows
+///   and before screen readers as it was, or as last written while it
+///   faded. A write made before then, as one made along with the removal,
+///   stands. Focus is let go no more from the removal on, but is not
+///   given back.
 ///
 /// Once a fade that stays is over, it writes nothing more unless something
-/// else repaints the node or writes its `Pickable`.
+/// else repaints the node or writes what it holds back.
 #[derive(Component, Clone, Copy, Debug, Reflect)]
 #[reflect(Component, Clone)]
 pub struct FadeOut {
@@ -126,9 +163,15 @@ struct Fading {
 /// A node under a fade: what the fade holds back of it, each on its own,
 /// to put back when the fade is taken away.
 #[derive(Component, Debug)]
-struct Faded {
+pub(crate) struct Faded {
     /// How it takes the pointer.
     pickable: Holder<Pickable>,
+    /// Where it is in the tab order.
+    tab_index: Holder<TabIndex>,
+    /// Whether it is on the arrows.
+    directional: Holder<AutoDirectionalNavigation>,
+    /// Whether screen readers see it.
+    hidden: Hidden,
     /// Each colour it draws.
     colours: ColourTracks,
 }
@@ -138,7 +181,10 @@ impl Faded {
     /// command, which then calls [`pass_our_tick`].
     fn seize(node: &mut EntityWorldMut) -> Self {
         Faded {
-            pickable: Holder::seize(node),
+            pickable: Holder::seize_at(node),
+            tab_index: Holder::seize_off(node),
+            directional: Holder::seize_off(node),
+            hidden: Hidden::seize(node),
             colours: ColourTracks::default(),
         }
     }
@@ -147,10 +193,14 @@ impl Faded {
     /// back of it but its colours.
     fn put_back_held(self, node: &mut EntityWorldMut) {
         self.pickable.put_back(node);
+        self.tab_index.put_back(node);
+        self.directional.put_back(node);
+        self.hidden.put_back(node);
     }
 }
 
-/// The fade systems that adopt and dim, in [`Last`]: after everything
+/// The fade systems that hold a node's `Pickable` back, dim its colours,
+/// and put back what no fade covers any more, in [`Last`]: after everything
 /// `Update` and `PostUpdate` spawn, move or colour, so that the colours a
 /// fade dims are dimmed in the frame that draws them, however late in it
 /// a node came under a fade or was given a colour. Bevy's UI and text read
@@ -178,12 +228,28 @@ impl Plugin for AnimPlugin {
         app.register_type::<FadeOut>()
             .add_observer(start_fade)
             .add_observer(stop_fade)
+            .add_observer(adopt_newcomer)
+            .add_observer(hold_off::<TabIndex>)
+            .add_observer(hold_off::<AutoDirectionalNavigation>)
+            .add_observer(hide_new_node)
+            .add_systems(
+                PreUpdate,
+                inert::let_go_of_faded_focus.before(InputFocusSystems::Dispatch),
+            )
             .add_systems(Update, tick_fades)
             .add_systems(
+                PostUpdate,
+                (
+                    inert::let_go_of_faded_focus
+                        .after(MenuFocusSystem)
+                        .before(InputFocusSystems::FocusChangeEvents)
+                        .before(UiSystems::Content),
+                    hide_again.before(AccessibilitySystems::Update),
+                ),
+            )
+            .add_systems(
                 Last,
-                (adopt_newcomers, hold_back::<Pickable>, fade)
-                    .chain()
-                    .in_set(FadeSystems),
+                (hold_back::<Pickable>, fade).chain().in_set(FadeSystems),
             );
     }
 
@@ -193,7 +259,7 @@ impl Plugin for AnimPlugin {
 }
 
 /// Marks `entity` and everything under it as fading, and holds back what
-/// a fade holds: they are off the pointer from then on. A node already
+/// a fade holds: they are inert from then on. A node already
 /// under another fade keeps what it had.
 fn mark_faded(
     entity: Entity,
@@ -233,21 +299,21 @@ fn stop_fade(remove: On<Remove<FadeOut>>, mut commands: Commands) {
     commands.entity(remove.entity).try_remove::<Fading>();
 }
 
-/// Marks what has just been put under a fading node as fading too, whether
-/// spawned there or moved there from elsewhere. What is moved out from
-/// under a fade is put back by [`fade`], which finds no fade around it.
-fn adopt_newcomers(
-    newcomers: Query<Entity, (Changed<ChildOf>, Without<Faded>)>,
+/// Marks what is put under a fading node as fading too, as it is put
+/// there, whether spawned there or moved there from elsewhere, so it is
+/// inert before anything reads it. What is moved out from under a fade is
+/// put back by [`fade`], which finds no fade around it.
+fn adopt_newcomer(
+    insert: On<Insert<ChildOf>>,
     parents: Query<&ChildOf>,
     fades: Query<(), With<FadeOut>>,
     children: Query<&Children>,
     unfaded: Query<(), Without<Faded>>,
     mut commands: Commands,
 ) {
-    for entity in &newcomers {
-        if parents.iter_ancestors(entity).any(|e| fades.contains(e)) {
-            mark_faded(entity, &children, &unfaded, &mut commands);
-        }
+    let entity = insert.entity;
+    if unfaded.contains(entity) && parents.iter_ancestors(entity).any(|e| fades.contains(e)) {
+        mark_faded(entity, &children, &unfaded, &mut commands);
     }
 }
 
