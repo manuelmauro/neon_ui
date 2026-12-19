@@ -300,6 +300,7 @@ macro_rules! holds_all {
 }
 holds_all!(A, B);
 holds_all!(A, B, C);
+holds_all!(A, B, C, D);
 
 /// What a node's record of one thing held keeps of the node, how it holds
 /// the node and puts back, and how others' writes meanwhile are seen:

@@ -286,7 +286,7 @@ and no holder is told of. `hold_with` leaves a node already gone alone.
 | `interaction::LooksDisabled` | `EntityCursor`, at "not allowed" | the widget is interactive and looks disabled: locked, unless only a scroll's hold locks it, and then only while it would be locked without that hold (`looks_disabled`, which the look uses too) |
 | `focus::Ringed` | `Outline`, at the ring | the indicator's ring shows |
 | `scroll::TapsInScroll` | `ActivateOnPress`, off; `TapToActivate`, on | the control is inside a scroll (under one by `ChildOf`) and has `ActivateOnPress`, or would without the hold |
-| `anim::Faded` | `Pickable`, at `IGNORE`; the keys; the hidden flag | the node is under a fade |
+| `anim::Faded` | `Pickable`, at `IGNORE`; the keys; the hidden flag; the colours, dimmed | the node is under a fade |
 | `carousel::OnParkedPage` | the keys; the hidden flag | the node, or anything it is under, is a page off the keys (`Parked`) |
 | `a11y::HiddenFromScreenReaders` (public) | the hidden flag | it is on the node |
 
@@ -360,10 +360,18 @@ How each is kept to its rule:
   this: it lets go of controls no drag claims, and never holds again one
   a game let go of.
 
-What this does not cover: the **colours** a fade dims, multiplied
-through nested fades each frame (`ColourTracks`, on `Faded`). They lie
-over what the hold holds: the fade dims a held ring as it shows, and
-puts back what the hold left once it is taken away, before it lets go.
+The **colours** a fade dims are a thing held too (`anim::ColourTracks`,
+a node's record of them), but their own kind's: what it keeps is
+listed, and others' writes seen, as the fade paints the node each
+frame, multiplied through nested fades, not by observers. A write is
+told by its component's change tick against the tick the fade last
+painted the node at, for a component that is a colour and nothing else,
+and by its value elsewhere. So a copy, a move, a despawn and a let go
+go through the record as for every other kind: a copy's colours, which
+the clone wrote as the fade left the node's, are the fade's own from the
+tick they landed at, and are put back as the copy is let go of. They
+lie over what the hold holds of a ring: the fade dims a held ring's
+outline as it shows, and puts it back, through the ring's hold.
 
 ## Alternatives considered
 
@@ -464,6 +472,9 @@ The limits of what a write can be seen as:
 - A component held off is not on the node, so no clone's filter or
   insert mode sees it: the copy has the game's with the record, though
   the clone denies it, or keeps what the node it lands on has.
+- A copy over a node under a fade takes the copied node's colours for
+  its own, and a colour component the clone leaves out, as the fade
+  left it on that node, for the one it fades from.
 - A key a game takes off a held node can't be seen, because the node has
   none, so the one from before comes back. A key that comes with a
   component a game puts on a held node because that component requires
@@ -488,7 +499,14 @@ What it costs:
 - Each holder's insert brings its records and runs one more hook, and
   each removal one more, and the record's own; a record is let go of at
   the command flush after its last holder goes. A despawned held node
-  keeps its records aside until that flush.
+  keeps its records aside until that flush. Each record's insert runs
+  its `on_insert` hook, which looks at the record's stage and returns
+  unless it is a copy landing.
+- A copy reads each record on the node it copies, once, and is held, or
+  has what it keeps put back, at the clone's flush. A fade puts the
+  colours back from a command as it lets go, through a query of its own,
+  once per node; while it fades, it tells a colour written by its tick,
+  as Bevy's `Changed` does (`fading/*` in the benches).
 - A settled screen costs nothing: the parts' checks read a tick and the
   owners' change ticks, the cursor is held by observers, each lit ring
   costs two looks at its outline's change tick per frame, and
