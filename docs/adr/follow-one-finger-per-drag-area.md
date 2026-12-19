@@ -69,10 +69,12 @@ press and a click of any button and read only whether the control is
 disabled or pressed, and their observers run in no order the kit can
 rely on. So before picking sends a frame's pointer events, the kit
 holds off each control another button is about to press or lift on, for
-that frame (`refuse_other_buttons`): disabled, looking enabled, its
-press kept, as the primary may be down on it. The sweep lets it go once
-the events are sent, and lets go of a press no finger holds down any
-more.
+that frame (`refuse_other_buttons`, with a holder of its own,
+`grip::UnderAnotherButton`): disabled, looking enabled, its press kept,
+as the primary may be down on it. It is let go once the events are
+sent, with a press no finger holds down any more. The refusal is the
+grip's, in the plugin every drag area brings (`GripPlugin`), so it is
+there with the headless widgets alone as with the whole kit.
 
 1. **One finger moves the area.** The area follows the finger its drag
    starts with (or the one that catches its fling). Another finger's

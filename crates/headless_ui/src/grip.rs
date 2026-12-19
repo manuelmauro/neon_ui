@@ -507,9 +507,7 @@ impl DragAreas<'_, '_> {
 /// stepper's key at its end, a locked choice). Its lock or unlock during
 /// the hold is the control's once the hold lets go, and the control looks
 /// disabled meanwhile only if it would be locked without the hold. Taken
-/// off by anyone, it lets go. Also on a control another button than the
-/// primary presses or lifts on, for that frame (see
-/// [`refuse_other_buttons`]).
+/// off by anyone, it lets go.
 #[derive(Debug)]
 pub struct HeldByDragArea(());
 
@@ -524,15 +522,6 @@ fn hold_control(mut control: EntityWorldMut) {
         return;
     }
     control.remove::<Pressed>();
-    hold_keeping_press(control);
-}
-
-/// Holds off `control` as [`hold_control`] does, but keeps its press: for
-/// the frame another button than the primary presses or lifts on it,
-/// while the primary may be down on it (see [`refuse_other_buttons`]).
-/// It holds a control whose hold the game took off too: no button but
-/// the primary activates a control, whatever the game let go of.
-fn hold_keeping_press(mut control: EntityWorldMut) {
     hold::hold_with(&mut control, HeldByDragArea(()));
 }
 
@@ -600,6 +589,17 @@ pub(crate) fn claim_all_inside(
     }
 }
 
+/// A control another button than a pointer's primary is about to press
+/// or lift on: held locked (`InteractionDisabled`) for that frame, so the
+/// press or the click does nothing to it (see [`refuse_other_buttons`]).
+/// The kit's alone, and stateless; like [`HeldByDragArea`] it refuses
+/// input rather than disabling the control, so the control looks
+/// disabled meanwhile only if it would be locked without it.
+#[derive(Debug)]
+pub struct UnderAnotherButton(());
+
+hold::holder!(UnderAnotherButton, InteractionDisabled, kit);
+
 /// Holds off, for this frame, each control another button than a
 /// pointer's primary is about to press or lift on, so it does nothing to
 /// it: no kit control is activated, checked or pressed by a right or
@@ -608,8 +608,8 @@ pub(crate) fn claim_all_inside(
 ///
 /// Bevy's widgets take a press and a click of any button, and read only
 /// whether the control is disabled or pressed as they do. So this runs
-/// before picking sends the frame's pointer events, and the sweep (see
-/// [`let_go_of_strays`]) lets go once they are sent. A press goes
+/// before picking sends the frame's pointer events, and
+/// [`let_go_of_other_buttons`] lets go once they are sent. A press goes
 /// to what the pointer hovers; a release, and the click with it, to what
 /// it hovered the frame before. The hold keeps the control's press, which
 /// is the primary's if anything's, so the primary's tap goes on; and it
@@ -637,8 +637,33 @@ pub(crate) fn refuse_other_buttons(
         let targets = map.and_then(|map| map.get(&input.pointer_id));
         for &target in targets.into_iter().flat_map(|hits| hits.keys()) {
             if let Some(control) = down.control_of(target) {
-                commands.entity(control).queue_silenced(hold_keeping_press);
+                commands
+                    .entity(control)
+                    .queue_silenced(|mut control: EntityWorldMut| {
+                        hold::hold_with(&mut control, UnderAnotherButton(()));
+                    });
             }
+        }
+    }
+}
+
+/// Lets go of each control held for another button this frame, once
+/// picking has sent the frame's pointer events. One with no finger down
+/// on it is not pressed: the hold kept the control's press, and a primary
+/// lift it refused in that frame never took it away.
+fn let_go_of_other_buttons(
+    held: Query<(Entity, Has<Pressed>), With<UnderAnotherButton>>,
+    down: FingersDown,
+    mut commands: Commands,
+) {
+    for (control, pressed) in &held {
+        let free = pressed && down.down_inside(control).is_empty();
+        let mut control = commands.entity(control);
+        control.queue_silenced(|mut control: EntityWorldMut| {
+            hold::let_go::<UnderAnotherButton>(&mut control);
+        });
+        if free {
+            control.try_remove::<Pressed>();
         }
     }
 }
@@ -664,8 +689,9 @@ pub(crate) enum Lifts {
 /// and messages the areas read, the hold on what they claim
 /// ([`HeldByDragArea`]), the sweep that lets go of it
 /// ([`let_go_of_strays`]), and the mark of a hold the game took off
-/// ([`HoldTakenOff`]). Added once, by whichever comes first
-/// ([`add_grip`]).
+/// ([`HoldTakenOff`]). With them, what makes a finger a finger: no
+/// button but the primary acts on a control ([`refuse_other_buttons`]).
+/// Added once, by whichever comes first ([`add_grip`]).
 struct GripPlugin;
 
 impl Plugin for GripPlugin {
@@ -673,6 +699,7 @@ impl Plugin for GripPlugin {
         app.add_message::<PointerPress>()
             .add_message::<PointerRelease>()
             .add_message::<PointerDragEnd>()
+            .add_message::<PointerInput>()
             // Picking's `InteractionPlugin` keeps it; a game without it
             // has no fingers down.
             .init_resource::<PointerState>()
@@ -690,9 +717,15 @@ impl Plugin for GripPlugin {
                     // After every area has taken its holds and let them
                     // go this frame.
                     let_go_of_strays.after(Lifts::Swipes).in_set(UiPhase::Input),
+                    // With this frame's hover maps, before picking sends
+                    // this frame's pointer events from them; let go once
+                    // they are sent.
+                    refuse_other_buttons.in_set(UiPhase::Hovered),
+                    let_go_of_other_buttons.in_set(UiPhase::Input),
                 ),
             );
         hold::watch::<HeldByDragArea>(app);
+        hold::watch::<UnderAnotherButton>(app);
     }
 }
 
@@ -704,12 +737,11 @@ pub(crate) fn add_grip(app: &mut App) {
 }
 
 /// The controls a drag area's hold is on, or was taken off mid-drag:
-/// whether each is held, whether it is marked [`HoldTakenOff`], and
-/// whether it is pressed.
+/// whether each is held, and whether it is marked [`HoldTakenOff`].
 type HeldOrTakenOff<'w, 's> = Query<
     'w,
     's,
-    (Entity, Has<HeldByDragArea>, Has<HoldTakenOff>, Has<Pressed>),
+    (Entity, Has<HeldByDragArea>, Has<HoldTakenOff>),
     Or<(With<HeldByDragArea>, With<HoldTakenOff>)>,
 >;
 
@@ -719,33 +751,24 @@ type HeldOrTakenOff<'w, 's> = Query<
 /// control in both); only this lets go, so a control is let go once the
 /// last area holding it does. It also lets go of a control moved out from
 /// under the area holding it, whose drag's end would never reach that
-/// area, and of one held for the frame another button pressed or lifted
-/// on it (see [`refuse_other_buttons`]). A control whose hold the game
-/// took off is the kit's to hold again once no area claims it
-/// ([`HoldTakenOff`]); one held meanwhile was held for another button,
-/// and is let go of all the same.
-///
-/// A control let go with no finger down on it is not pressed: a hold
-/// for another button keeps the control's press, and a primary lift it
-/// refused in that frame never took it away.
+/// area. A control whose hold the game took off is the kit's to hold
+/// again once no area claims it ([`HoldTakenOff`]).
 pub(crate) fn let_go_of_strays(
     held: HeldOrTakenOff,
     areas: DragAreas,
-    down: FingersDown,
     parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
-    for (control, held, taken_off, pressed) in &held {
-        let claimed = areas.claimed(control, &parents);
-        if held && (!claimed || taken_off) {
-            let free = pressed && down.down_inside(control).is_empty();
-            let mut control = commands.entity(control);
-            control.queue_silenced(|mut control: EntityWorldMut| release_control(&mut control));
-            if free {
-                control.try_remove::<Pressed>();
-            }
+    for (control, held, taken_off) in &held {
+        if areas.claimed(control, &parents) {
+            continue;
         }
-        if taken_off && !claimed {
+        if held {
+            commands
+                .entity(control)
+                .queue_silenced(|mut control: EntityWorldMut| release_control(&mut control));
+        }
+        if taken_off {
             commands.entity(control).try_remove::<HoldTakenOff>();
         }
     }

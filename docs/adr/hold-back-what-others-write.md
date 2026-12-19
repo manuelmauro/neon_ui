@@ -290,11 +290,12 @@ after the node comes so (below):
 | Holder | Holds | Held while |
 |---|---|---|
 | `grip::HeldByDragArea` (public to read, no state, made only by the kit) | `InteractionDisabled` | a drag area (a scroll or swipe) on the control's path claims it: a finger on the control is part of a gesture the area took (see `follow-one-finger-per-drag-area`); one no area claims any more (every such finger lifted, or lost, or the control moved out mid-drag) is let go of by the sweep in `PreUpdate`, after the lost touches are forgotten (`Ready`) and after the drags end (`Input`) |
+| `grip::UnderAnotherButton` (public to read, no state, made only by the kit) | `InteractionDisabled` | another button than a pointer's primary is about to press or lift on the control, this frame: put on in `UiPhase::Hovered`, before picking sends the frame's pointer events, and let go in `Input`, after (see `follow-one-finger-per-drag-area`) |
 | `stepper::AtItsEnd` | `InteractionDisabled` | the key's stepper (the nearest around it) is at the key's end |
 | `pager::NowhereToTurn` | `InteractionDisabled` | the step's pager (the nearest around it) has nowhere to turn it |
 | `choice::OfALockedChoice` | `InteractionDisabled` | the option is a child of a `disabled` `Choice` |
 | `dropdown::LockedDropdown` | `InteractionDisabled` | the `Dropdown`'s `disabled` is set; a neon dropdown keeps its own in step both ways |
-| `interaction::LooksDisabled` | `EntityCursor`, at "not allowed" | the widget is interactive and looks disabled: locked, unless only a drag area's hold locks it, and then only while it would be locked without that hold (`looks_disabled`, which the look uses too) |
+| `interaction::LooksDisabled` | `EntityCursor`, at "not allowed" | the widget is interactive and looks disabled: locked, unless only the kit's refusals lock it (a drag area's hold, another button's), and then only while it would be locked without them (`looks_disabled`, which the look uses too) |
 | `focus::Ringed` | `Outline`, at the ring | the indicator's ring shows |
 | `scroll::TapsInScroll` | `ActivateOnPress`, off; `TapToActivate`, on | the control is inside a scroll (under one by `ChildOf`) and has `ActivateOnPress`, or would without the hold |
 | `anim::Faded` | `Pickable`, at `IGNORE`; the keys; the hidden flag; the colours, dimmed | the node is under a fade |

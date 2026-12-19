@@ -595,13 +595,6 @@ impl Plugin for ScrollPlugin {
             .register_type::<ScrollDrag>()
             .register_type::<TapToActivate>()
             .add_message::<TouchInput>()
-            .add_message::<bevy::picking::pointer::PointerInput>()
-            // With this frame's hover maps, before picking sends this
-            // frame's pointer events from them.
-            .add_systems(
-                PreUpdate,
-                crate::grip::refuse_other_buttons.in_set(UiPhase::Hovered),
-            )
             .add_observer(tap_on_press_in_scroll)
             .add_observer(tap_where_moved::<Insert<ChildOf>>)
             .add_observer(tap_where_moved::<Remove<ChildOf>>)
@@ -666,6 +659,12 @@ mod tests {
     struct Activated(usize);
 
     fn app() -> App {
+        app_with(HeadlessUiPlugin)
+    }
+
+    /// The tests' app, with `kit` for the kit's plugin: the whole kit
+    /// ([`app`]), or the headless widgets alone.
+    fn app_with<M>(kit: impl bevy::app::Plugins<M>) -> App {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -680,7 +679,7 @@ mod tests {
             bevy::ui_widgets::RadioGroupPlugin,
             // Picking's sets, in its order; the tests send its events.
             bevy::picking::PickingPlugin,
-            HeadlessUiPlugin,
+            kit,
         ))
         .init_resource::<UiScale>()
         .init_resource::<Activated>()
@@ -3606,6 +3605,15 @@ mod tests {
             app
         }
 
+        /// The same with the headless widgets' plugin alone, which a game
+        /// may add without the kit's: what every drag area shares is in
+        /// either.
+        fn headless_only_app() -> App {
+            let mut app = app_with(crate::headless::HeadlessPlugin);
+            app.add_plugins(InteractionPlugin);
+            app
+        }
+
         fn swipe(app: &App, area: Entity) -> &PageSwipe {
             app.world().get::<PageSwipe>(area).unwrap()
         }
@@ -4912,6 +4920,71 @@ mod tests {
             app.update();
             fingers.frame(&mut app, &[(f2, Down(a))]);
             assert!(held(&app, a), "held again");
+        }
+
+        /// Another button's refusal locks a control only to refuse the
+        /// press or click: the control doesn't come to look disabled, its
+        /// cursor never held at "not allowed", not even for the frame
+        /// picking copies the cursor to the window in.
+        ///
+        /// Wrong-answer: the refusal counted as a lock of the game's, so
+        /// the control looks disabled between the hover maps and the
+        /// sweep, and picking shows "not allowed" for that frame.
+        /// Ruled-out-by: the widget never made to look disabled as the
+        /// right and middle buttons press and lift on it.
+        #[test]
+        fn another_buttons_refusal_doesnt_look_disabled() {
+            #[derive(Resource, Default)]
+            struct LookedDisabled(usize);
+            let mut app = app();
+            app.init_resource::<LookedDisabled>().add_observer(
+                |_: On<Add<crate::interaction::LooksDisabled>>, mut n: ResMut<LookedDisabled>| {
+                    n.0 += 1
+                },
+            );
+            let (_, a, _) = two_buttons(&mut app);
+            let mouse = PointerId::Mouse;
+            let mut fingers = Fingers::new(&mut app, &[mouse]);
+            for button in OTHER_BUTTONS {
+                fingers.frame(&mut app, &[(mouse, Press(button, a))]);
+                fingers.frame(&mut app, &[(mouse, Release(button))]);
+            }
+            assert_eq!(app.world().resource::<LookedDisabled>().0, 0);
+        }
+
+        /// A right click on a control in a swipe area that has the
+        /// gesture activates nothing, with the kit's plugin or with the
+        /// headless widgets' alone: no button but the primary acts on a
+        /// control, whichever plugin brought the area.
+        ///
+        /// Wrong-answer: the refusal comes with the scrolls' plugin only,
+        /// so under the headless widgets alone the right click on the
+        /// swipe's other button activates it.
+        /// Ruled-out-by: nothing activated, under either plugin.
+        #[test]
+        fn another_button_activates_nothing_in_a_swipe_under_either_plugin() {
+            for whole_kit in [true, false] {
+                let mut app = if whole_kit {
+                    app()
+                } else {
+                    headless_only_app()
+                };
+                let (area, a) = swipe_area_and_button(&mut app);
+                let b = app
+                    .world_mut()
+                    .spawn((Button, TapToActivate, Node::default(), ChildOf(area)))
+                    .id();
+                app.update();
+                let (f1, mouse) = (finger(1), PointerId::Mouse);
+                let mut fingers = Fingers::new(&mut app, &[f1, mouse]);
+                fingers.frame(&mut app, &[(f1, Down(a))]);
+                fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+                assert_eq!(swipe(&app, area).sideways(), Some(true));
+                let right = PointerButton::Secondary;
+                fingers.frame(&mut app, &[(mouse, Press(right, b))]);
+                fingers.frame(&mut app, &[(mouse, Release(right))]);
+                assert_eq!(activated(&app), 0, "whole kit: {whole_kit}");
+            }
         }
     }
 
