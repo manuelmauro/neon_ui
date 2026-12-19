@@ -39,7 +39,10 @@
 //! the headless parts' alike.
 
 use bevy::{
-    ecs::system::SystemParam,
+    ecs::{
+        entity::{ComponentCloneCtx, SourceComponent},
+        system::SystemParam,
+    },
     picking::{
         events::{PointerDragEnd, PointerPress, PointerRelease, PointerState},
         pointer::{PointerButton, PointerId},
@@ -408,6 +411,15 @@ impl Taken {
             .take_while(|&e| e != area)
             .any(|e| self.0.contains(&e))
     }
+}
+
+/// The clone behaviour of a drag area's state ([`ScrollDrag`],
+/// [`PageSwipe`]): a copy starts at rest. The drag, and the fingers on
+/// it, are the original's: picking sends their events along the
+/// original's path, so a copy carrying them on would only act on their
+/// lifts, turning a page or flinging for a gesture it never had.
+pub(crate) fn at_rest<C: Component + Default>(_: &SourceComponent, ctx: &mut ComponentCloneCtx) {
+    ctx.write_target_component(C::default());
 }
 
 /// A kind of drag area: a component with a [`Grip`], which takes the

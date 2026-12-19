@@ -213,6 +213,7 @@ impl Default for SwipeThreshold {
 #[derive(Component, Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 #[require(Overscroll)]
+#[component(clone_behavior = Custom(crate::grip::at_rest::<PageSwipe>))]
 pub struct PageSwipe {
     /// Who is on the drag: the finger it follows, and the controls held
     /// off under each finger.

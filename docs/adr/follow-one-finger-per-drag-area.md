@@ -121,12 +121,18 @@ Rejected:
 - `follow_fingers` (scrolls), `end_swipes` (swipes) and the sweep
   `let_go_of_strays` run in that order in `UiPhase::Input`, after
   picking, by the crate-private sets `grip::Lifts`: the first two each
-  read what the other's areas have the gesture under. `forget_lost_drags` and `forget_lost_swipes` run in
-  `UiPhase::Ready`, before `PickingSystems::ProcessInput` (see
+  read what the other's areas have the gesture under.
+  `forget_lost_drags` and `forget_lost_swipes` run in `UiPhase::Ready`, before `PickingSystems::ProcessInput` (see
   `order-the-kits-systems-by-phases`), and the sweep runs after them
   there too, before picking sends the frame's pointer events: a new
   touch under a lost one's id may press the control the lost one held,
   and must find it let go.
+- A drag area copied mid-drag (`ScrollDrag` or `PageSwipe` cloned)
+  starts at rest: the drag and the fingers on it are the original's,
+  whose events picking sends along the original's path, so the copy
+  would only act on their lifts. A copied `Overscroll` is lit as the
+  original is but not pulled: nothing holds the copy's pull, so it
+  fades from there, as after a drag's end.
 - A control held off doesn't activate on its lift. One given
   `ActivateOnPress` activates as the finger lands, before any area can
   hold it; inside a scroll the kit turns those into tap controls, inside

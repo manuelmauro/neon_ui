@@ -102,6 +102,7 @@ impl Scroll {
 /// has become a scroll.
 #[derive(Component, Clone, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
+#[component(clone_behavior = Custom(crate::grip::at_rest::<ScrollDrag>))]
 pub struct ScrollDrag {
     /// Who is on the drag: the finger it follows, and the controls held
     /// off under each finger.
@@ -4458,6 +4459,54 @@ mod tests {
                 fingers.frame(&mut app, &[(touch, Up)]);
                 assert_eq!(activated(&app), 1, "swipe {in_swipe}: and taps it");
             }
+        }
+
+        /// A drag area copied mid-drag starts with no drag: the drag is
+        /// the original's, as are the fingers on it. A copy of a swipe
+        /// turns no page, and a copy of a scroll flings nowhere, as the
+        /// finger lifts; neither copy's edge stays pulled.
+        ///
+        /// Wrong-answer: the copy takes the original's drag state with
+        /// it, and acts on the original finger's lift as its own.
+        /// Ruled-out-by: the copied swipe left on page 0 as the original
+        /// turns to 1; the copied scroll left where it was copied as the
+        /// original flings on; and each copy's edges unpulled.
+        #[test]
+        fn a_drag_area_copied_mid_drag_starts_with_none() {
+            let mut app = app();
+            let (area, button) = swipe_area_and_button(&mut app);
+            let f1 = finger(1);
+            let mut fingers = Fingers::new(&mut app, &[f1]);
+            fingers.frame(&mut app, &[(f1, Down(button))]);
+            for _ in 0..3 {
+                fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            }
+            let copy = app.world_mut().entity_mut(area).clone_and_spawn();
+            app.update();
+            fingers.frame(&mut app, &[(f1, Up)]);
+            assert_eq!(page(&app, area), 1, "the original turns");
+            assert_eq!(page(&app, copy), 0, "the copied swipe turns nothing");
+            let pulled = app.world().get::<Overscroll>(copy).unwrap();
+            assert_eq!(pulled, &Overscroll::default(), "the copied swipe's edges");
+
+            let mut app = super::picked::app();
+            let (scroll, a, _) = two_buttons(&mut app);
+            let mut fingers = Fingers::new(&mut app, &[f1]);
+            fingers.frame(&mut app, &[(f1, Down(a))]);
+            for _ in 0..4 {
+                fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            }
+            let copy = app.world_mut().entity_mut(scroll).clone_and_spawn();
+            app.update();
+            let at = scrolled(&app, copy);
+            fingers.frame(&mut app, &[(f1, Up)]);
+            for _ in 0..5 {
+                app.update();
+            }
+            assert!(scrolled(&app, scroll) > at, "the original flings on");
+            assert_eq!(scrolled(&app, copy), at, "the copied scroll stays");
+            let pulled = app.world().get::<Overscroll>(copy).unwrap();
+            assert_eq!(pulled, &Overscroll::default(), "the copied scroll's edges");
         }
     }
 
