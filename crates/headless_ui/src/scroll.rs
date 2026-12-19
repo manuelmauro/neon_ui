@@ -4906,6 +4906,35 @@ mod tests {
             }
         }
 
+        /// A control whose hold the game took off mid-drag still refuses
+        /// another button, for that frame alone: the right or middle click
+        /// on it does nothing, and it is let go again as the click is
+        /// done, though the list still claims it, as the game had it.
+        ///
+        /// Wrong-answer: the sweep leaves every control a drag claims held,
+        /// so the one-frame hold keeps the control held for the rest of
+        /// the drag, against the game's let go.
+        /// Ruled-out-by: A unheld after the click, the finger still down.
+        /// Wrong-answer: a control the game let go of takes every button.
+        /// Ruled-out-by: no activation from the click.
+        #[test]
+        fn a_hold_a_game_took_off_still_refuses_another_button() {
+            for button in OTHER_BUTTONS {
+                let mut app = app();
+                let (_, a, _) = two_buttons(&mut app);
+                let (f1, mouse) = (finger(1), PointerId::Mouse);
+                let mut fingers = Fingers::new(&mut app, &[f1, mouse]);
+                fingers.frame(&mut app, &[(f1, Down(a))]);
+                fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+                app.world_mut().entity_mut(a).remove::<HeldByScroll>();
+                app.update();
+                fingers.frame(&mut app, &[(mouse, Press(button, a))]);
+                fingers.frame(&mut app, &[(mouse, Release(button))]);
+                assert_eq!(activated(&app), 0, "{button:?}");
+                assert!(!held(&app, a), "{button:?}: the game's way again");
+            }
+        }
+
         /// The left button's drag goes on through the right button's lift
         /// on the same mouse: a release or drag end is the lift of its own
         /// button alone.
