@@ -116,10 +116,6 @@ impl Plugin for HeadlessPlugin {
             .register_type::<SwipeThreshold>()
             .add_observer(pager::turn_pager)
             .add_observer(pager::swipe_pages)
-            .add_message::<bevy::picking::events::PointerPress>()
-            .add_message::<bevy::picking::events::PointerRelease>()
-            .add_message::<bevy::picking::events::PointerDragEnd>()
-            .init_resource::<bevy::picking::events::PointerState>()
             .init_resource::<pager::LostSwipes>()
             // Ordered as `forget_lost_drags`, for the same reasons.
             .add_systems(
@@ -130,12 +126,11 @@ impl Plugin for HeadlessPlugin {
                         .before(bevy::picking::PickingSystems::ProcessInput),
                     // A swipe let go this frame turns by the speed it was
                     // let go at, before a still finger's is forgotten.
-                    // Each of `end_swipes` and `follow_fingers` reads what
-                    // the other's areas have the gesture under: in one
-                    // order, whatever the executor picks.
-                    (pager::end_swipes, pager::hold_swipes_still)
+                    (
+                        pager::end_swipes.in_set(crate::grip::Lifts::Swipes),
+                        pager::hold_swipes_still,
+                    )
                         .chain()
-                        .after(crate::scroll::follow_fingers)
                         .in_set(UiPhase::Input),
                 ),
             )
@@ -155,8 +150,7 @@ impl Plugin for HeadlessPlugin {
         // A swipe holds the control it takes the gesture from, as a scroll
         // does, with or without the scrolls' plugin, and the sweep lets it
         // go.
-        crate::hold::watch::<crate::scroll::HeldByScroll>(app);
-        crate::scroll::add_claims(app);
+        crate::grip::add_grip(app);
         dropdown::plugin(app);
         carousel::plugin(app);
     }

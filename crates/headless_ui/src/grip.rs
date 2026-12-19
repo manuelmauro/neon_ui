@@ -1,6 +1,9 @@
-//! [`Grip`]: who is on a drag area ([`Scroll`](crate::scroll::Scroll),
-//! [`PageSwipe`](crate::headless::PageSwipe)): the one finger its drag
-//! follows, and the controls each finger on it holds off.
+//! The drag areas ([`Scroll`](crate::scroll::Scroll),
+//! [`PageSwipe`](crate::headless::PageSwipe), and the carousel that pans
+//! from one): what every one of them shares. A [`Grip`] records who is on
+//! an area's drag: the one finger it follows, and the controls each finger
+//! on it holds off. [`DragAreas`] lists the kinds of area, once, for every
+//! rule that goes by all of them.
 //!
 //! The rules (the decision record `follow-one-finger-per-drag-area`, in
 //! `docs/adr`, says why):
@@ -25,13 +28,15 @@
 //!   with neither heard, was cancelled (picking forgets a finger it
 //!   cancels, whether or not the cancel reached anything). A touch the
 //!   platform lost is cancelled too, as soon as a touch event shows it
-//!   lost (see [`touch_lost`](crate::scroll::touch_lost)): a cancel, in
-//!   every way, the same lift path.
+//!   lost (see [`touch_lost`]): a cancel, in every way, the same lift
+//!   path.
 //!
 //! A grip only records what its area holds: the area puts the hold on a
-//! control as it claims it, and one sweep over every area lets a control
-//! go once none claims it (see `let_go_of_strays`), as two areas may hold
-//! one control.
+//! control as it claims it ([`claim`], [`HeldByDragArea`]), and one sweep
+//! over every area lets a control go once none claims it
+//! ([`let_go_of_strays`]), as two areas may hold one control. The sweep,
+//! and what goes with it, is [`GripPlugin`]'s, for the scrolls' plugin and
+//! the headless parts' alike.
 
 use bevy::{
     ecs::system::SystemParam,
@@ -40,8 +45,15 @@ use bevy::{
         pointer::{PointerButton, PointerId},
     },
     prelude::*,
+    ui::{InteractionDisabled, Pressed},
     ui_widgets::{Button, Checkbox, RadioButton},
 };
+
+use crate::{headless::PageSwipe, hold, schedule::UiPhase, scroll::ScrollDrag};
+
+/// How far, in dp, a finger moves before a press becomes a drag of an
+/// area's: a scroll, or a swipe.
+pub const DRAG_SLOP: f32 = 8.0;
 
 /// Buttons, checkboxes and radio buttons: the controls an area knows of.
 pub(crate) type Controls<'w, 's> =
@@ -190,6 +202,18 @@ impl Grip {
             }
         }
         fingers
+    }
+
+    /// The fingers on the drag that are `lost`, each off it as a cancel.
+    pub fn lost(&self, lost: impl Fn(Finger) -> bool) -> Vec<Lift> {
+        self.fingers()
+            .into_iter()
+            .filter(|&finger| lost(finger))
+            .map(|finger| Lift {
+                finger,
+                end: End::Cancelled,
+            })
+            .collect()
     }
 
     /// `finger` is off the drag: its claims are dropped, and if the drag
@@ -349,19 +373,6 @@ impl Fingers<'_, '_> {
     }
 }
 
-/// Whether an area around `area` has the gesture: `gesture` gives the
-/// finger an entity has it under, if it is an area that has one. An area
-/// inside one that has the gesture takes none: every finger on it is the
-/// outer area's, as Android's pages intercept every pointer once they
-/// drag.
-pub(crate) fn taken_around(
-    area: Entity,
-    parents: &Query<&ChildOf>,
-    gesture: impl Fn(Entity) -> Option<Finger>,
-) -> bool {
-    parents.iter_ancestors(area).any(|e| gesture(e).is_some())
-}
-
 /// The finger each area has the gesture under, kept as lifts change it
 /// within a frame: an area can't hand its drag to one another area has.
 pub(crate) struct Taken(Vec<(Entity, Finger)>);
@@ -408,4 +419,260 @@ impl Taken {
         self.0.retain(|&(other, _)| other != area);
         self.0.extend(finger.map(|finger| (area, finger)));
     }
+}
+
+/// A kind of drag area: a component with a [`Grip`], which takes the
+/// gesture under the finger it follows once its drag picks its way.
+pub(crate) trait DragArea {
+    /// Who is on the area's drag.
+    fn grip(&self) -> &Grip;
+
+    /// The finger the area has the gesture under: the one it follows,
+    /// once its drag is the area's.
+    fn gesture(&self) -> Option<Finger>;
+}
+
+/// Every drag area, read. The one list of the kinds of area, so that no
+/// rule that goes by every area (which has the gesture under a finger,
+/// which claims a control) can leave a kind out: a new kind is added here,
+/// and every such rule sees it.
+#[derive(SystemParam)]
+pub(crate) struct DragAreas<'w, 's> {
+    scrolls: Query<'w, 's, (Entity, &'static ScrollDrag)>,
+    swipes: Query<'w, 's, (Entity, &'static PageSwipe)>,
+}
+
+/// Every drag area read ([`DragAreas`], `p0`), and the areas of one kind
+/// written (`p1`, by the query `D`): a system that moves its own areas by
+/// what every area has, taking each in turn.
+pub(crate) type WithAreas<'w, 's, D> =
+    ParamSet<'w, 's, (DragAreas<'static, 'static>, Query<'static, 'static, D>)>;
+
+impl DragAreas<'_, '_> {
+    /// The areas `entity` is, of each kind: a scroll, a swipe area, both
+    /// or neither.
+    fn of(&self, entity: Entity) -> impl Iterator<Item = &dyn DragArea> {
+        let scroll = self
+            .scrolls
+            .get(entity)
+            .ok()
+            .map(|(_, a)| a as &dyn DragArea);
+        let swipe = self
+            .swipes
+            .get(entity)
+            .ok()
+            .map(|(_, a)| a as &dyn DragArea);
+        scroll.into_iter().chain(swipe)
+    }
+
+    /// The finger each area has the gesture under, as of now.
+    pub fn taken(&self) -> Taken {
+        let scrolls = self.scrolls.iter().map(|(e, a)| (e, a.gesture()));
+        let swipes = self.swipes.iter().map(|(e, a)| (e, a.gesture()));
+        Taken::new(scrolls.chain(swipes))
+    }
+
+    /// Whether an area around `area` has the gesture. An area inside one
+    /// that has the gesture takes none: every finger on it is the outer
+    /// area's, as Android's pages intercept every pointer once they drag.
+    pub fn taken_around(&self, area: Entity, parents: &Query<&ChildOf>) -> bool {
+        parents
+            .iter_ancestors(area)
+            .any(|e| self.of(e).any(|area| area.gesture().is_some()))
+    }
+
+    /// Whether an area on `control`'s path claims it.
+    pub fn claimed(&self, control: Entity, parents: &Query<&ChildOf>) -> bool {
+        path(control, parents).any(|e| self.of(e).any(|area| area.grip().claims(control)))
+    }
+}
+
+/// A control a drag area took the gesture from: held locked
+/// (`InteractionDisabled`) until the drag ends, so the release doesn't
+/// activate it, but still looking enabled.
+///
+/// The kit's own, put on only by the drag areas ([`claim`]), and with no
+/// state. The lock is held by the rule of [`crate::hold`], shared with
+/// whoever else locks the control: the game, or a part of the kit (a
+/// stepper's key at its end, a locked choice). Its lock or unlock during
+/// the hold is the control's once the hold lets go, and the control looks
+/// disabled meanwhile only if it would be locked without the hold. Taken
+/// off by anyone, it lets go.
+#[derive(Debug)]
+pub struct HeldByDragArea(());
+
+hold::holder!(HeldByDragArea, InteractionDisabled, kit);
+
+/// Holds off `control`, the target of a gesture a drag area took: its
+/// release must not activate it. Held already, it is left as it is; and
+/// so is one whose hold the game took off while an area still claims it
+/// ([`HoldTakenOff`]).
+fn hold_control(mut control: EntityWorldMut) {
+    if control.contains::<HoldTakenOff>() {
+        return;
+    }
+    control.remove::<Pressed>();
+    hold::hold_with(&mut control, HeldByDragArea(()));
+}
+
+/// A control a drag area claims whose [`HeldByDragArea`] someone else
+/// took off (the game: the kit lets go only of a control no area claims).
+/// The game has its way until no area claims the control any more, every
+/// finger it was claimed under lifted: no claim holds it again meanwhile,
+/// a new finger's or another area's, so its release reaches it. Taken off
+/// by [`let_go_of_strays`] then; never copied with the control.
+#[derive(Component, Debug)]
+#[component(clone_behavior = Ignore)]
+pub(crate) struct HoldTakenOff;
+
+/// A drag area's hold taken off a control an area still claims: the
+/// game's, so it stays off for the drag (see [`HoldTakenOff`]). A control
+/// despawned is gone, and needs nothing.
+fn note_hold_taken_off(
+    remove: On<Remove<HeldByDragArea>>,
+    areas: DragAreas,
+    parents: Query<&ChildOf>,
+    mut commands: Commands,
+) {
+    if areas.claimed(remove.entity, &parents) {
+        commands.entity(remove.entity).try_insert(HoldTakenOff);
+    }
+}
+
+/// Lets go of a held control.
+fn release_control(mut control: EntityWorldMut) {
+    hold::let_go::<HeldByDragArea>(&mut control);
+}
+
+/// Has `grip` hold `control` off under `finger`: claimed anew, it is
+/// held (see [`hold_control`]); it is let go once no area claims it (see
+/// [`let_go_of_strays`]).
+pub(crate) fn claim(grip: &mut Grip, finger: Finger, control: Entity, commands: &mut Commands) {
+    if grip.claim(finger, control) {
+        commands.entity(control).queue_silenced(hold_control);
+    }
+}
+
+/// Has `grip`, its area `area` taking the gesture, hold off the control
+/// under each finger picking has down inside it: none of them taps.
+pub(crate) fn claim_all_inside(
+    grip: &mut Grip,
+    area: Entity,
+    down: &FingersDown,
+    commands: &mut Commands,
+) {
+    for (finger, target) in down.down_inside(area) {
+        if let Some(control) = down.control_of(target) {
+            claim(grip, finger, control, commands);
+        }
+    }
+}
+
+/// The drag areas' systems that take fingers off them, and drop the
+/// claims those fingers made, in `UiPhase::Input`: the scrolls'
+/// (`follow_fingers`), then the swipes' (`end_swipes`). Each reads what
+/// the other's areas have the gesture under, so they run in one order,
+/// whatever the executor picks. The sweep ([`let_go_of_strays`]) runs
+/// after both.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Lifts {
+    Scrolls,
+    Swipes,
+}
+
+/// What every drag area shares, for the scrolls' plugin and the headless
+/// parts' alike, as either has areas that claim controls: picking's state
+/// and messages the areas read, the hold on what they claim
+/// ([`HeldByDragArea`]), the sweep that lets go of it
+/// ([`let_go_of_strays`]), and the mark of a hold the game took off
+/// ([`HoldTakenOff`]). Added once, by whichever comes first
+/// ([`add_grip`]).
+struct GripPlugin;
+
+impl Plugin for GripPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<PointerPress>()
+            .add_message::<PointerRelease>()
+            .add_message::<PointerDragEnd>()
+            // Picking's `InteractionPlugin` keeps it; a game without it
+            // has no fingers down.
+            .init_resource::<PointerState>()
+            .add_observer(note_hold_taken_off)
+            .configure_sets(PreUpdate, (Lifts::Scrolls, Lifts::Swipes).chain())
+            .add_systems(
+                PreUpdate,
+                // After every area has taken its holds and let them go
+                // this frame, the forgotten drags' too.
+                let_go_of_strays.after(Lifts::Swipes).in_set(UiPhase::Input),
+            );
+        hold::watch::<HeldByDragArea>(app);
+    }
+}
+
+/// Adds [`GripPlugin`] unless it is in already.
+pub(crate) fn add_grip(app: &mut App) {
+    if !app.is_plugin_added::<GripPlugin>() {
+        app.add_plugins(GripPlugin);
+    }
+}
+
+/// The controls a drag area's hold is on, or was taken off mid-drag:
+/// whether each is held, and whether it is marked [`HoldTakenOff`].
+type HeldOrTakenOff<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, Has<HeldByDragArea>, Has<HoldTakenOff>),
+    Or<(With<HeldByDragArea>, With<HoldTakenOff>)>,
+>;
+
+/// Lets go of each control no drag area on its path holds off any more:
+/// every area that held it has let it go. Areas hold controls alone, and
+/// two can hold one (a list scrolling around a swipe, a finger on a
+/// control in both); only this lets go, so a control is let go once the
+/// last area holding it does. It also lets go of a control moved out from
+/// under the area holding it, whose drag's end would never reach that
+/// area. A control whose hold the game took off is the kit's to hold
+/// again once no area claims it ([`HoldTakenOff`]).
+pub(crate) fn let_go_of_strays(
+    held: HeldOrTakenOff,
+    areas: DragAreas,
+    parents: Query<&ChildOf>,
+    mut commands: Commands,
+) {
+    for (control, held, taken_off) in &held {
+        if areas.claimed(control, &parents) {
+            continue;
+        }
+        if held {
+            commands.entity(control).queue_silenced(release_control);
+        }
+        if taken_off {
+            commands.entity(control).try_remove::<HoldTakenOff>();
+        }
+    }
+}
+
+/// Whether the drag of `pointer` is lost, as of this frame's `touches`:
+/// it is a touch's, a touch was cancelled or started this frame, and its
+/// own is not just lifted, and is either not down or down anew. The
+/// mouse's and custom pointers' drags are never lost. Only a cancel or a
+/// new gesture can reveal one lost; a touch lifted ends its drag itself,
+/// later this frame, even as another lands.
+///
+/// A touch that started this frame is not the one whose drag was kept
+/// from before: platforms reuse ids (Android gives every gesture's first
+/// finger id 0), so a lost touch whose cancel never came can start again
+/// under its own id, or be cancelled and started again in one frame.
+/// That holds only while this runs before picking sends the frame's
+/// drags. A touch both lifted and started this frame may be a new tap
+/// whose end never comes, or a finger lifted as another lands under its
+/// id; `Touches` can't tell them apart, and the end on its way wins.
+pub(crate) fn touch_lost(pointer: PointerId, touches: &Touches) -> bool {
+    let Some(id) = pointer.get_touch_id() else {
+        return false;
+    };
+    let changed = touches.any_just_canceled() || touches.any_just_pressed();
+    changed
+        && !touches.just_released(id)
+        && (touches.get_pressed(id).is_none() || touches.just_pressed(id))
 }

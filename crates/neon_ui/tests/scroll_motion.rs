@@ -16,8 +16,9 @@ use bevy::{
 };
 use neon_ui::{
     controls::NeonTextButton,
+    grip::HeldByDragArea,
     overscroll::{Edge, Overscroll},
-    scroll::{HeldByScroll, NeonScroll, ScrollDrag},
+    scroll::{NeonScroll, ScrollDrag},
 };
 use support::{Align::*, Column, Row, fixed};
 use ui_testkit::DT;
@@ -114,7 +115,7 @@ fn trace(
             "-"
         };
         let control = world.entity(button);
-        let held = if control.contains::<HeldByScroll>() {
+        let held = if control.contains::<HeldByDragArea>() {
             "held"
         } else if control.contains::<InteractionDisabled>() {
             "disabled"

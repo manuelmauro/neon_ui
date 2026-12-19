@@ -11,10 +11,12 @@ use bevy::{
 use super::PartsMoved;
 use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
-    grip::{End, Finger, Fingers, FingersDown, Grip, Lift, Off, Taken, path, taken_around},
+    grip::{
+        DRAG_SLOP, DragArea, End, Finger, Fingers, FingersDown, Grip, Lift, Off, WithAreas, claim,
+        claim_all_inside, path, touch_lost,
+    },
     hold,
     overscroll::{Edge, Overscroll},
-    scroll::{DRAG_SLOP, ScrollDrag, claim, claim_all_inside},
 };
 
 /// A page among `pages`, for a list too long for one screen, turned by the
@@ -255,17 +257,6 @@ impl PageSwipe {
         self.velocity
     }
 
-    /// Whether a finger on the area's drag holds `control` off.
-    pub(crate) fn claims(&self, control: Entity) -> bool {
-        self.grip.claims(control)
-    }
-
-    /// The finger the area has the gesture under: the one it follows,
-    /// once the drag is its swipe.
-    pub(crate) fn gesture(&self) -> Option<Finger> {
-        self.grip.followed().filter(|_| self.sideways == Some(true))
-    }
-
     /// Adds a move of `delta` dp at `now` seconds: measures the drag's
     /// speed over the time since the last move (moves in the same frame
     /// count together).
@@ -309,6 +300,18 @@ impl PageSwipe {
             Some((at, _)) if now - at <= FLICK_WINDOW => self.velocity,
             _ => Vec2::ZERO,
         }
+    }
+}
+
+/// A swipe area is a drag area: it has the gesture once its drag goes
+/// sideways.
+impl DragArea for PageSwipe {
+    fn grip(&self) -> &Grip {
+        &self.grip
+    }
+
+    fn gesture(&self) -> Option<Finger> {
+        self.grip.followed().filter(|_| self.sideways == Some(true))
     }
 }
 
@@ -377,29 +380,19 @@ fn has_pages(pager: Option<&Pager>) -> bool {
 
 pub(super) fn swipe_pages(
     mut drag: On<PointerDrag>,
-    mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
+    mut areas: WithAreas<(&mut PageSwipe, &mut Overscroll)>,
     (children, pagers, carousels): (Query<&Children>, Query<&Pager>, Query<(), With<Carousel>>),
     down: FingersDown,
-    (ui_scale, time, reduced, scrolls): (
-        Res<UiScale>,
-        Res<Time>,
-        Res<ReducedMotion>,
-        Query<&ScrollDrag>,
-    ),
+    (ui_scale, time, reduced): (Res<UiScale>, Res<Time>, Res<ReducedMotion>),
     mut commands: Commands,
 ) {
     let area = drag.entity;
+    let around = areas.p0().taken_around(area, &down.parents);
+    let mut swipes = areas.p1();
     let inside_another = down
         .parents
         .iter_ancestors(area)
         .any(|ancestor| swipes.contains(ancestor));
-    let around = taken_around(area, &down.parents, |e| {
-        swipes
-            .get(e)
-            .ok()
-            .and_then(|(swipe, _)| swipe.gesture())
-            .or_else(|| scrolls.get(e).ok().and_then(ScrollDrag::gesture))
-    });
     let Ok((mut swipe, mut overscroll)) = swipes.get_mut(area) else {
         return;
     };
@@ -460,8 +453,8 @@ pub(super) fn swipe_pages(
 #[derive(Resource, Default)]
 pub(crate) struct LostSwipes(Vec<(Entity, PageSwipe)>);
 
-/// Lets go of each lost touch on a swipe area (see
-/// [`touch_lost`](crate::scroll::touch_lost)) as a cancel, through the
+/// Lets go of each lost touch on a swipe area (see [`touch_lost`]) as a
+/// cancel, through the
 /// area's one lift path: a lost touch the swipe follows hands it to a
 /// finger still down inside the area, or ends it, turning nothing (and
 /// [`end_swipes`] lets a carousel's pan go, as for a cancel); another's
@@ -470,38 +463,18 @@ pub(crate) struct LostSwipes(Vec<(Entity, PageSwipe)>);
 /// reasons.
 pub(crate) fn forget_lost_swipes(
     touches: Option<Res<Touches>>,
-    mut swipes: Query<(Entity, &mut PageSwipe, &mut Overscroll)>,
-    scrolls: Query<(Entity, &ScrollDrag)>,
+    mut areas: WithAreas<(Entity, &mut PageSwipe, &mut Overscroll)>,
     down: FingersDown,
     mut lost_swipes: ResMut<LostSwipes>,
 ) {
     let Some(touches) = touches else {
         return;
     };
-    let lost = |finger: Finger| crate::scroll::touch_lost(finger.pointer, &touches);
-    let mut taken = Taken::new(
-        swipes
-            .iter()
-            .map(|(area, swipe, ..)| (area, swipe.gesture()))
-            .chain(
-                scrolls
-                    .iter()
-                    .map(|(area, state, ..)| (area, state.gesture())),
-            ),
-    );
-    for (area, mut swipe, mut overscroll) in &mut swipes {
-        let gone: Vec<_> = swipe
-            .grip
-            .fingers()
-            .into_iter()
-            .filter(|&f| lost(f))
-            .collect();
-        for finger in gone {
+    let lost = |finger: Finger| touch_lost(finger.pointer, &touches);
+    let mut taken = areas.p0().taken();
+    for (area, mut swipe, mut overscroll) in &mut areas.p1() {
+        for lift in swipe.grip.lost(lost) {
             let next = || down.next_inside(area, &taken, lost);
-            let lift = Lift {
-                finger,
-                end: End::Cancelled,
-            };
             if let Some(ended) = lift_off((&mut swipe, &mut overscroll), lift, next) {
                 lost_swipes.0.push((area, ended));
             }
@@ -523,7 +496,7 @@ pub(crate) fn forget_lost_swipes(
 /// drops what it held.
 pub(crate) fn end_swipes(
     mut fingers: Fingers,
-    mut swipes: Query<(
+    mut areas: WithAreas<(
         Entity,
         &mut PageSwipe,
         &mut Overscroll,
@@ -534,10 +507,11 @@ pub(crate) fn end_swipes(
         Query<&mut Pager>,
         Query<(&mut Carousel, Option<&ComputedNode>)>,
     ),
-    (time, reduced, scrolls): (Res<Time>, Res<ReducedMotion>, Query<(Entity, &ScrollDrag)>),
+    (time, reduced): (Res<Time>, Res<ReducedMotion>),
     mut lost: ResMut<LostSwipes>,
     mut commands: Commands,
 ) {
+    let mut swipes = areas.p1();
     for (finger, target) in fingers.presses() {
         let Some(control) = fingers.down.control_of(target) else {
             continue;
@@ -553,16 +527,6 @@ pub(crate) fn end_swipes(
         }
     }
     let lifts = fingers.lifts();
-    let mut taken = Taken::new(
-        swipes
-            .iter()
-            .map(|(area, swipe, ..)| (area, swipe.gesture()))
-            .chain(
-                scrolls
-                    .iter()
-                    .map(|(area, state, ..)| (area, state.gesture())),
-            ),
-    );
     // Those lost this frame end as cancelled ones.
     let mut ended: Vec<_> = lost
         .0
@@ -575,7 +539,8 @@ pub(crate) fn end_swipes(
             (area, swiped, false, threshold)
         })
         .collect();
-    for (area, mut swipe, mut overscroll, threshold) in &mut swipes {
+    let mut taken = areas.p0().taken();
+    for (area, mut swipe, mut overscroll, threshold) in &mut areas.p1() {
         // Only an area a lift concerns is written.
         for lift in fingers.off(&swipe.grip, &lifts) {
             let next = || fingers.down.next_inside(area, &taken, |_| false);

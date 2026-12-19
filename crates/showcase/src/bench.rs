@@ -35,9 +35,10 @@ use bevy::{
     winit::WinitSettings,
 };
 use headless_ui::{
+    grip::{DRAG_SLOP, HeldByDragArea},
     headless::{Dropdown, DropdownOption, DropdownPopup, PagerStep, StepperKey},
     interaction::VisualState,
-    scroll::{DRAG_SLOP, HeldByScroll, Scroll},
+    scroll::Scroll,
 };
 use serde_json::{Value, json};
 use std::{f64::consts::TAU, ops::RangeInclusive, time::Instant};
@@ -388,7 +389,7 @@ type PlainButtons<'w, 's> = Query<
     (Entity, &'static ComputedNode, &'static UiGlobalTransform),
     (
         With<Button>,
-        Or<(Without<InteractionDisabled>, With<HeldByScroll>)>,
+        Or<(Without<InteractionDisabled>, With<HeldByDragArea>)>,
         Without<StepperKey>,
         Without<PagerStep>,
         Without<Dropdown>,

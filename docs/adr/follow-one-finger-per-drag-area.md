@@ -105,22 +105,27 @@ Rejected:
 
 - Every drag area the kits add (a slider, a dropdown's drag, a game's
   own area through the kit) follows these rules through `Grip` and
-  `Fingers`, or says why not.
+  `Fingers`, or says why not. What the areas share lives in one module,
+  `grip`: the grip and the fingers, the hold and the claims, the sweep
+  and its plugin (`GripPlugin`, added once by the scrolls' plugin and the
+  headless parts' alike). `DragAreas` lists the kinds of area once, so a
+  new kind is added there, and every rule that goes by all of them (which
+  area has the gesture under a finger, which claims a control) sees it.
 - The areas read picking's `PointerState`, which `InteractionPlugin`
   keeps (every game has it through `DefaultPlugins`); the kit's plugins
   init it, and its tests keep it as picking would, or drive picking
   itself.
 - `follow_fingers` (scrolls), `end_swipes` (swipes) and the sweep
   `let_go_of_strays` run in that order in `UiPhase::Input`, after
-  picking: the first two each read what the other's areas have the
-  gesture under. `forget_lost_drags` and `forget_lost_swipes` run in
+  picking, by the crate-private sets `grip::Lifts`: the first two each
+  read what the other's areas have the gesture under. `forget_lost_drags` and `forget_lost_swipes` run in
   `UiPhase::Ready`, before `PickingSystems::ProcessInput` (see
   `order-the-kits-systems-by-phases`).
 - A control held off doesn't activate on its lift. One given
   `ActivateOnPress` activates as the finger lands, before any area can
   hold it; inside a scroll the kit turns those into tap controls, inside
   a swipe it doesn't.
-- The hold is `HeldByScroll`, one stateless holder of
+- The hold is `HeldByDragArea`, one stateless holder of
   `InteractionDisabled` (see `hold-back-what-others-write`), counted once
   per node however many areas claim it. The claims live in the grips; an
   area claiming a control puts the hold on (a control held already is

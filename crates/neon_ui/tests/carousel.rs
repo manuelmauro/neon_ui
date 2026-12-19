@@ -16,12 +16,12 @@ use bevy::{
     ui_widgets::{Activate, Button},
 };
 use neon_ui::{
+    grip::{DRAG_SLOP, HeldByDragArea},
     headless::{
         Carousel, CarouselFocus, CarouselPage, CarouselShield, EDGE_GIVE, HeadlessPlugin,
         PageChanged, PageSwipe, Pager, PagerStep, ReducedMotion,
     },
     overscroll::{Edge, Overscroll},
-    scroll::{DRAG_SLOP, HeldByScroll},
 };
 use ui_testkit::{cancel, end_drag, frames, headless_app, pointer};
 
@@ -227,7 +227,7 @@ fn a_swipe_lets_go_of_its_button_without_the_scrolls_plugin() {
     let carousel = carousel(&mut app, 0, 3);
     let on = button(&mut app, carousel, 0);
     drag(&mut app, on, -100.0);
-    let held = |app: &App| app.world().entity(on).contains::<HeldByScroll>();
+    let held = |app: &App| app.world().entity(on).contains::<HeldByDragArea>();
     assert!(held(&app), "held while it swipes");
     lift(&mut app, on);
     assert!(!held(&app), "let go");

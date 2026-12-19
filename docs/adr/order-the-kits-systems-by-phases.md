@@ -69,10 +69,12 @@ of that schedule (the release of focus under a fade runs in `PreUpdate`
 and `PostUpdate`, in one phase in each). Kits order phases, not pairs of
 systems. Inside a phase, two systems are ordered only where one needs what
 the other has just done, and the code says why at each such ordering.
-Only one such ordering crosses modules: the focus rings follow
-`LetGoOfFocus`, a crate-private set of the two releases of focus (the
-fade's and the carousel's), so no ring is drawn round focus let go in
-that frame.
+Two such orderings cross modules, each through a crate-private set: the
+focus rings follow `LetGoOfFocus`, the two releases of focus (the fade's
+and the carousel's), so no ring is drawn round focus let go in that
+frame; and the drag areas' lifts (`grip::Lifts`: the scrolls', then the
+swipes', each reading what the other's areas have the gesture under) go
+before the sweep that lets go of what no area claims any more.
 
 The phases, in the order they run:
 
