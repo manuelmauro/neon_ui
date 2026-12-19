@@ -50,8 +50,9 @@ use bevy::{a11y::AccessibilityNode, prelude::*};
 /// node Bevy gives no node.
 ///
 /// It needs [`HeadlessUiPlugin`](crate::HeadlessUiPlugin) (or
-/// [`AnimPlugin`](crate::anim::AnimPlugin)), which sees the writes to
-/// what it hides: marked in an app with neither, it panics.
+/// [`AnimPlugin`](crate::anim::AnimPlugin)), added before a node is
+/// marked, which sees the writes to what it hides: marked in an app with
+/// neither, it panics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default, PartialEq)]
 pub struct HiddenFromScreenReaders;

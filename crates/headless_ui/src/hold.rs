@@ -20,19 +20,23 @@
 //! whether the node would have it without one of them
 //! ([`Held::has_without`]), which a look asks of a scroll's hold.
 //!
-//! A holder is a component on each node it holds ([`Holder`]), put on by
-//! [`hold`] and taken off by [`let_go`], or by anyone, with the node or
-//! without. The record comes with it, and it counts itself in the record
-//! as it lands and out as it leaves, by its own hooks ([`seized`],
-//! [`released`]), with no code run between: so wherever a game's code or
-//! the kit's runs, the record counts exactly the holders on the node, and
-//! one that follows what is held (the cursor follows the lock) can go by
-//! either. What it holds a node for is its own; what counts as under a
-//! node is the kit's [`UiTree`](crate::popup::UiTree).
+//! A holder is a component on each node it holds, declared by
+//! [`holder!`] ([`Holder`]), put on by [`hold`] and taken off by
+//! [`let_go`], or by anyone, with the node or without. Its records come
+//! with it, required, and it counts itself in them as it lands and out as
+//! it leaves, by its own hooks ([`seized`], [`released`]), which Bevy runs
+//! before any observer of its insert and after every observer of its
+//! removal: so wherever an observer or a command of a game's or the kit's
+//! runs, a record counts exactly the holders on the node, and code that
+//! follows what is held (the cursor follows the lock) can go by either.
+//! The node is recorded once, as it is held, at the command flush after
+//! its first holder lands. What a holder holds a node for is its own;
+//! what counts as under a node is the kit's
+//! [`UiTree`](crate::popup::UiTree).
 //!
 //! How holders share a record and take it on and off a node is the same
 //! for whatever is held ([`Record`]); what the record keeps of the node,
-//! and how others' writes are seen, is each kind's own. A whole component
+//! and how others' writes are seen, is each kind's own ([`Kind`]). A whole component
 //! has its record here, and its writes seen by observers and
 //! [`hold_back`]. One field is held besides, the screen readers' hidden
 //! flag of a node's `AccessibilityNode`, with a record and a way of seeing
@@ -323,17 +327,17 @@ pub(crate) trait Kind: Default + Send + Sync + 'static {
 /// with the first ([`count`]), and taken off once the last has gone
 /// ([`let_go_now`]).
 ///
-/// Its holders are counted by the holders' own hooks, and nothing else
-/// writes them: Bevy runs a component's `on_add` hook before any observer
-/// of its insert, or any command, and its `on_remove` hook after every
-/// observer of its removal. So wherever an observer or a command of a
-/// game's or the kit's runs, the record counts exactly the holders on the
-/// node.
+/// Its holders are counted by the holders' own hooks alone: Bevy runs a
+/// component's `on_add` hook before any observer of its insert, or any
+/// command, and its `on_remove` hook after every observer of its removal.
+/// Only the hooks of other components in the same insert or removal run
+/// between the change and the count, and none of the kit's reads a
+/// record. So wherever an observer or a command of a game's or the kit's
+/// runs, the record counts exactly the holders on the node.
 ///
 /// Taken off by anyone, it is settled by its own `on_remove` hook
 /// ([`orphaned`]): a game's removal of a holder with what it requires
-/// (`remove_with_requires`), or of everything but some (`retain`), takes
-/// it off under the holders it leaves. Until the command flush after,
+/// (`remove_with_requires`) takes it off under the holders it leaves. Until the command flush after,
 /// it is kept aside ([`Orphans`]), and counts its holders still: one that
 /// lands takes it back. Then it is put back on under those still on the
 /// node, which hold the node again ([`Kind::hold_again`]), or, with none,
@@ -659,8 +663,8 @@ pub(crate) struct Whole<T> {
     ours: Option<Tick>,
 }
 
-/// Empty: as it lands with the first holder, which then records the
-/// node in it ([`count`]).
+/// Empty: as it lands with the first holder, until the node is recorded
+/// in it as it is held ([`hold_now`]).
 impl<T> Default for Whole<T> {
     fn default() -> Self {
         Whole {
