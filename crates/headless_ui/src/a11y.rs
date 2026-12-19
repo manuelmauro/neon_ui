@@ -110,6 +110,13 @@ impl Kind for HiddenFlag {
         Ok(())
     }
 
+    /// What was written meanwhile, in place or by a new accessibility
+    /// node, is a change, which [`hide_again`] sees before Bevy builds
+    /// the tree next: nothing to do here.
+    fn hold_again(_node: &mut EntityWorldMut) -> Result<(), Gone> {
+        Ok(())
+    }
+
     /// A write in place, which runs no one's code.
     fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone> {
         if !self.without
@@ -594,5 +601,46 @@ mod tests {
         }
         assert!(!hidden(&app, node), "shown by the game");
         assert!(hidden(&app, beside), "beside: hidden before");
+    }
+
+    /// A mark a game takes off with the components it requires
+    /// (`remove_with_requires`), which takes the record its holders share
+    /// with it, lets go: a node marked alone is shown; one a holder of the
+    /// kit's holds too stays hidden until that one lets go too.
+    ///
+    /// Wrong answer: a record taken off with the mark's requirements, gone
+    /// for good, so that the node is hidden for good. Ruled out by: both
+    /// nodes shown, the second only once its other holder lets go.
+    #[test]
+    fn a_mark_taken_off_with_its_requirements_lets_go() {
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        hold::watch::<H0>(&mut app);
+        let world = app.world_mut();
+        let alone = world
+            .spawn((Node::default(), bevy::ui_widgets::Button))
+            .id();
+        let shared = world
+            .spawn((Node::default(), bevy::ui_widgets::Button))
+            .id();
+        app.update();
+        for entity in [alone, shared] {
+            app.world_mut()
+                .entity_mut(entity)
+                .insert(HiddenFromScreenReaders);
+        }
+        holding(&mut app, shared, 0, true);
+        app.update();
+        assert!(hidden(&app, alone) && hidden(&app, shared), "marked");
+        for entity in [alone, shared] {
+            app.world_mut()
+                .entity_mut(entity)
+                .remove_with_requires::<HiddenFromScreenReaders>();
+        }
+        app.update();
+        assert!(!hidden(&app, alone), "alone: shown");
+        assert!(hidden(&app, shared), "shared: held on");
+        holding(&mut app, shared, 0, false);
+        app.update();
+        assert!(!hidden(&app, shared), "shared: shown once let go");
     }
 }
