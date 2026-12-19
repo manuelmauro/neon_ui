@@ -80,8 +80,8 @@ impl Plugin for HeadlessUiPlugin {
         use interaction::VisualState;
         use schedule::UiPhase;
         schedule::add_phases(app);
-        hold::register::<interaction::LooksDisabled>(app);
-        hold::register::<a11y::HiddenFromScreenReaders>(app);
+        hold::watch::<interaction::LooksDisabled>(app);
+        hold::watch::<a11y::HiddenFromScreenReaders>(app);
         app.init_resource::<tokens::TextScale>()
             .register_type::<tokens::TextScale>()
             .register_type::<VisualState>()

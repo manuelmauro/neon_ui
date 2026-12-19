@@ -13,7 +13,7 @@ use bevy::{
     prelude::*,
 };
 
-use crate::hold::{self, Held, HeldAs, Holdable, Holder, hold_back};
+use crate::hold::{self, Held, HeldAs, Holdable, hold_back};
 use crate::popup::UiTree;
 use crate::schedule::UiPhase;
 
@@ -80,12 +80,10 @@ impl FocusRing {
 }
 
 /// An indicator whose ring shows: its outline is held at the ring.
-#[derive(Component, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Ringed;
 
-impl Holder for Ringed {
-    type Holds = Outline;
-}
+hold::holder!(Ringed, Outline);
 
 /// A widget's outline: held at the ring, as [`FocusRing`] has it, and
 /// restyled with it ([`hold_rings_back`]). One ring for every widget: the
@@ -108,7 +106,7 @@ pub(crate) struct FocusPlugin;
 
 impl Plugin for FocusPlugin {
     fn build(&self, app: &mut App) {
-        hold::register::<Ringed>(app);
+        hold::watch::<Ringed>(app);
         app.init_resource::<FocusRing>()
             .register_type::<FocusRing>()
             .register_type::<FocusIndicator>()

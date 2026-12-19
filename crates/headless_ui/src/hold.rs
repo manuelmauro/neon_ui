@@ -45,7 +45,7 @@
 use bevy::{
     ecs::{
         change_detection::Tick,
-        component::{ComponentId, Mutable},
+        component::{ComponentId, Mutable, RequiredComponentsRegistrator},
         lifecycle::HookContext,
         world::DeferredWorld,
     },
@@ -150,83 +150,141 @@ impl Holdable for AutoDirectionalNavigation {
 pub(crate) type Keys = (TabIndex, AutoDirectionalNavigation);
 
 /// A holder: its component on each node it holds, put on by [`hold`] and
-/// taken off by [`let_go`], or by anyone. [`register`] gives it what makes
-/// it hold: its records, required, so that they land on a node with it,
-/// and the hooks that count it in them as it lands ([`seized`]) and out
-/// as it leaves ([`released`]). A public marker, which a game may put on
-/// an app without the kit, names those hooks itself too, so that it can
-/// say what it needs.
+/// taken off by [`let_go`], or by anyone. Declared by [`holder!`], which
+/// gives it all that makes it hold, in its component: its records,
+/// required, so that they land on a node with it, and the hooks that
+/// count it in them as it lands ([`seized`]) and out as it leaves
+/// ([`released`]). Nothing is left to register before it is put on:
+/// [`watch`] adds only what sees others' writes.
 pub(crate) trait Holder: Component {
-    /// The components it holds: one, or a tuple of them.
+    /// What it holds: one thing, or a tuple of them.
     type Holds: Holds;
 }
 
-/// What a holder holds: components, or a field of one.
+/// Declares `$holder`, a type with no `Component` of its own, a holder of
+/// `$holds` ([`Holder`]): its component, mutable unless `immutable`, with
+/// the records of what it holds required and its counting hooks, and
+/// nothing else. The one way to make a holder, so that none can forget a
+/// record or a hook, or have a hook of its own that would stand in for
+/// one.
+macro_rules! holder {
+    ($holder:ident, $holds:ty) => {
+        $crate::hold::holder!(@impl $holder, $holds, Mutable);
+    };
+    ($holder:ident, $holds:ty, immutable) => {
+        $crate::hold::holder!(@impl $holder, $holds, Immutable);
+    };
+    (@impl $holder:ident, $holds:ty, $mutability:ident) => {
+        impl ::bevy::ecs::component::Component for $holder {
+            const STORAGE_TYPE: ::bevy::ecs::component::StorageType =
+                ::bevy::ecs::component::StorageType::Table;
+            type Mutability = ::bevy::ecs::component::$mutability;
+
+            fn register_required_components(
+                _holder: ::bevy::ecs::component::ComponentId,
+                required: &mut ::bevy::ecs::component::RequiredComponentsRegistrator,
+            ) {
+                <$holds as $crate::hold::Holds>::require(required);
+            }
+
+            fn on_add() -> Option<::bevy::ecs::lifecycle::ComponentHook> {
+                Some($crate::hold::seized::<Self>)
+            }
+
+            fn on_remove() -> Option<::bevy::ecs::lifecycle::ComponentHook> {
+                Some($crate::hold::released::<Self>)
+            }
+        }
+
+        impl $crate::hold::Holder for $holder {
+            type Holds = $holds;
+        }
+    };
+}
+pub(crate) use holder;
+
+/// What a holder holds: one thing ([`Thing`]), or a tuple of them.
 pub(crate) trait Holds {
-    /// Readies them to be held by `H`: see [`register`].
-    fn register<H: Holder>(app: &mut App);
-    /// Counts `holder` in on `entity`, which it has just landed on, in
-    /// each record: from its `on_add` hook ([`seized`]).
-    fn count(world: &mut DeferredWorld, entity: Entity, holder: ComponentId);
+    /// Requires the record of each, of a holder's component.
+    fn require(required: &mut RequiredComponentsRegistrator);
+    /// Adds what sees others' writes to each, once for each however many
+    /// holders hold it ([`watch`]).
+    fn watch(app: &mut App);
+    /// Counts `holder`, an `H`, in on `entity`, which it has just landed
+    /// on, in each record: from its `on_add` hook ([`seized`]).
+    fn count<H: Holder>(world: &mut DeferredWorld, entity: Entity, holder: ComponentId);
     /// Counts `holder` out on `entity`, which it is just leaving, in each
     /// record: from its `on_remove` hook ([`released`]).
     fn uncount(world: &mut DeferredWorld, entity: Entity, holder: ComponentId);
 }
 
-impl<T: Holdable> Holds for T {
-    fn register<H: Holder>(app: &mut App) {
-        app.world_mut().register_required_components::<H, Held<T>>();
-        if !first_registration::<T>(app) {
-            return;
-        }
-        match T::HELD {
-            HeldAs::Off | HeldAs::On(_) => {
-                app.add_observer(written::<T>);
-            }
-            HeldAs::At { .. } => {}
-        }
-        match T::HELD {
-            HeldAs::On(_) | HeldAs::At { .. } => {
-                app.add_observer(taken::<T>);
-            }
-            HeldAs::Off => {}
+/// One thing held on a node: a whole component ([`Holdable`]), or a field
+/// of one ([`HiddenFlag`](crate::a11y::HiddenFlag)), and the kind of
+/// record a node has of it.
+pub(crate) trait Thing {
+    /// What a node's record of it keeps, and how it holds and puts back.
+    type Kind: Kind;
+}
+
+impl<T: Holdable> Thing for T {
+    type Kind = Whole<T>;
+}
+
+impl<T: Thing> Holds for T {
+    fn require(required: &mut RequiredComponentsRegistrator) {
+        required.register_required::<Record<T::Kind>>(Record::default);
+    }
+
+    fn watch(app: &mut App) {
+        if !app.world().contains_resource::<Watched<T::Kind>>() {
+            app.insert_resource(Watched::<T::Kind>(Default::default()));
+            T::Kind::watch(app);
         }
     }
 
-    fn count(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
-        let counted = count::<Held<T>>(world, entity, holder);
-        debug_assert!(
-            counted,
-            "{} is held without its record: `hold::register` its holder",
-            core::any::type_name::<T>()
-        );
+    fn count<H: Holder>(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
+        count::<H, T::Kind>(world, entity, holder);
     }
 
     fn uncount(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
-        uncount::<Held<T>>(world, entity, holder);
+        uncount::<T::Kind>(world, entity, holder);
     }
 }
 
-/// A node's one record of one thing held there, shared by every holder
-/// that holds it there: required by each, so that it lands with the first
-/// ([`count`]), and taken off once the last has gone ([`uncount`]). What
-/// it records of the node, how the node is held and put back, and how
-/// others' writes meanwhile are seen are each kind's own: [`Held`] for a
-/// whole component, and the hidden flag's record for the one field held
-/// ([`HiddenFlag`](crate::a11y::HiddenFlag)).
-///
-/// Its holders are counted by the holders' own hooks, and nothing else
-/// writes them: Bevy runs a component's `on_add` hook before any other
-/// code that its insert runs, and its `on_remove` hook after all other
-/// code its removal runs, with nothing between either and the change. So
-/// wherever a game's code or the kit's runs, the record counts exactly the
-/// holders on the node.
-pub(crate) trait Record: Component<Mutability = Mutable> + Default {
-    /// The holders that hold it.
-    fn holders(&self) -> &Holders;
+/// What a few holds hold, each in turn.
+macro_rules! holds_all {
+    ($($held:ident),+) => {
+        impl<$($held: Holds),+> Holds for ($($held,)+) {
+            fn require(required: &mut RequiredComponentsRegistrator) {
+                $($held::require(required);)+
+            }
 
-    /// The holders that hold it, to count them.
-    fn holders_mut(&mut self) -> &mut Holders;
+            fn watch(app: &mut App) {
+                $($held::watch(app);)+
+            }
+
+            fn count<H: Holder>(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
+                $($held::count::<H>(world, entity, holder);)+
+            }
+
+            fn uncount(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
+                $($held::uncount(world, entity, holder);)+
+            }
+        }
+    };
+}
+holds_all!(A, B);
+holds_all!(A, B, C);
+
+/// What a node's record of one thing held keeps of the node, how it holds
+/// the node and puts back, and how others' writes meanwhile are seen:
+/// each kind's own. How holders share the record, and take it on and off
+/// a node, is [`Record`]'s, the same for every kind, and no kind can
+/// reach it.
+pub(crate) trait Kind: Default + Send + Sync + 'static {
+    /// Adds what sees others' writes to the thing held: once in an app,
+    /// however many holders hold it ([`watch`]).
+    fn watch(app: &mut App);
 
     /// The record of `entity` in `world` as its first holder lands: what
     /// it would have without them. It only reads the world, from a hook.
@@ -251,6 +309,31 @@ pub(crate) trait Record: Component<Mutability = Mutable> + Default {
     fn holders_changed(_node: &mut EntityWorldMut) {}
 }
 
+/// A node's one record of one thing held there ([`Kind`]), shared by
+/// every holder that holds it there: required by each, so that it lands
+/// with the first ([`count`]), and taken off once the last has gone
+/// ([`uncount`]).
+///
+/// Its holders are counted by the holders' own hooks, and nothing else
+/// writes them: Bevy runs a component's `on_add` hook before any observer
+/// of its insert, or any command, and its `on_remove` hook after every
+/// observer of its removal. So wherever an observer or a command of a
+/// game's or the kit's runs, the record counts exactly the holders on the
+/// node.
+#[derive(Component, Debug, Default)]
+pub(crate) struct Record<K: Kind> {
+    /// The holders that hold it, and how far it has come: the count's
+    /// own, which no kind reaches.
+    holders: Holders,
+    /// What it keeps of the node: the kind's own.
+    pub(crate) kind: K,
+}
+
+/// That what sees others' writes to what a node's record of `K` keeps is
+/// added ([`watch`]): a holder of it can hold.
+#[derive(Resource)]
+struct Watched<K>(std::marker::PhantomData<fn() -> K>);
+
 /// A node despawned in the middle of a hold or a let go. Each change the
 /// kit makes to a node's components, its record's as much as what it
 /// holds, can run others' code: observers of it, observers of any change
@@ -270,58 +353,60 @@ fn there(node: &EntityWorldMut) -> Result<(), Gone> {
     }
 }
 
-/// Counts `holder` in `R`, the record of what it holds on `entity`, as it
-/// lands there: from its `on_add` hook, which nothing runs before. The
-/// first holder finds the record just landed with it, empty, records the
-/// node, and has it held at the next command flush ([`Record::hold`]).
-/// Says whether the record was there: it is, for a holder registered.
-pub(crate) fn count<R: Record>(
-    world: &mut DeferredWorld,
-    entity: Entity,
-    holder: ComponentId,
-) -> bool {
-    let Some(record) = world.get::<R>(entity) else {
-        return false;
-    };
-    let first = record.holders().stage == Stage::Empty;
-    let recorded = first.then(|| R::record(world, entity));
-    let Some(mut record) = world.get_mut::<R>(entity) else {
-        return false;
+/// Counts `holder`, an `H`, in the record of `K` on `entity`, as it lands
+/// there: from its `on_add` hook, which nothing runs before. The first
+/// holder finds the record just landed with it, empty, records the node,
+/// and has it held at the next command flush ([`Kind::hold`]). In every
+/// build, an app that doesn't watch `K` panics, naming the plugin: a hold
+/// that can't see others' writes would hide them.
+fn count<H: Holder, K: Kind>(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
+    assert!(
+        world.contains_resource::<Watched<K>>(),
+        "{} holds a node in an app that doesn't watch what it holds: \
+         it needs `HeadlessUiPlugin`, added before it is put on",
+        core::any::type_name::<H>()
+    );
+    let record = world
+        .get::<Record<K>>(entity)
+        .expect("a record lands with its holder, which requires it");
+    let first = record.holders.stage == Stage::Empty;
+    let recorded = first.then(|| K::record(world, entity));
+    let Some(mut record) = world.get_mut::<Record<K>>(entity) else {
+        return;
     };
     if let Some(recorded) = recorded {
-        *record = recorded;
-        record.holders_mut().stage = Stage::Recorded;
+        record.kind = recorded;
+        record.holders.stage = Stage::Recorded;
     }
-    record.holders_mut().add(holder);
+    record.holders.add(holder);
     let mut commands = world.commands();
     if first {
         commands.queue(move |world: &mut World| {
-            let _gone = hold_now::<R>(world, entity);
+            let _gone = hold_now::<K>(world, entity);
         });
     }
-    commands.queue(move |world: &mut World| holders_changed::<R>(world, entity));
-    true
+    commands.queue(move |world: &mut World| holders_changed::<K>(world, entity));
 }
 
-/// Counts `holder` out of `R`, the record of what it holds on `entity`,
-/// as it leaves: from its `on_remove` hook, after which nothing runs
-/// before it is gone. The last to go has the record taken off and what it
-/// says put back at the next command flush, unless a holder has come
-/// again by then ([`let_go_now`]).
-pub(crate) fn uncount<R: Record>(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
-    let Some(mut record) = world.get_mut::<R>(entity) else {
+/// Counts `holder` out of the record of `K` on `entity`, as it leaves:
+/// from its `on_remove` hook, after which nothing runs before it is gone.
+/// The last to go has the record taken off and what it says put back at
+/// the next command flush, unless a holder has come again by then
+/// ([`let_go_now`]).
+fn uncount<K: Kind>(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
+    let Some(mut record) = world.get_mut::<Record<K>>(entity) else {
         return;
     };
-    let remaining = record.holders_mut().remove(holder);
+    let remaining = record.holders.remove(holder);
     let mut commands = world.commands();
     match remaining {
         Remaining::NotAHolder => {}
         Remaining::Others => {
-            commands.queue(move |world: &mut World| holders_changed::<R>(world, entity));
+            commands.queue(move |world: &mut World| holders_changed::<K>(world, entity));
         }
         Remaining::NoOne => {
             commands.queue(move |world: &mut World| {
-                let _gone = let_go_now::<R>(world, entity);
+                let _gone = let_go_now::<K>(world, entity);
             });
         }
     }
@@ -331,112 +416,62 @@ pub(crate) fn uncount<R: Record>(world: &mut DeferredWorld, entity: Entity, hold
 /// is gone. Its holders gone since, it is held all the same, and put back
 /// by the let go that follows: so a holder that comes again meanwhile
 /// finds it held.
-fn hold_now<R: Record>(world: &mut World, entity: Entity) -> Result<(), Gone> {
+fn hold_now<K: Kind>(world: &mut World, entity: Entity) -> Result<(), Gone> {
     let Ok(mut node) = world.get_entity_mut(entity) else {
         return Ok(());
     };
-    let Some(mut record) = node.get_mut::<R>() else {
+    let Some(mut record) = node.get_mut::<Record<K>>() else {
         return Ok(());
     };
-    let holders = record.holders_mut();
-    if holders.stage != Stage::Recorded {
+    if record.holders.stage != Stage::Recorded {
         return Ok(());
     }
-    holders.stage = Stage::Holding;
-    R::hold(&mut node)
+    record.holders.stage = Stage::Holding;
+    K::hold(&mut node)
 }
 
-/// Takes `R` off `entity`, whose last holder has gone, and puts back what
-/// it says, unless a holder has come again since; one never held has
-/// nothing to put back.
-fn let_go_now<R: Record>(world: &mut World, entity: Entity) -> Result<(), Gone> {
+/// Takes the record of `K` off `entity`, whose last holder has gone, and
+/// puts back what it says, unless a holder has come again since; one
+/// never held has nothing to put back.
+fn let_go_now<K: Kind>(world: &mut World, entity: Entity) -> Result<(), Gone> {
     let Ok(mut node) = world.get_entity_mut(entity) else {
         return Ok(());
     };
-    if !node.get::<R>().is_some_and(|r| r.holders().ids.is_empty()) {
+    if !node
+        .get::<Record<K>>()
+        .is_some_and(|r| r.holders.ids.is_empty())
+    {
         return Ok(());
     }
-    let Some(record) = node.take::<R>() else {
+    let Some(record) = node.take::<Record<K>>() else {
         return Ok(());
     };
     there(&node)?;
-    if record.holders().stage == Stage::Holding {
-        record.put_back(&mut node)?;
+    if record.holders.stage == Stage::Holding {
+        record.kind.put_back(&mut node)?;
     }
-    R::holders_changed(&mut node);
+    K::holders_changed(&mut node);
     Ok(())
 }
 
-/// Tells `R` its holders on `entity` changed, unless it is gone.
-fn holders_changed<R: Record>(world: &mut World, entity: Entity) {
+/// Tells `K` its holders on `entity` changed, unless it is gone.
+fn holders_changed<K: Kind>(world: &mut World, entity: Entity) {
     if let Ok(mut node) = world.get_entity_mut(entity) {
-        R::holders_changed(&mut node);
+        K::holders_changed(&mut node);
     }
 }
 
-/// What a few holds hold, each in turn.
-macro_rules! holds_all {
-    ($($held:ident),+) => {
-        impl<$($held: Holds),+> Holds for ($($held,)+) {
-            fn register<H: Holder>(app: &mut App) {
-                $($held::register::<H>(app);)+
-            }
-
-            fn count(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
-                $($held::count(world, entity, holder);)+
-            }
-
-            fn uncount(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
-                $($held::uncount(world, entity, holder);)+
-            }
-        }
-    };
-}
-holds_all!(A, B);
-holds_all!(A, B, C);
-
-/// That `T` is registered: what sees others' writes to a thing held is
-/// added, or a holder is given its records and hooks. Once, however many
-/// holders hold it, or however many plugins register it.
-#[derive(Resource)]
-struct Registered<T>(std::marker::PhantomData<fn() -> T>);
-
-/// Marks `T` registered in `app`, and says whether this is the first
-/// time: if not, it is registered already.
-pub(crate) fn first_registration<T: 'static>(app: &mut App) -> bool {
-    if registered::<T>(app.world()) {
-        return false;
-    }
-    app.insert_resource(Registered::<T>(Default::default()));
-    true
-}
-
-/// Whether `T` is registered in `world`.
-pub(crate) fn registered<T: 'static>(world: &World) -> bool {
-    world.contains_resource::<Registered<T>>()
-}
-
-/// Readies `H` to hold nodes, once: has it bring its records as it is put
-/// on a node, and count itself in them and out by its hooks ([`seized`],
-/// [`released`]); and adds what sees others' writes to each thing it
-/// holds, once for each however many holders hold it. For a component,
-/// the observers; one held at a value is held back by [`hold_back`]
-/// besides, which its reader schedules before it reads it. The hidden
-/// flag schedules its own, its one reader being Bevy's accessibility tree
-/// ([`HiddenFlag`](crate::a11y::HiddenFlag)). Before any `H` is spawned:
-/// Bevy takes requirements and hooks only then.
-pub(crate) fn register<H: Holder>(app: &mut App) {
-    if !first_registration::<H>(app) {
-        return;
-    }
-    let world = app.world_mut();
-    world
-        .register_component_hooks::<H>()
-        .try_on_add(seized::<H>);
-    world
-        .register_component_hooks::<H>()
-        .try_on_remove(released::<H>);
-    H::Holds::register::<H>(app);
+/// Adds what sees others' writes to each thing `H` holds, once for each
+/// however many holders hold it, or however many plugins watch it: for a
+/// component, the observers; one held at a value is held back by
+/// [`hold_back`] besides, which its reader schedules before it reads it.
+/// The hidden flag schedules its own, its one reader being Bevy's
+/// accessibility tree ([`HiddenFlag`](crate::a11y::HiddenFlag)). Each
+/// plugin that puts `H` on watches it, before or after anything is spawned:
+/// a holder in an app that doesn't watch what it holds panics as it lands
+/// ([`count`]).
+pub(crate) fn watch<H: Holder>(app: &mut App) {
+    H::Holds::watch(app);
 }
 
 /// Has `holder` hold `node`, unless one of its kind holds it already,
@@ -448,11 +483,6 @@ pub(crate) fn hold_with<H: Holder>(node: &mut EntityWorldMut, holder: H) {
     if there(node).is_err() || node.contains::<H>() {
         return;
     }
-    debug_assert!(
-        registered::<H>(node.world()),
-        "{} holds without its records: `hold::register` it",
-        core::any::type_name::<H>()
-    );
     node.insert(holder);
 }
 
@@ -484,7 +514,7 @@ pub(crate) fn holding<H: Holder + Default>(on: bool) -> impl FnOnce(EntityWorldM
 /// which landed with it, however it is put on: by [`hold`], by the game,
 /// with a bundle ([`count`]).
 pub(crate) fn seized<H: Holder>(mut world: DeferredWorld, context: HookContext) {
-    H::Holds::count(&mut world, context.entity, context.component_id);
+    H::Holds::count::<H>(&mut world, context.entity, context.component_id);
 }
 
 /// A holder's `on_remove` hook: counts it out of the records of what it
@@ -495,10 +525,12 @@ pub(crate) fn released<H: Holder>(mut world: DeferredWorld, context: HookContext
 }
 
 /// A component held on a node: the node's one record of it, shared by
-/// every holder that holds it there. Lands with the first holder, which
-/// requires it, and is taken off once the last has gone.
-#[derive(Component, Debug)]
-pub(crate) struct Held<T: Holdable> {
+/// every holder that holds it there ([`Record`]).
+pub(crate) type Held<T> = Record<Whole<T>>;
+
+/// What a node's record of a whole component keeps of it.
+#[derive(Debug)]
+pub(crate) struct Whole<T> {
     /// What the node would have if no holder held it: the latest write by
     /// anyone else, or, with none, what it had before.
     without: Option<T>,
@@ -511,19 +543,16 @@ pub(crate) struct Held<T: Holdable> {
     /// ([`Held::write_over`]). A write found at that tick is the kit's
     /// own.
     ours: Option<Tick>,
-    /// The holders that hold it.
-    holders: Holders,
 }
 
 /// Empty: as it lands with the first holder, which then records the
 /// node in it ([`count`]).
-impl<T: Holdable> Default for Held<T> {
+impl<T> Default for Whole<T> {
     fn default() -> Self {
-        Held {
+        Whole {
             without: None,
             at: None,
             ours: None,
-            holders: Holders::default(),
         }
     }
 }
@@ -532,7 +561,7 @@ impl<T: Holdable> Held<T> {
     /// Whether the node would have the component if `holder` let go of
     /// it: by another holder, or by what it would have without any.
     pub(crate) fn has_without(&self, holder: ComponentId) -> bool {
-        self.without.is_some() || self.holders.any_but(holder)
+        self.kind.without.is_some() || self.holders.any_but(holder)
     }
 
     /// Records a write by anyone else to `found`, the node's `T`, made
@@ -555,16 +584,16 @@ impl<T: Holdable> Held<T> {
         T: PartialEq,
     {
         self.see(found);
-        self.at = Some(at);
+        self.kind.at = Some(at);
         self.hold(found);
     }
 
     /// Records a write by anyone else to `found` made since the system
     /// that gives it last ran, and says whether there was one.
     fn see(&mut self, found: &Mut<T>) -> bool {
-        let written = found.is_changed() && self.ours != Some(found.last_changed());
+        let written = found.is_changed() && self.kind.ours != Some(found.last_changed());
         if written {
-            self.without = Some(T::clone(found));
+            self.kind.without = Some(T::clone(found));
         }
         written
     }
@@ -575,10 +604,10 @@ impl<T: Holdable> Held<T> {
     where
         T: PartialEq,
     {
-        if let Some(at) = &self.at
+        if let Some(at) = &self.kind.at
             && found.set_if_neq(at.clone())
         {
-            self.ours = Some(found.last_changed());
+            self.kind.ours = Some(found.last_changed());
         }
     }
 
@@ -603,28 +632,34 @@ impl<T: Holdable> Held<T> {
         if let Some(mut found) = part(node) {
             self.hold_back(&mut found);
         }
-        write(node, self.without.as_mut());
+        write(node, self.kind.without.as_mut());
         if let Some(found) = part(node) {
-            self.ours = Some(found.last_changed());
+            self.kind.ours = Some(found.last_changed());
         }
     }
 }
 
-impl<T: Holdable> Record for Held<T> {
-    fn holders(&self) -> &Holders {
-        &self.holders
-    }
-
-    fn holders_mut(&mut self) -> &mut Holders {
-        &mut self.holders
+impl<T: Holdable> Kind for Whole<T> {
+    fn watch(app: &mut App) {
+        match T::HELD {
+            HeldAs::Off | HeldAs::On(_) => {
+                app.add_observer(written::<T>);
+            }
+            HeldAs::At { .. } => {}
+        }
+        match T::HELD {
+            HeldAs::On(_) | HeldAs::At { .. } => {
+                app.add_observer(taken::<T>);
+            }
+            HeldAs::Off => {}
+        }
     }
 
     fn record(world: &World, entity: Entity) -> Self {
-        Held {
+        Whole {
             without: world.get::<T>(entity).cloned(),
             at: held_value::<T>(world),
             ours: None,
-            holders: Holders::default(),
         }
     }
 
@@ -634,7 +669,7 @@ impl<T: Holdable> Record for Held<T> {
     fn hold(node: &mut EntityWorldMut) -> Result<(), Gone> {
         let found = node.get::<T>().cloned();
         if let Some(mut record) = node.get_mut::<Held<T>>() {
-            record.without = found;
+            record.kind.without = found;
         }
         hold_node::<T>(node)
     }
@@ -685,7 +720,7 @@ enum Remaining {
 /// component id, once, as their hooks count them; and how far the record
 /// has come.
 #[derive(Debug, Default)]
-pub(crate) struct Holders {
+struct Holders {
     ids: Vec<ComponentId>,
     stage: Stage,
 }
@@ -761,11 +796,11 @@ fn hold_node<T: Holdable>(node: &mut EntityWorldMut) -> Result<(), Gone> {
     let Some(mut record) = node.get_mut::<Held<T>>() else {
         return Ok(());
     };
-    let Some(held) = record.at.clone() else {
+    let Some(held) = record.kind.at.clone() else {
         node.remove::<T>();
         return there(node);
     };
-    record.ours = Some(tick);
+    record.kind.ours = Some(tick);
     match node.get_mut::<T>() {
         Some(mut found) => *found = held,
         None => {
@@ -794,8 +829,8 @@ fn write_as_put_on<T: Holdable>(node: &mut EntityWorldMut, held: T) {
     let Some(mut record) = node.get_mut::<Held<T>>() else {
         return;
     };
-    record.without = Some(found);
-    record.ours = Some(tick);
+    record.kind.without = Some(found);
+    record.kind.ours = Some(tick);
     if let Some(mut found) = node.get_mut::<T>() {
         *found = held;
     }
@@ -812,10 +847,10 @@ fn written<T: Holdable>(
     let Ok((mut held, found)) = nodes.get_mut(insert.entity) else {
         return;
     };
-    if held.ours == Some(found.last_changed()) {
+    if held.kind.ours == Some(found.last_changed()) {
         return;
     }
-    held.without = Some(T::clone(&found));
+    held.kind.without = Some(T::clone(&found));
     if let HeldAs::Off = T::HELD {
         commands.entity(insert.entity).try_remove::<T>();
     }
@@ -830,7 +865,7 @@ fn taken<T: Holdable>(
 ) {
     let entity = remove.entity;
     if let Ok(mut held) = held.get_mut(entity) {
-        held.without = None;
+        held.kind.without = None;
         commands.queue(move |world: &mut World| hold_anew::<T>(world, entity));
     }
 }
@@ -866,12 +901,9 @@ pub(crate) fn hold_back<T: Holdable + PartialEq>(mut nodes: Query<(&mut Held<T>,
 #[cfg(test)]
 macro_rules! test_holder {
     ($name:ident, $holds:ty) => {
-        #[derive(Component, Debug, Default)]
+        #[derive(Debug, Default)]
         struct $name;
-
-        impl $crate::hold::Holder for $name {
-            type Holds = $holds;
-        }
+        $crate::hold::holder!($name, $holds);
     };
 }
 #[cfg(test)]
@@ -895,15 +927,14 @@ mod tests {
 
     // Holders, each knowing nothing of the others: three of the keys,
     // three of a lock, and two of a shade.
-    use test_holder as holder;
-    holder!(A, Keys);
-    holder!(B, Keys);
-    holder!(C, Keys);
-    holder!(L0, InteractionDisabled);
-    holder!(L1, InteractionDisabled);
-    holder!(L2, InteractionDisabled);
-    holder!(S0, Shade);
-    holder!(S1, Shade);
+    test_holder!(A, Keys);
+    test_holder!(B, Keys);
+    test_holder!(C, Keys);
+    test_holder!(L0, InteractionDisabled);
+    test_holder!(L1, InteractionDisabled);
+    test_holder!(L2, InteractionDisabled);
+    test_holder!(S0, Shade);
+    test_holder!(S1, Shade);
 
     /// A component held at a value: 0.
     #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -921,14 +952,9 @@ mod tests {
 
     fn app() -> App {
         let mut app = App::new();
-        register::<A>(&mut app);
-        register::<B>(&mut app);
-        register::<C>(&mut app);
-        register::<L0>(&mut app);
-        register::<L1>(&mut app);
-        register::<L2>(&mut app);
-        register::<S0>(&mut app);
-        register::<S1>(&mut app);
+        watch::<A>(&mut app);
+        watch::<L0>(&mut app);
+        watch::<S0>(&mut app);
         app.add_systems(Update, hold_back::<Shade>);
         app
     }

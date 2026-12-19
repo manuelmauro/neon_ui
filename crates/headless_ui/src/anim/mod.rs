@@ -6,7 +6,7 @@ mod inert;
 use bevy::{ecs::relationship::Relationship, picking::Pickable, prelude::*};
 
 use crate::a11y::HiddenFlag;
-use crate::hold::{self, Held, HeldAs, Holdable, Holder, Keys, hold_back};
+use crate::hold::{self, Held, HeldAs, Holdable, Keys, hold_back};
 use crate::popup::{PopupOf, UiTree};
 use crate::schedule::UiPhase;
 use colours::{ColourTracks, Painted, PaintedItem};
@@ -167,15 +167,13 @@ struct Fading {
 /// its hidden flag ([`HiddenFlag`]), set, by the rule of [`crate::hold`]; and
 /// by a rule of its own, each colour it draws, which it puts back as the
 /// fade is taken away.
-#[derive(Component, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Faded {
     /// Each colour it draws.
     colours: ColourTracks,
 }
 
-impl Holder for Faded {
-    type Holds = (Pickable, Keys, HiddenFlag);
-}
+hold::holder!(Faded, (Pickable, Keys, HiddenFlag));
 
 /// How a node takes the pointer: off it, held by a fade.
 impl Holdable for Pickable {
@@ -195,10 +193,9 @@ impl Plugin for AnimPlugin {
             return;
         }
         crate::schedule::add_phases(app);
-        hold::register::<Faded>(app);
-        // The mark is held as a fade holds the hidden flag, and this
-        // plugin is enough for it.
-        hold::register::<crate::a11y::HiddenFromScreenReaders>(app);
+        // Watching what a fade holds watches the mark's hidden flag too, so
+        // this plugin is enough for the mark.
+        hold::watch::<Faded>(app);
         app.add_plugins(crate::popup::PopupPlugin)
             .register_type::<FadeOut>()
             .add_observer(start_fade)

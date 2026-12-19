@@ -17,10 +17,9 @@
 //! the mark, a fade over the node, a carousel page off the keys, holds it
 //! set, and the node is met only once none does.
 
-use crate::hold::{self, Gone, Holder, Holders, Holds, Record};
+use crate::hold::{self, Gone, Kind, Record, Thing};
 use crate::schedule::UiPhase;
-use bevy::ecs::world::DeferredWorld;
-use bevy::{a11y::AccessibilityNode, ecs::component::ComponentId, prelude::*};
+use bevy::{a11y::AccessibilityNode, prelude::*};
 
 /// A node screen readers skip while it is marked: one that only
 /// decorates, a printed pattern or an ornament, or one the game keeps
@@ -53,22 +52,19 @@ use bevy::{a11y::AccessibilityNode, ecs::component::ComponentId, prelude::*};
 /// It needs [`HeadlessUiPlugin`](crate::HeadlessUiPlugin) (or
 /// [`AnimPlugin`](crate::anim::AnimPlugin)), which sees the writes to
 /// what it hides: marked in an app with neither, it panics.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default, PartialEq)]
-#[component(immutable, on_add = hold::seized::<Self>, on_remove = hold::released::<Self>)]
 pub struct HiddenFromScreenReaders;
 
-impl Holder for HiddenFromScreenReaders {
-    type Holds = HiddenFlag;
-}
+hold::holder!(HiddenFromScreenReaders, HiddenFlag, immutable);
 
 /// The screen readers' hidden flag of a node's `AccessibilityNode`, held
 /// set: the one field held, not a whole component. Its holders share one
 /// record of it on a node, and take it over and let it go, as a whole
 /// component's do ([`hold::Record`]): the first holder hides the node; the
 /// last to let go shows it again, unless it would be hidden without them.
-/// What is its own is its record, a flag, and how others' writes to it
-/// are seen.
+/// What is its own is what the record keeps, a flag, and how others'
+/// writes to it are seen.
 ///
 /// The node is held whether or not it has an accessibility node: one put
 /// on it while held, by the game or by Bevy, is hidden as it is put
@@ -78,37 +74,32 @@ impl Holder for HiddenFromScreenReaders {
 /// builds the accessibility tree was shown by someone else, recorded and
 /// hidden again. One hidden by someone else in place looks as held, so
 /// is put back as recorded before.
-pub(crate) enum HiddenFlag {}
-
-/// A node's hidden flag held: the node's one record of it, shared by
-/// every holder that holds it there. Empty by default, as it lands with
-/// the first holder, which records the node in it.
-#[derive(Component, Debug, Default)]
-struct HeldHidden {
+#[derive(Debug, Default)]
+pub(crate) struct HiddenFlag {
     /// Whether the node would be hidden if no holder held it: as the
     /// latest write by anyone else left it, or, with none, as it was.
     without: bool,
-    /// The holders that hold it.
-    holders: Holders,
 }
 
-impl Record for HeldHidden {
-    fn holders(&self) -> &Holders {
-        &self.holders
-    }
+impl Thing for HiddenFlag {
+    type Kind = Self;
+}
 
-    fn holders_mut(&mut self) -> &mut Holders {
-        &mut self.holders
+/// A node's hidden flag held: the node's one record of it, shared by
+/// every holder that holds it there.
+type HeldHidden = Record<HiddenFlag>;
+
+impl Kind for HiddenFlag {
+    fn watch(app: &mut App) {
+        app.add_observer(hide_new_node)
+            .add_systems(PostUpdate, hide_again.in_set(UiPhase::AfterLayout));
     }
 
     fn record(world: &World, entity: Entity) -> Self {
         let without = world
             .get::<AccessibilityNode>(entity)
             .is_some_and(|a11y| a11y.is_hidden());
-        HeldHidden {
-            without,
-            holders: Holders::default(),
-        }
+        HiddenFlag { without }
     }
 
     /// A write in place, which runs no one's code.
@@ -131,33 +122,6 @@ impl Record for HeldHidden {
     }
 }
 
-impl Holds for HiddenFlag {
-    fn register<H: Holder>(app: &mut App) {
-        app.world_mut()
-            .register_required_components::<H, HeldHidden>();
-        if !hold::first_registration::<HiddenFlag>(app) {
-            return;
-        }
-        app.add_observer(hide_new_node)
-            .add_systems(PostUpdate, hide_again.in_set(UiPhase::AfterLayout));
-    }
-
-    fn count(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
-        // A public mark holds it, so a game without the kit's plugin
-        // can, and its mark lands with no record: say so in every build,
-        // not hide what it sees half.
-        assert!(
-            hold::count::<HeldHidden>(world, entity, holder),
-            "a node is hidden from screen readers without the kit: \
-             `HiddenFromScreenReaders` needs `HeadlessUiPlugin`"
-        );
-    }
-
-    fn uncount(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
-        hold::uncount::<HeldHidden>(world, entity, holder);
-    }
-}
-
 /// Hides `a11y`, and says whether it was hidden already: one that was is
 /// not written, so not marked changed.
 fn hide(a11y: &mut Mut<AccessibilityNode>) -> bool {
@@ -176,7 +140,7 @@ fn hide_new_node(
     mut nodes: Query<(&mut HeldHidden, &mut AccessibilityNode)>,
 ) {
     if let Ok((mut held, mut a11y)) = nodes.get_mut(insert.entity) {
-        held.without = hide(&mut a11y);
+        held.kind.without = hide(&mut a11y);
     }
 }
 
@@ -189,7 +153,7 @@ fn hide_again(
 ) {
     for (mut held, mut a11y) in &mut written {
         if !a11y.is_hidden() {
-            held.without = false;
+            held.kind.without = false;
             a11y.set_hidden();
         }
     }
@@ -296,9 +260,7 @@ mod tests {
         for seize in ORDERS {
             for release in ORDERS {
                 let mut app = App::new();
-                hold::register::<H0>(&mut app);
-                hold::register::<H1>(&mut app);
-                hold::register::<H2>(&mut app);
+                hold::watch::<H0>(&mut app);
                 let world = app.world_mut();
                 let shown = world.spawn(button()).id();
                 let mut node = button();
@@ -578,7 +540,7 @@ mod tests {
             seen.0.extend(&nodes);
         }
         let mut app = App::new();
-        hold::register::<H0>(&mut app);
+        hold::watch::<H0>(&mut app);
         app.init_resource::<Written>().add_systems(Update, written);
         let shown = app.world_mut().spawn(button()).id();
         let mut node = button();

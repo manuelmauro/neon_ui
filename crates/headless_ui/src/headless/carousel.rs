@@ -10,7 +10,7 @@ use bevy::{
 
 use super::pager::{FLICK_VELOCITY, PageSwipe, Pager, pager_of};
 use crate::a11y::HiddenFlag;
-use crate::hold::{self, Holder, Keys};
+use crate::hold::{self, Keys};
 use crate::overscroll::{Edge, Overscroll};
 use crate::popup::{PopupOf, UiTree, below_in, up_in};
 
@@ -362,15 +362,13 @@ struct Parked;
 /// page. Tab groups are left alone: Bevy tabs through every group that
 /// isn't modal, wherever it is, so a group can't take what is in it out
 /// of the order.
-#[derive(Component, Debug, Default)]
+#[derive(Debug, Default)]
 struct OnParkedPage;
 
-impl Holder for OnParkedPage {
-    type Holds = (Keys, HiddenFlag);
-}
+hold::holder!(OnParkedPage, (Keys, HiddenFlag));
 
 pub(super) fn plugin(app: &mut App) {
-    hold::register::<OnParkedPage>(app);
+    hold::watch::<OnParkedPage>(app);
     app.register_type::<Carousel>()
         .register_type::<CarouselPage>()
         .register_type::<CarouselFocus>()

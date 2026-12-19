@@ -32,7 +32,7 @@ use bevy::{
 };
 
 use crate::{
-    hold::{self, HeldAs, Holdable, Holder},
+    hold::{self, HeldAs, Holdable},
     interaction::TouchPress,
     overscroll::{Edge, Overscroll},
 };
@@ -177,12 +177,10 @@ pub struct TapToActivate;
 /// held off the control, so taking it away meanwhile does nothing that
 /// can be seen, and it is back once out: a control that should stop
 /// activating on press has it taken away once it is out of the scroll.
-#[derive(Component, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct TapsInScroll;
 
-impl Holder for TapsInScroll {
-    type Holds = (ActivateOnPress, TapToActivate);
-}
+hold::holder!(TapsInScroll, (ActivateOnPress, TapToActivate));
 
 /// Whether a control activates on press: it doesn't, held in a scroll.
 impl Holdable for ActivateOnPress {
@@ -205,12 +203,10 @@ impl Holdable for TapToActivate {
 /// the hold is the control's once the hold lets go, and the control looks
 /// disabled meanwhile only if it would be locked without the hold. Taken
 /// off by anyone, it lets go.
-#[derive(Component, Debug)]
+#[derive(Debug)]
 pub struct HeldByScroll(());
 
-impl Holder for HeldByScroll {
-    type Holds = InteractionDisabled;
-}
+hold::holder!(HeldByScroll, InteractionDisabled);
 
 /// Holds off `control`, the target of a gesture a scroll or swipe took:
 /// its release must not activate it.
@@ -700,8 +696,8 @@ impl Plugin for ScrollPlugin {
                 ),
             )
             .add_systems(Update, fling.in_set(UiPhase::Behaviour));
-        hold::register::<HeldByScroll>(app);
-        hold::register::<TapsInScroll>(app);
+        hold::watch::<HeldByScroll>(app);
+        hold::watch::<TapsInScroll>(app);
     }
 }
 

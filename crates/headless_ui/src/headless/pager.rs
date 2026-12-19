@@ -11,7 +11,7 @@ use bevy::{
 use super::PartsMoved;
 use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
-    hold::{self, Holder},
+    hold,
     overscroll::{Edge, Overscroll},
     scroll::{Controls, DRAG_SLOP, control_of, hold_control, path, release_control},
 };
@@ -84,12 +84,10 @@ fn turn(entity: Entity, step: PagerStep, pagers: &mut Query<&mut Pager>, command
 }
 
 /// A pager's step with nowhere to turn: held locked.
-#[derive(Component, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct NowhereToTurn;
 
-impl Holder for NowhereToTurn {
-    type Holds = InteractionDisabled;
-}
+hold::holder!(NowhereToTurn, InteractionDisabled);
 
 /// Locks each pager's step that has nowhere to turn, and lets go of
 /// every other: a step is held exactly while the pager it turns (the
