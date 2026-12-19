@@ -3,35 +3,18 @@
 //! ([`rule`]), strips of washi [`tape`], and [`PastelModal`] cards.
 
 use bevy::{
-    input_focus::tab_navigation::TabGroup,
     picking::Pickable,
     prelude::*,
     ui::{FixedNode, OverrideClip},
     ui_widgets::{ModalDialog, ModalDialogBarrier},
 };
-use headless_ui::safe_area::SafeAreaRoot;
+pub use headless_ui::safe_area::screen_root;
 
 use crate::{
     calligraphy::{Swash, swash},
     pattern::{Pattern, PatternFill, pattern_layer},
     theme::{self, Tint, tinted},
 };
-
-/// A screen's root: the whole window, inside the safe area, a tab group
-/// for keyboard navigation. Patch in a `Node` for its layout, give it a
-/// [`paper`](theme::paper) to lie on, and despawn it with the screen's
-/// state.
-pub fn screen_root() -> impl Scene {
-    bsn! {
-        SafeAreaRoot
-        TabGroup
-        Node {
-            width: percent(100),
-            height: percent(100),
-            flex_direction: FlexDirection::Column,
-        }
-    }
-}
 
 /// A heading in the handwriting face, a brushed stroke of `wash` under it
 /// as though underlined with a highlighter.
@@ -112,7 +95,10 @@ pub struct PastelModal;
 
 /// Props of a [`PastelModal`].
 pub struct PastelModalProps {
-    /// What the card holds.
+    /// What the card holds. The card never grows past the screen, so put
+    /// contents that may not fit in a
+    /// [`PastelScroll`](crate::scroll::PastelScroll) with `flex_grow: 1.` and
+    /// `min_height: px(0)`.
     pub contents: Box<dyn SceneList>,
     /// The card's width; it never grows past the screen.
     pub width: Val,
@@ -149,7 +135,11 @@ impl PastelModal {
             Children [
                 @theme::card()
                 ModalDialog
-                Node { width: {props.width}, max_width: percent(100) }
+                Node {
+                    width: {props.width},
+                    max_width: percent(100),
+                    max_height: percent(100),
+                }
                 Children [ {props.contents} ]
             ]
         }
