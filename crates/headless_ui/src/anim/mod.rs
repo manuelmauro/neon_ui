@@ -2396,4 +2396,43 @@ mod tests {
             assert_eq!(underline, Color::WHITE, "{at}");
         }
     }
+
+    /// A faded node copied with `InsertMode::Keep` over a node under
+    /// another fade that has every colour it has, by a clone that copies
+    /// the stand-in of one of them all the same (as one that has not yet
+    /// caught up with a colour just put on the other would), leaves the
+    /// other its own: red of full alpha once every fade is taken away.
+    ///
+    /// Wrong answer: the stand-in's coming taken for the colour's, so that
+    /// the other's fade drops its own record of the colour, which it kept
+    /// and the clone never wrote, and takes it as dimmed for its own
+    /// (ruled out by red of full alpha after).
+    #[test]
+    fn a_keep_clone_takes_only_the_colours_it_wrote() {
+        let mut app = app();
+        let ((root, node), (other_root, other), red) = two_fades(&mut app);
+        app.world_mut().entity_mut(other).insert((
+            TextColor(red),
+            TextBackgroundColor(red),
+            StrikethroughColor(red),
+            UnderlineColor(red),
+        ));
+        app.update();
+        app.world_mut()
+            .entity_mut(other)
+            .remove::<hold::Stand<ColourTracks, BackgroundColor>>();
+        bevy::ecs::entity::EntityCloner::build_opt_out(app.world_mut())
+            .deny::<ChildOf>()
+            .insert_mode(bevy::ecs::bundle::InsertMode::Keep)
+            .clone_entity(node, other);
+        app.world_mut().flush();
+        app.update();
+        for fading in [root, other_root] {
+            app.world_mut().entity_mut(fading).remove::<FadeOut>();
+        }
+        app.update();
+        let entity = app.world().entity(other);
+        assert_eq!(entity.get::<BackgroundColor>().unwrap().0, red, "its own");
+        assert_eq!(entity.get::<TextColor>().unwrap().0, red, "its own text");
+    }
 }

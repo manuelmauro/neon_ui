@@ -3,13 +3,10 @@
 //! and puts it back as it was. A thing held by the rule of [`crate::hold`],
 //! as all a fade holds: a node's record of it is its [`ColourTracks`].
 
-use std::marker::PhantomData;
-
 use bevy::{
     ecs::{
         change_detection::Tick,
-        component::{ComponentCloneBehavior, Immutable, Mutable, StorageType},
-        entity::{ComponentCloneCtx, EntityMapper, SourceComponent},
+        component::Mutable,
         query::{QueryData, QueryState},
         world::DeferredWorld,
     },
@@ -18,7 +15,7 @@ use bevy::{
 };
 
 use crate::{
-    hold::{Copied, Gone, Held, Kind, Record, Thing, stand_in_copied, there},
+    hold::{Copied, Gone, Held, Kind, Record, Stand, Thing},
     redraw::{ImageRedraw, ImageRedrawItem},
 };
 
@@ -150,13 +147,12 @@ impl Thing for ColourTracks {
 impl Kind for ColourTracks {
     fn watch(app: &mut App) {
         app.init_resource::<Painting>();
-        macro_rules! stand_ins {
+        macro_rules! watch {
             ($($colours:ty),*) => {$(
-                app.add_observer(stand_on::<$colours>)
-                    .add_observer(stand_off::<$colours>);
+                Stand::<Self, $colours>::watch(app);
             )*};
         }
-        each_colour!(stand_ins);
+        each_colour!(watch);
     }
 
     /// No colour yet: the fade lists them as it first paints the node.
@@ -170,9 +166,9 @@ impl Kind for ColourTracks {
     }
 
     /// The fade paints the node: only the stand-ins of its colours go on
-    /// ([`OwnColours`]).
+    /// ([`Kind::stand`]).
     fn hold(node: &mut EntityWorldMut) -> Result<(), Gone> {
-        stand_for_colours(node)
+        Self::stand(node)
     }
 
     /// Puts the colours back as the last fade lets go, as
@@ -180,7 +176,7 @@ impl Kind for ColourTracks {
     /// the ring's write made since, and takes the colours put back for
     /// the kit's own.
     fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone> {
-        unstand_colours(node)?;
+        Self::stand(node)?;
         let entity = node.id();
         node.world_scope(|world| {
             let now = world.change_tick();
@@ -209,9 +205,28 @@ impl Kind for ColourTracks {
     }
 
     /// Only the stand-ins of its colours, which a move takes with the
-    /// record, are put back ([`OwnColours`]).
+    /// record, are put back.
     fn hold_again(node: &mut EntityWorldMut) -> Result<(), Gone> {
-        stand_for_colours(node)
+        Self::stand(node)
+    }
+
+    /// Each colour component of a node a fade holds has a stand-in: a
+    /// clone that keeps what the node it lands on has (Bevy's
+    /// `InsertMode::Keep`) writes no record over a faded node's, and
+    /// writes, of each colour component the node lacks, the copied node's
+    /// as that node's fade dimmed it. The stand-in, which the node lacks
+    /// too, comes with it, so that the copy lands over that record
+    /// ([`land_over`](crate::hold::land_over)): what the clone wrote is dimmed as
+    /// the node's own fade dims, as if a record had landed.
+    fn stand(node: &mut EntityWorldMut) -> Result<(), Gone> {
+        let held = node.get::<Record<Self>>().is_some_and(Record::holding);
+        macro_rules! put {
+            ($($colours:ty),*) => {$(
+                Stand::<Self, $colours>::put(node, held)?;
+            )*};
+        }
+        each_colour!(put);
+        Ok(())
     }
 
     /// A colour written since the fade last painted it, of a component
@@ -252,8 +267,9 @@ impl Kind for ColourTracks {
     /// none, as the node's fade left them: each is tracked as the fade
     /// that left it says it would be without it. On a node a fade holds,
     /// the colours the clone wrote are dimmed as far as the node's own
-    /// are, before anyone sees them, so that the node's fade goes on from
-    /// there for them all ([`ColourTracks::merge`]).
+    /// are, so that the node's fade goes on from there for them all
+    /// ([`ColourTracks::merge`]). Only a colour of a component the clone
+    /// wrote, at its tick, is the copy's.
     fn landing(copy: &mut Copied<Self>, world: &mut DeferredWorld, node: Entity) {
         copy.of = ColourTracks::merge(copy, world, node);
     }
@@ -331,163 +347,6 @@ fn recolour_written<C: Colours>(
         recolour(C::NUMBER, slot, colour);
         slot += 1;
     });
-}
-
-/// A faded node's stand-in, to Bevy's entity cloning, for its `C`, as the
-/// fade's record of it keeps it ([`ColourTracks`]): on the node while a
-/// fade holds it and it has `C`, and never without `C`. A clone that keeps
-/// what the node it lands on has (Bevy's `InsertMode::Keep`) writes no
-/// record over a faded node's, so it lands on no record ([`Kind::landing`])
-/// for the colours it writes there, of each component the node lacks, as
-/// the copied node's fade dimmed them; and Bevy gives a clone behaviour no
-/// insert mode (`ComponentCloneCtx`). The stand-in, which the clone skips
-/// onto a node that has `C`, is copied exactly when `C` is written, and
-/// has the node's fade dim them as it dims the node's own, from the
-/// colours the copied node's record keeps ([`own_colours_copied`]). It
-/// writes nothing of itself.
-pub(crate) struct OwnColours<C>(PhantomData<C>);
-
-impl<C: Colours> Component for OwnColours<C> {
-    const STORAGE_TYPE: StorageType = StorageType::SparseSet;
-    type Mutability = Immutable;
-
-    fn clone_behavior() -> ComponentCloneBehavior {
-        ComponentCloneBehavior::Custom(own_colours_copied::<C>)
-    }
-}
-
-/// Puts on `node`, held by a fade, the stand-in of each colour component
-/// it has ([`OwnColours`]).
-fn stand_for_colours(node: &mut EntityWorldMut) -> Result<(), Gone> {
-    if !node
-        .get::<Record<ColourTracks>>()
-        .is_some_and(|r| r.held().is_some())
-    {
-        return Ok(());
-    }
-    macro_rules! stand {
-        ($($colours:ty),*) => {$(
-            if node.contains::<$colours>() && !node.contains::<OwnColours<$colours>>() {
-                node.insert(OwnColours::<$colours>(PhantomData));
-                there(node)?;
-            }
-        )*};
-    }
-    each_colour!(stand);
-    Ok(())
-}
-
-/// Takes the stand-ins of `node`'s colours off it ([`OwnColours`]).
-fn unstand_colours(node: &mut EntityWorldMut) -> Result<(), Gone> {
-    macro_rules! unstand {
-        ($($colours:ty),*) => {$(
-            if node.contains::<OwnColours<$colours>>() {
-                node.remove::<OwnColours<$colours>>();
-                there(node)?;
-            }
-        )*};
-    }
-    each_colour!(unstand);
-    Ok(())
-}
-
-/// Puts `C`'s stand-in ([`OwnColours`]) on a faded node given `C`, at the
-/// command flush after.
-fn stand_on<C: Colours>(
-    insert: On<Insert<C>>,
-    nodes: Query<&Record<ColourTracks>, Without<OwnColours<C>>>,
-    mut commands: Commands,
-) {
-    let entity = insert.entity;
-    if nodes
-        .get(entity)
-        .is_ok_and(|record| record.held().is_some())
-    {
-        commands.queue(move |world: &mut World| {
-            if let Ok(mut node) = world.get_entity_mut(entity) {
-                let _gone = stand_for_colours(&mut node);
-            }
-        });
-    }
-}
-
-/// Takes `C`'s stand-in ([`OwnColours`]) off a node whose `C` is taken
-/// off, at the command flush after, unless it has another.
-fn stand_off<C: Colours>(
-    remove: On<Remove<C>>,
-    stands: Query<(), With<OwnColours<C>>>,
-    mut commands: Commands,
-) {
-    let entity = remove.entity;
-    if stands.contains(entity) {
-        commands.queue(move |world: &mut World| {
-            if let Ok(mut node) = world.get_entity_mut(entity)
-                && !node.contains::<C>()
-            {
-                node.remove::<OwnColours<C>>();
-            }
-        });
-    }
-}
-
-/// How Bevy's entity cloning copies `C`'s stand-in ([`OwnColours`]): it
-/// writes none, and, onto a faded node whose record the clone left alone,
-/// has the `C` the clone writes there, which the node lacked, dimmed as
-/// the node's fade dims its own, from the colours the copied node's record
-/// keeps of it, at the command flush the clone makes ([`adopt`]).
-fn own_colours_copied<C: Colours>(_own: &SourceComponent, ctx: &mut ComponentCloneCtx) {
-    let (node, copy) = (ctx.source(), ctx.target());
-    ctx.queue_deferred(move |world: &mut World, _: &mut dyn EntityMapper| {
-        let Some(game) = stand_in_copied::<ColourTracks>(world, node, copy) else {
-            return;
-        };
-        world.commands().queue(move |world: &mut World| {
-            if let Ok(mut node) = world.get_entity_mut(copy) {
-                adopt::<C>(&mut node, &game);
-            }
-        });
-    });
-}
-
-/// Has `node`'s fade take its `C`, which a clone wrote there just now from
-/// a node whose record keeps it as `game`, as the node's own: each colour
-/// the clone wrote as `game` says that node's fade left it is dimmed as
-/// far as the node's own, past change detection, and tracked as `game`
-/// says it would be without the fade. Every write to the node the fade
-/// hasn't seen is seen first ([`Kind::look`]), so that the fade can take
-/// the clone's tick for its own.
-fn adopt<C: Colours>(node: &mut EntityWorldMut, game: &ColourTracks) {
-    ColourTracks::look(node);
-    let Some(left) = node
-        .get::<Record<ColourTracks>>()
-        .and_then(Record::held)
-        .map(|held| held.left)
-    else {
-        return;
-    };
-    let Some(mut found) = node.get_mut::<C>() else {
-        return;
-    };
-    let written = found.last_changed();
-    let mut tracks = Vec::new();
-    let mut slot = 0;
-    found.bypass_change_detection().each(|colour| {
-        if let Some(track) = game.tracks.iter().find(|t| {
-            (t.component, t.slot) == (C::NUMBER, slot) && dim(t.base, game.left) == *colour
-        }) {
-            *colour = dim(track.base, left);
-            tracks.push(*track);
-        }
-        slot += 1;
-    });
-    if let Some(mut record) = node.get_mut::<Record<ColourTracks>>()
-        && let Some(held) = record.held_mut()
-    {
-        held.tracks.retain(|t| t.component != C::NUMBER);
-        held.tracks.extend(tracks);
-        held.tracks.sort_by_key(|t| (t.component, t.slot));
-        held.ours = written;
-    }
 }
 
 /// Whether `node`'s `T` was written since `ours`, at `now`.
