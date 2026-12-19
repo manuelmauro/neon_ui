@@ -8,6 +8,10 @@
 //! The rules (the decision record `follow-one-finger-per-drag-area`, in
 //! `docs/adr`, says why):
 //!
+//! - A finger is a pointer's primary button: a touch, a pen, the mouse's
+//!   left button. A right or middle button drags nothing, is no part of
+//!   a gesture and activates no control, as on a desktop (see
+//!   [`refuse_other_buttons`]).
 //! - An area follows one finger at a time, as Android's and iOS's lists
 //!   and pages do. Another finger on it doesn't move it, and its lift
 //!   doesn't end the drag.
@@ -45,7 +49,8 @@ use bevy::{
     },
     picking::{
         events::{PointerDragEnd, PointerPress, PointerRelease, PointerState},
-        pointer::{PointerButton, PointerId},
+        hover::{HoverMap, PreviousHoverMap},
+        pointer::{PointerAction, PointerButton, PointerId, PointerInput},
     },
     prelude::*,
     ui::{InteractionDisabled, Pressed},
@@ -85,34 +90,34 @@ pub(crate) fn path<'a>(
     std::iter::once(target).chain(parents.iter_ancestors(target))
 }
 
-/// A pointer's button held down: a finger, or a mouse button. Two buttons
-/// of a mouse are two fingers.
+/// A pointer's primary button held down: a touch, a pen, or the mouse's
+/// left button. Only it drags an area, as on every platform the kit runs
+/// on: picking reports a drag for each button, but a right or middle
+/// button dragged on a desktop list scrolls nothing. A pointer's other
+/// buttons are no fingers: they move no area, are no part of its gesture,
+/// and catch no fling (and activate no control: see
+/// [`refuse_other_buttons`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub(crate) struct Finger {
     pub pointer: PointerId,
-    pub button: PointerButton,
 }
 
 impl Finger {
-    pub(crate) fn new(pointer: PointerId, button: PointerButton) -> Finger {
-        Finger { pointer, button }
+    /// The finger of `pointer`'s `button`, if it is one: the primary
+    /// button (picking reports every touch as one).
+    pub(crate) fn of(pointer: PointerId, button: PointerButton) -> Option<Finger> {
+        (button == PointerButton::Primary).then_some(Finger { pointer })
     }
 
     /// An order of fingers pressed at the same instant, as picking stamps
     /// every press of a frame alike: touches, then the mouse, then custom
-    /// pointers, each by id, then by button.
-    fn rank(&self) -> (u8, u128, u8) {
-        let (kind, id) = match self.pointer {
+    /// pointers, each by id.
+    fn rank(&self) -> (u8, u128) {
+        match self.pointer {
             PointerId::Touch(id) => (0, u128::from(id)),
             PointerId::Mouse => (1, 0),
             PointerId::Custom(id) => (2, id.as_u128()),
-        };
-        let button = match self.button {
-            PointerButton::Primary => 0,
-            PointerButton::Secondary => 1,
-            PointerButton::Middle => 2,
-        };
-        (kind, id, button)
+        }
     }
 }
 
@@ -274,7 +279,7 @@ impl FingersDown<'_, '_> {
     /// event reached anything.
     pub fn down(&self, finger: Finger) -> bool {
         self.state
-            .get(finger.pointer, finger.button)
+            .get(finger.pointer, PointerButton::Primary)
             .is_some_and(|buttons| !buttons.pressing.is_empty())
     }
 
@@ -282,17 +287,21 @@ impl FingersDown<'_, '_> {
     /// thing: the earliest pressed first, those pressed at one instant in
     /// a fixed order (see [`Finger::rank`]).
     pub fn down_inside(&self, area: Entity) -> Vec<(Finger, Entity)> {
-        let mut down: Vec<_> =
-            self.state
-                .pointer_buttons
-                .iter()
-                .flat_map(|(&(pointer, button), buttons)| {
-                    buttons.pressing.iter().map(move |(&target, &(_, at, _))| {
-                        (at, Finger::new(pointer, button), target)
-                    })
-                })
-                .filter(|&(_, _, target)| path(target, &self.parents).any(|e| e == area))
-                .collect();
+        let mut down: Vec<_> = self
+            .state
+            .pointer_buttons
+            .iter()
+            .filter_map(|(&(pointer, button), buttons)| {
+                Some((Finger::of(pointer, button)?, buttons))
+            })
+            .flat_map(|(finger, buttons)| {
+                buttons
+                    .pressing
+                    .iter()
+                    .map(move |(&target, &(_, at, _))| (at, finger, target))
+            })
+            .filter(|&(_, _, target)| path(target, &self.parents).any(|e| e == area))
+            .collect();
         down.sort_by_key(|&(at, finger, _)| (at, finger.rank()));
         down.into_iter()
             .map(|(_, finger, target)| (finger, target))
@@ -338,7 +347,7 @@ impl Fingers<'_, '_> {
     pub fn presses(&mut self) -> Vec<(Finger, Entity)> {
         self.presses
             .read()
-            .map(|press| (Finger::new(press.pointer.id, press.button), press.entity))
+            .filter_map(|press| Some((Finger::of(press.pointer.id, press.button)?, press.entity)))
             .collect()
     }
 
@@ -349,11 +358,11 @@ impl Fingers<'_, '_> {
         let releases = self
             .releases
             .read()
-            .map(|release| Finger::new(release.pointer.id, release.button));
+            .filter_map(|release| Finger::of(release.pointer.id, release.button));
         let ends = self
             .ends
             .read()
-            .map(|end| Finger::new(end.pointer.id, end.button));
+            .filter_map(|end| Finger::of(end.pointer.id, end.button));
         releases.chain(ends).collect()
     }
 
@@ -580,6 +589,85 @@ pub(crate) fn claim_all_inside(
     }
 }
 
+/// A control another button than a pointer's primary is about to press
+/// or lift on: held locked (`InteractionDisabled`) for that frame, so the
+/// press or the click does nothing to it (see [`refuse_other_buttons`]).
+/// The kit's alone, and stateless; like [`HeldByDragArea`] it refuses
+/// input rather than disabling the control, so the control looks
+/// disabled meanwhile only if it would be locked without it.
+#[derive(Debug)]
+pub struct UnderAnotherButton(());
+
+hold::holder!(UnderAnotherButton, InteractionDisabled, kit);
+
+/// Holds off, for this frame, each control another button than a
+/// pointer's primary is about to press or lift on, so it does nothing to
+/// it: no kit control is activated, checked or pressed by a right or
+/// middle button, at rest or under a gesture, as on a desktop. A game
+/// that wants a right click reads it from picking.
+///
+/// Bevy's widgets take a press and a click of any button, and read only
+/// whether the control is disabled or pressed as they do. So this runs
+/// before picking sends the frame's pointer events, and
+/// [`let_go_of_other_buttons`] lets go once they are sent. A press goes
+/// to what the pointer hovers; a release, and the click with it, to what
+/// it hovered the frame before. The hold keeps the control's press, which
+/// is the primary's if anything's, so the primary's tap goes on; and it
+/// is put on whatever else holds the control, or was taken off it: no
+/// button but the primary activates a control, whatever the game let go
+/// of. Holds are per frame: a primary press or lift on the same control
+/// in that very frame is refused with it, and so may be a key on it.
+pub(crate) fn refuse_other_buttons(
+    mut inputs: MessageReader<PointerInput>,
+    (hovered, was_hovered): (Option<Res<HoverMap>>, Option<Res<PreviousHoverMap>>),
+    down: FingersDown,
+    mut commands: Commands,
+) {
+    for input in inputs.read() {
+        let (PointerAction::Press(button) | PointerAction::Release(button)) = input.action else {
+            continue;
+        };
+        if Finger::of(input.pointer_id, button).is_some() {
+            continue;
+        }
+        let map = match input.action {
+            PointerAction::Press(_) => hovered.as_deref().map(|map| &map.0),
+            _ => was_hovered.as_deref().map(|map| &map.0),
+        };
+        let targets = map.and_then(|map| map.get(&input.pointer_id));
+        for &target in targets.into_iter().flat_map(|hits| hits.keys()) {
+            if let Some(control) = down.control_of(target) {
+                commands
+                    .entity(control)
+                    .queue_silenced(|mut control: EntityWorldMut| {
+                        hold::hold_with(&mut control, UnderAnotherButton(()));
+                    });
+            }
+        }
+    }
+}
+
+/// Lets go of each control held for another button this frame, once
+/// picking has sent the frame's pointer events. One with no finger down
+/// on it is not pressed: the hold kept the control's press, and a primary
+/// lift it refused in that frame never took it away.
+fn let_go_of_other_buttons(
+    held: Query<(Entity, Has<Pressed>), With<UnderAnotherButton>>,
+    down: FingersDown,
+    mut commands: Commands,
+) {
+    for (control, pressed) in &held {
+        let free = pressed && down.down_inside(control).is_empty();
+        let mut control = commands.entity(control);
+        control.queue_silenced(|mut control: EntityWorldMut| {
+            hold::let_go::<UnderAnotherButton>(&mut control);
+        });
+        if free {
+            control.try_remove::<Pressed>();
+        }
+    }
+}
+
 /// The drag areas' systems that take fingers off them, and drop the
 /// claims those fingers made. The sweep ([`let_go_of_strays`]) runs after
 /// them, in each phase they are in.
@@ -601,8 +689,9 @@ pub(crate) enum Lifts {
 /// and messages the areas read, the hold on what they claim
 /// ([`HeldByDragArea`]), the sweep that lets go of it
 /// ([`let_go_of_strays`]), and the mark of a hold the game took off
-/// ([`HoldTakenOff`]). Added once, by whichever comes first
-/// ([`add_grip`]).
+/// ([`HoldTakenOff`]). With them, what makes a finger a finger: no
+/// button but the primary acts on a control ([`refuse_other_buttons`]).
+/// Added once, by whichever comes first ([`add_grip`]).
 struct GripPlugin;
 
 impl Plugin for GripPlugin {
@@ -610,6 +699,7 @@ impl Plugin for GripPlugin {
         app.add_message::<PointerPress>()
             .add_message::<PointerRelease>()
             .add_message::<PointerDragEnd>()
+            .add_message::<PointerInput>()
             // Picking's `InteractionPlugin` keeps it; a game without it
             // has no fingers down.
             .init_resource::<PointerState>()
@@ -627,9 +717,15 @@ impl Plugin for GripPlugin {
                     // After every area has taken its holds and let them
                     // go this frame.
                     let_go_of_strays.after(Lifts::Swipes).in_set(UiPhase::Input),
+                    // With this frame's hover maps, before picking sends
+                    // this frame's pointer events from them; let go once
+                    // they are sent.
+                    refuse_other_buttons.in_set(UiPhase::Hovered),
+                    let_go_of_other_buttons.in_set(UiPhase::Input),
                 ),
             );
         hold::watch::<HeldByDragArea>(app);
+        hold::watch::<UnderAnotherButton>(app);
     }
 }
 

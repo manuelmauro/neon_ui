@@ -1004,13 +1004,13 @@ pub(crate) struct Whole<T> {
 }
 
 impl<T: Holdable> Held<T> {
-    /// Whether the node would have the component if `holder` let go of
+    /// Whether the node would have the component if `holders` let go of
     /// it: by another holder, or by what it would have without any. None
     /// while the record doesn't hold the node yet, which then has what
     /// the game gave it.
-    pub(crate) fn has_without(&self, holder: ComponentId) -> Option<bool> {
+    pub(crate) fn has_without(&self, holders: &[ComponentId]) -> Option<bool> {
         self.held()
-            .map(|held| held.without.is_some() || self.holders.any_but(holder))
+            .map(|held| held.without.is_some() || self.holders.any_but(holders))
     }
 
     /// Records a write by anyone else to `found`, the node's `T`, made
@@ -1291,9 +1291,9 @@ impl Holders {
         self.ids.is_empty()
     }
 
-    /// Whether any holder but `holder` holds it.
-    fn any_but(&self, holder: ComponentId) -> bool {
-        self.ids.iter().any(|&h| h != holder)
+    /// Whether any holder but `holders` holds it.
+    fn any_but(&self, holders: &[ComponentId]) -> bool {
+        self.ids.iter().any(|h| !holders.contains(h))
     }
 
     /// Whether `holder` is counted.
@@ -1651,7 +1651,7 @@ mod tests {
                         let without = app
                             .world()
                             .get::<Held<InteractionDisabled>>(node)
-                            .and_then(|held| held.has_without(id));
+                            .and_then(|held| held.has_without(&[id]));
                         assert_eq!(without, Some(n < 2 || game), "{seize:?} {release:?} {n}");
                         holding::<L0, L1, L2>(&mut app, node, which, false);
                         holding::<L0, L1, L2>(&mut app, beside, which, false);

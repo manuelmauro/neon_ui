@@ -16,6 +16,10 @@
 //! and lights the edge it runs into. A touch catches a fling: it stops
 //! the scroll, and doesn't press the control under it.
 //!
+//! Only a pointer's primary button drags it (a touch, a pen, the mouse's
+//! left button): a right or middle button dragged on it scrolls nothing,
+//! and one clicked on a control, in a scroll or not, does nothing to it
+//! (see [`refuse_other_buttons`](crate::grip::refuse_other_buttons)).
 //! A scroll follows one finger at a time (the decision record
 //! `follow-one-finger-per-drag-area` says how): a second finger doesn't
 //! move it, and once it scrolls, the control under that finger is held
@@ -250,7 +254,10 @@ fn drag_scroll(
         // The drag is the area's around, whose gesture this is.
         return;
     }
-    let finger = Finger::new(drag.pointer.id, drag.button);
+    let Some(finger) = Finger::of(drag.pointer.id, drag.button) else {
+        // Another button than the primary drags nothing.
+        return;
+    };
     if !state.grip.follow(finger) {
         // Another finger's: the scroll follows one. Once the scroll has
         // the gesture, this finger is part of it, and the scrolls around
@@ -652,6 +659,12 @@ mod tests {
     struct Activated(usize);
 
     fn app() -> App {
+        app_with(HeadlessUiPlugin)
+    }
+
+    /// The tests' app, with `kit` for the kit's plugin: the whole kit
+    /// ([`app`]), or the headless widgets alone.
+    fn app_with<M>(kit: impl bevy::app::Plugins<M>) -> App {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -666,7 +679,7 @@ mod tests {
             bevy::ui_widgets::RadioGroupPlugin,
             // Picking's sets, in its order; the tests send its events.
             bevy::picking::PickingPlugin,
-            HeadlessUiPlugin,
+            kit,
         ))
         .init_resource::<UiScale>()
         .init_resource::<Activated>()
@@ -700,8 +713,8 @@ mod tests {
             .single(app.world())
             .unwrap();
         // Touch 1, down on the control, as the drag's finger is.
-        let finger = Finger::new(PointerId::Touch(1), PointerButton::Primary);
-        pressing(app, finger.pointer, finger.button, control);
+        let finger = Finger::of(PointerId::Touch(1), PointerButton::Primary).unwrap();
+        pressing(app, finger.pointer, PointerButton::Primary, control);
         let world = app.world_mut();
         let mut commands = world.commands();
         let mut grip = Grip::Free;
@@ -1099,12 +1112,7 @@ mod tests {
     }
 
     fn drag_with(app: &mut App, pointer: bevy::picking::events::Pointer, on: Entity, delta: Vec2) {
-        pressing(
-            app,
-            pointer.id,
-            bevy::picking::pointer::PointerButton::Primary,
-            on,
-        );
+        pressing(app, pointer.id, PointerButton::Primary, on);
         app.world_mut().trigger(PointerDrag {
             entity: on,
             pointer,
@@ -2981,42 +2989,6 @@ mod tests {
         pointer_of(PointerId::Touch(id))
     }
 
-    /// A drag of `pointer`'s `button` on `on`, by `delta`.
-    fn drag_button(
-        app: &mut App,
-        pointer: bevy::picking::events::Pointer,
-        button: bevy::picking::pointer::PointerButton,
-        on: Entity,
-        delta: Vec2,
-    ) {
-        pressing(app, pointer.id, button, on);
-        app.world_mut().trigger(PointerDrag {
-            entity: on,
-            pointer,
-            button,
-            distance: Vec2::ZERO,
-            delta,
-        });
-        app.update();
-    }
-
-    fn end_drag_button(
-        app: &mut App,
-        pointer: bevy::picking::events::Pointer,
-        button: bevy::picking::pointer::PointerButton,
-        on: Entity,
-    ) {
-        pick(
-            app,
-            PointerDragEnd {
-                entity: on,
-                pointer,
-                button,
-                distance: Vec2::ZERO,
-            },
-        );
-    }
-
     fn press_with(app: &mut App, pointer: bevy::picking::events::Pointer, on: Entity) {
         pick(
             app,
@@ -3207,27 +3179,6 @@ mod tests {
         drag_with(&mut app, touch_n(1), a, Vec2::new(0.0, -3.0));
         press_with(&mut app, touch_n(2), b);
         assert!(app.world().entity(b).contains::<Pressed>(), "pressed");
-    }
-
-    /// Two buttons of a mouse on a scroll are two pointers: the second's
-    /// drag neither adds to nor ends the first's.
-    ///
-    /// Wrong-answer: a pointer is its id, whatever button: both buttons'
-    /// moves scroll it, and either's end ends the drag.
-    /// Ruled-out-by: the right button's 20 dp leave it at 20, and after its
-    /// end the left's 5 dp still scroll.
-    #[test]
-    fn a_mouse_drags_a_scroll_by_one_button() {
-        use bevy::picking::pointer::PointerButton;
-        let mut app = app();
-        let (scroll, a, _) = two_buttons(&mut app);
-        let dy = |dy| Vec2::new(0.0, dy);
-        drag_button(&mut app, mouse(), PointerButton::Primary, a, dy(-20.0));
-        drag_button(&mut app, mouse(), PointerButton::Secondary, a, dy(-20.0));
-        assert_eq!(scrolled(&app, scroll), 20.0);
-        end_drag_button(&mut app, mouse(), PointerButton::Secondary, a);
-        drag_button(&mut app, mouse(), PointerButton::Primary, a, dy(-5.0));
-        assert_eq!(scrolled(&app, scroll), 25.0);
     }
 
     /// A touch catching a fling while a drag is still under way (one
@@ -3537,6 +3488,14 @@ mod tests {
             Up,
             /// The platform cancels it.
             Cancel,
+            /// Presses this button on an entity, which it hovers from
+            /// then on: `Down` is the primary's.
+            Press(PointerButton, Entity),
+            /// Lets go of this button: `Up` is the primary's.
+            Release(PointerButton),
+            /// Hovers nothing from now on, with no input of its own: what
+            /// was under it moved away.
+            Away,
         }
         use Act::*;
 
@@ -3554,7 +3513,7 @@ mod tests {
         }
 
         /// The fingers on the screen: where each is, and what it hovers.
-        pub(super) struct Fingers(HashMap<PointerId, (Vec2, Entity)>);
+        pub(super) struct Fingers(HashMap<PointerId, (Vec2, Option<Entity>)>);
 
         impl Fingers {
             /// Spawns the pointers `ids`, as picking's input plugins do.
@@ -3578,25 +3537,37 @@ mod tests {
                 for &(id, act) in acts {
                     let action = match act {
                         Down(on) => {
-                            self.0.insert(id, (Vec2::ZERO, on));
+                            self.0.insert(id, (Vec2::ZERO, Some(on)));
                             PointerAction::Press(PointerButton::Primary)
                         }
+                        Press(button, on) => {
+                            // Another of its buttons may be down: it stays
+                            // where it is.
+                            self.0.entry(id).or_insert((Vec2::ZERO, None)).1 = Some(on);
+                            PointerAction::Press(button)
+                        }
+                        Release(button) => PointerAction::Release(button),
                         Move(delta) => {
                             self.0.get_mut(&id).unwrap().0 += delta;
                             PointerAction::Move { delta }
                         }
                         Up => PointerAction::Release(PointerButton::Primary),
                         Cancel => PointerAction::Cancel,
+                        Away => {
+                            self.0.get_mut(&id).unwrap().1 = None;
+                            continue;
+                        }
                     };
                     inputs.push(PointerInput::new(id, location(self.0[&id].0), action));
                     // A touch is in bevy's `Touches` too, from the same
                     // input.
                     if let PointerId::Touch(touch) = id {
                         let phase = match act {
-                            Down(_) => TouchPhase::Started,
+                            Down(_) | Press(..) => TouchPhase::Started,
                             Move(_) => TouchPhase::Moved,
-                            Up => TouchPhase::Ended,
+                            Up | Release(_) => TouchPhase::Ended,
                             Cancel => TouchPhase::Canceled,
+                            Away => unreachable!("no input"),
                         };
                         app.world_mut().write_message(TouchInput {
                             phase,
@@ -3608,6 +3579,9 @@ mod tests {
                     }
                 }
                 for (&id, &(_, on)) in &self.0 {
+                    let Some(on) = on else {
+                        continue;
+                    };
                     let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
                     app.world_mut()
                         .write_message(PointerHits::new(id, vec![(on, hit)], 0.0));
@@ -3627,6 +3601,15 @@ mod tests {
         /// The tests' app, with picking's pointer events.
         pub(super) fn app() -> App {
             let mut app = super::app();
+            app.add_plugins(InteractionPlugin);
+            app
+        }
+
+        /// The same with the headless widgets' plugin alone, which a game
+        /// may add without the kit's: what every drag area shares is in
+        /// either.
+        fn headless_only_app() -> App {
+            let mut app = app_with(crate::headless::HeadlessPlugin);
             app.add_plugins(InteractionPlugin);
             app
         }
@@ -4357,6 +4340,431 @@ mod tests {
             }
         }
 
+        /// Each of the mouse's other buttons, which picking reports drags
+        /// for as for the primary.
+        const OTHER_BUTTONS: [PointerButton; 2] = [PointerButton::Secondary, PointerButton::Middle];
+
+        /// A drag of the mouse's `button` pressed on `on`: four moves of
+        /// `by`. The button is still down; `Release` it.
+        fn mouse_drag(app: &mut App, button: PointerButton, on: Entity, by: Act) -> Fingers {
+            let mouse = PointerId::Mouse;
+            let mut fingers = Fingers::new(app, &[mouse]);
+            fingers.frame(app, &[(mouse, Press(button, on))]);
+            for _ in 0..4 {
+                fingers.frame(app, &[(mouse, by)]);
+            }
+            fingers
+        }
+
+        /// Only the primary button drags a list, as on a desktop: a right
+        /// or middle button dragged on it scrolls nothing.
+        ///
+        /// Wrong-answer: a finger is any pointer's button held down, as
+        /// picking reports drags for every button.
+        /// Ruled-out-by: the right and the middle button's 40 dp up leave
+        /// the list where it was; the left's, beside them, scroll it 40.
+        #[test]
+        fn only_the_primary_button_scrolls() {
+            for button in OTHER_BUTTONS {
+                let mut app = app();
+                let (scroll, a, _) = two_buttons(&mut app);
+                let mut mouse = mouse_drag(&mut app, button, a, dy(-10.0));
+                mouse.frame(&mut app, &[(PointerId::Mouse, Release(button))]);
+                assert_eq!(scrolled(&app, scroll), 0.0, "{button:?}");
+            }
+            let mut app = app();
+            let (scroll, a, _) = two_buttons(&mut app);
+            mouse_drag(&mut app, PointerButton::Primary, a, dy(-10.0));
+            assert_eq!(scrolled(&app, scroll), 40.0, "the primary");
+        }
+
+        /// Only the primary button swipes a page, and it alone moves the
+        /// list around a swipe that a button's drag doesn't take.
+        ///
+        /// Wrong-answer: as for a list, any button swipes.
+        /// Ruled-out-by: the right and the middle button's 80 dp to the
+        /// left leave the page where it was and the swipe with nothing
+        /// travelled; the left's turn it.
+        #[test]
+        fn only_the_primary_button_swipes_a_page() {
+            for button in OTHER_BUTTONS {
+                let mut app = app();
+                let (area, pager, header, ..) = paged_list(&mut app);
+                let mut mouse = mouse_drag(&mut app, button, header, dx(-20.0));
+                mouse.frame(&mut app, &[(PointerId::Mouse, Release(button))]);
+                assert_eq!(page(&app, pager), 1, "{button:?}");
+                assert_eq!(swipe(&app, area).travelled(), Vec2::ZERO, "{button:?}");
+            }
+            let mut app = app();
+            let (_, pager, header, ..) = paged_list(&mut app);
+            let mut mouse = mouse_drag(&mut app, PointerButton::Primary, header, dx(-20.0));
+            mouse.frame(&mut app, &[(PointerId::Mouse, Up)]);
+            assert_eq!(page(&app, pager), 2, "the primary");
+        }
+
+        /// A carousel 400 dp wide, on page 0 of 3, a button on each page:
+        /// the carousel and the first page's button.
+        fn carousel(app: &mut App) -> (Entity, Entity) {
+            use crate::headless::{Carousel, CarouselPage};
+            let world = app.world_mut();
+            let carousel = world
+                .spawn((
+                    Carousel::default(),
+                    Pager { page: 0, pages: 3 },
+                    PageSwipe::default(),
+                ))
+                .id();
+            let mut first = None;
+            for index in 0..3 {
+                let page = world.spawn((CarouselPage(index), ChildOf(carousel))).id();
+                let button = world.spawn((Button, Node::default(), ChildOf(page))).id();
+                first.get_or_insert(button);
+            }
+            app.update();
+            let mut node = app.world_mut().get_mut::<ComputedNode>(carousel).unwrap();
+            node.size = Vec2::new(400.0, 300.0);
+            node.inverse_scale_factor = 1.0;
+            (carousel, first.unwrap())
+        }
+
+        /// Only the primary button pans a carousel.
+        ///
+        /// Wrong-answer: any button pans it, as any swipes.
+        /// Ruled-out-by: the right and the middle button's 80 dp leave it
+        /// unpanned, and on its page once they let go; the left's pan it.
+        #[test]
+        fn only_the_primary_button_pans_a_carousel() {
+            use crate::headless::Carousel;
+            let pan = |app: &App, carousel| app.world().get::<Carousel>(carousel).unwrap().pan();
+            for button in OTHER_BUTTONS {
+                let mut app = app();
+                let (carousel, first) = self::carousel(&mut app);
+                let mut mouse = mouse_drag(&mut app, button, first, dx(-20.0));
+                assert_eq!(pan(&app, carousel), 0.0, "{button:?}");
+                mouse.frame(&mut app, &[(PointerId::Mouse, Release(button))]);
+                assert_eq!(page(&app, carousel), 0, "{button:?}");
+            }
+            let mut app = app();
+            let (carousel, first) = self::carousel(&mut app);
+            mouse_drag(&mut app, PointerButton::Primary, first, dx(-20.0));
+            assert!(pan(&app, carousel) > 0.1, "the primary pans it");
+        }
+
+        /// Another button than the primary is no finger on an area: held
+        /// on a control as a list takes the gesture, or pressed on one as
+        /// it scrolls, it isn't held off by the area; the drag isn't
+        /// handed to it; and pressed on a flinging list, it doesn't catch
+        /// the fling. It does nothing to the control either (see
+        /// `another_button_activates_nothing_under_a_gesture`).
+        ///
+        /// Wrong-answer: a finger is any pointer's button, as picking keeps
+        /// one state per pointer and button.
+        /// Ruled-out-by: B, under a right button pressed before the list
+        /// takes the gesture, not held as it does; nor B again, under a
+        /// middle press as the list scrolls.
+        /// Wrong-answer: only drags are the primary's, while the fingers
+        /// down inside an area still count every button.
+        /// Ruled-out-by: the list flinging as the left lets go, not handed
+        /// to the right button still down, which never moves it.
+        /// Wrong-answer: presses still count every button.
+        /// Ruled-out-by: the list still flinging after a middle press on it.
+        #[test]
+        fn another_button_is_no_finger_on_an_area() {
+            let mut app = app();
+            let (scroll, a, b) = two_buttons(&mut app);
+            paced(&mut app);
+            let (f1, f2) = (finger(1), finger(2));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f1, Down(a))]);
+            fingers.frame(&mut app, &[(f2, Press(PointerButton::Secondary, b))]);
+            fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            assert!(held(&app, a), "the primary's control held");
+            assert!(!held(&app, b), "the right button's not held");
+            fingers.frame(&mut app, &[(f2, Release(PointerButton::Secondary))]);
+            fingers.frame(&mut app, &[(f2, Press(PointerButton::Middle, b))]);
+            assert!(!held(&app, b), "a press as it scrolls not held");
+            fingers.frame(&mut app, &[(f2, Release(PointerButton::Middle))]);
+            fingers.frame(&mut app, &[(f2, Press(PointerButton::Secondary, b))]);
+            for _ in 0..2 {
+                fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            }
+            fingers.frame(&mut app, &[(f1, Up)]);
+            assert!(fling_speed(&app, scroll) > 0.0, "flings, not handed over");
+            fingers.frame(&mut app, &[(f2, Release(PointerButton::Secondary))]);
+            fingers.frame(&mut app, &[(f2, Press(PointerButton::Middle, a))]);
+            assert!(fling_speed(&app, scroll) > 0.0, "not caught");
+        }
+
+        /// Activations and changes, as a game hears them: each button's
+        /// `Activate`, and each checkbox's or radio button's change, and
+        /// each radio group's.
+        #[derive(Resource, Default, Debug, PartialEq)]
+        struct Heard {
+            toggled: usize,
+            chosen: usize,
+        }
+
+        fn hear_changes(app: &mut App) {
+            app.init_resource::<Heard>()
+                .add_observer(|_: On<ValueChange<bool>>, mut heard: ResMut<Heard>| {
+                    heard.toggled += 1;
+                })
+                .add_observer(|_: On<ValueChange<Entity>>, mut heard: ResMut<Heard>| {
+                    heard.chosen += 1;
+                });
+        }
+
+        fn heard(app: &App) -> (usize, usize, usize) {
+            let heard = app.world().resource::<Heard>();
+            (activated(app), heard.toggled, heard.chosen)
+        }
+
+        /// A kit button, one given `ActivateOnPress`, a checkbox and a
+        /// radio button in a group, outside every area.
+        fn resting_controls(app: &mut App) -> [Entity; 4] {
+            let world = app.world_mut();
+            let tap = world.spawn((Button, TapToActivate)).id();
+            let on_press = world.spawn((Button, ActivateOnPress)).id();
+            let checkbox = world.spawn((Checkbox, TapToActivate)).id();
+            let group = world.spawn(RadioGroup).id();
+            let radio = world
+                .spawn((RadioButton, TapToActivate, ChildOf(group)))
+                .id();
+            app.update();
+            [tap, on_press, checkbox, radio]
+        }
+
+        /// A pointer's other buttons activate no control, as on a desktop:
+        /// a right or middle click on a button, on one given
+        /// `ActivateOnPress`, on a checkbox or on a radio button does
+        /// nothing to it, whether the button goes down and up in two
+        /// frames or in one. A game reads that click from picking itself.
+        ///
+        /// Wrong-answer: Bevy's widgets as they are, which take a press and
+        /// a click of any button.
+        /// Ruled-out-by: nothing activated or changed by the right's and
+        /// the middle's clicks, and no control left pressed; the primary's
+        /// click on each, beside them, activating the buttons and changing
+        /// the checkbox, the radio button and its group.
+        /// Wrong-answer: the kit strips the press another button leaves, so
+        /// its click finds the control unpressed.
+        /// Ruled-out-by: the checkbox and the radio button, whose clicks
+        /// Bevy takes pressed or not, and the control given
+        /// `ActivateOnPress`, which activates as the button lands.
+        /// Wrong-answer: the control refuses only another button's click in
+        /// a later frame than its press.
+        /// Ruled-out-by: the same clicks in one frame.
+        #[test]
+        fn another_button_activates_no_control() {
+            let mut app = app();
+            hear_changes(&mut app);
+            let controls = resting_controls(&mut app);
+            let mouse = PointerId::Mouse;
+            let mut fingers = Fingers::new(&mut app, &[mouse]);
+            for control in controls {
+                for button in OTHER_BUTTONS {
+                    fingers.frame(&mut app, &[(mouse, Press(button, control))]);
+                    fingers.frame(&mut app, &[(mouse, Release(button))]);
+                    fingers.frame(
+                        &mut app,
+                        &[(mouse, Press(button, control)), (mouse, Release(button))],
+                    );
+                    assert_eq!(heard(&app), (0, 0, 0), "{control} {button:?}");
+                    assert!(!app.world().entity(control).contains::<Pressed>());
+                }
+            }
+            for control in controls {
+                fingers.frame(&mut app, &[(mouse, Press(PointerButton::Primary, control))]);
+                fingers.frame(&mut app, &[(mouse, Release(PointerButton::Primary))]);
+            }
+            assert_eq!(heard(&app), (2, 2, 1), "the primary's clicks");
+        }
+
+        /// The primary button taps a control while another is down on it,
+        /// and another clicked on it while the primary is down leaves the
+        /// primary's tap as it was.
+        ///
+        /// Wrong-answer: the control refuses every press while another
+        /// button is down on it.
+        /// Ruled-out-by: the left's click with the right held activating it.
+        /// Wrong-answer: refusing the other button undoes the press the
+        /// primary has on the control.
+        /// Ruled-out-by: the left's lift after a right click activating it.
+        #[test]
+        fn the_primary_taps_whatever_another_button_does() {
+            let mut app = app();
+            let [tap, ..] = resting_controls(&mut app);
+            let mouse = PointerId::Mouse;
+            let (left, right) = (PointerButton::Primary, PointerButton::Secondary);
+            let mut fingers = Fingers::new(&mut app, &[mouse]);
+            fingers.frame(&mut app, &[(mouse, Press(right, tap))]);
+            fingers.frame(&mut app, &[(mouse, Press(left, tap))]);
+            fingers.frame(&mut app, &[(mouse, Release(left))]);
+            assert_eq!(activated(&app), 1, "the left's click, the right held");
+            fingers.frame(&mut app, &[(mouse, Release(right))]);
+            fingers.frame(&mut app, &[(mouse, Press(left, tap))]);
+            fingers.frame(&mut app, &[(mouse, Press(right, tap))]);
+            fingers.frame(&mut app, &[(mouse, Release(right))]);
+            assert_eq!(activated(&app), 1, "not the right's click");
+            fingers.frame(&mut app, &[(mouse, Release(left))]);
+            assert_eq!(activated(&app), 2, "the left's lift, after it");
+        }
+
+        /// A primary lift in the very frame another button lands on the
+        /// control leaves it unpressed: Bevy's widgets read one state for
+        /// all of a frame's pointer events, so the control refuses both,
+        /// and a press nothing holds down any more is let go with it.
+        ///
+        /// Wrong-answer: the refused lift leaves the control pressed for
+        /// good, showing pressed under the mouse.
+        /// Ruled-out-by: the control not pressed once the frame is over,
+        /// and the next click activating it once.
+        #[test]
+        fn a_lift_refused_with_another_button_leaves_nothing_pressed() {
+            let mut app = app();
+            let [tap, ..] = resting_controls(&mut app);
+            let mouse = PointerId::Mouse;
+            let (left, right) = (PointerButton::Primary, PointerButton::Secondary);
+            let mut fingers = Fingers::new(&mut app, &[mouse]);
+            fingers.frame(&mut app, &[(mouse, Press(left, tap))]);
+            fingers.frame(
+                &mut app,
+                &[(mouse, Release(left)), (mouse, Press(right, tap))],
+            );
+            assert!(!app.world().entity(tap).contains::<Pressed>());
+            fingers.frame(&mut app, &[(mouse, Release(right))]);
+            let before = activated(&app);
+            fingers.frame(&mut app, &[(mouse, Press(left, tap))]);
+            fingers.frame(&mut app, &[(mouse, Release(left))]);
+            assert_eq!(activated(&app), before + 1, "the next click");
+        }
+
+        /// Under a gesture as at rest, another button activates nothing: a
+        /// right or middle click on a row of a flinging list, or of one
+        /// the left button is scrolling. It doesn't catch the fling either.
+        ///
+        /// Wrong-answer: another button is no part of the gesture, and the
+        /// control under it is left to Bevy's widgets, which activate it.
+        /// Ruled-out-by: no activation from the click on B as the list
+        /// flings, nor as another finger scrolls it.
+        /// Wrong-answer: another button's press catches the fling.
+        /// Ruled-out-by: the list still flinging after the click.
+        #[test]
+        fn another_button_activates_nothing_under_a_gesture() {
+            for button in OTHER_BUTTONS {
+                let mut app = app();
+                let (scroll, a, b) = two_buttons(&mut app);
+                paced(&mut app);
+                let mouse = PointerId::Mouse;
+                let mut fingers = mouse_drag(&mut app, PointerButton::Primary, a, dy(-10.0));
+                fingers.frame(&mut app, &[(mouse, Up)]);
+                assert!(fling_speed(&app, scroll) > 0.0, "flings");
+                fingers.frame(&mut app, &[(mouse, Press(button, b))]);
+                fingers.frame(&mut app, &[(mouse, Release(button))]);
+                assert_eq!(activated(&app), 0, "{button:?} as it flings");
+                assert!(fling_speed(&app, scroll) > 0.0, "{button:?}: not caught");
+                let f1 = finger(1);
+                let mut finger1 = Fingers::new(&mut app, &[f1]);
+                finger1.frame(&mut app, &[(f1, Down(a))]);
+                for _ in 0..3 {
+                    finger1.frame(&mut app, &[(f1, dy(-10.0))]);
+                }
+                assert!(held(&app, a), "the finger scrolls");
+                fingers.frame(&mut app, &[(mouse, Press(button, b))]);
+                fingers.frame(&mut app, &[(mouse, Release(button))]);
+                finger1.frame(&mut app, &[(f1, Up)]);
+                assert_eq!(activated(&app), 0, "{button:?} as it scrolls");
+            }
+        }
+
+        /// A control whose hold the game took off mid-drag still refuses
+        /// another button, for that frame alone: the right or middle click
+        /// on it does nothing, and it is let go again as the click is
+        /// done, though the list still claims it, as the game had it.
+        ///
+        /// Wrong-answer: the sweep leaves every control a drag claims held,
+        /// so the one-frame hold keeps the control held for the rest of
+        /// the drag, against the game's let go.
+        /// Ruled-out-by: A unheld after the click, the finger still down.
+        /// Wrong-answer: a control the game let go of takes every button.
+        /// Ruled-out-by: no activation from the click.
+        #[test]
+        fn a_hold_a_game_took_off_still_refuses_another_button() {
+            for button in OTHER_BUTTONS {
+                let mut app = app();
+                let (_, a, _) = two_buttons(&mut app);
+                let (f1, mouse) = (finger(1), PointerId::Mouse);
+                let mut fingers = Fingers::new(&mut app, &[f1, mouse]);
+                fingers.frame(&mut app, &[(f1, Down(a))]);
+                fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+                app.world_mut().entity_mut(a).remove::<HeldByDragArea>();
+                app.update();
+                fingers.frame(&mut app, &[(mouse, Press(button, a))]);
+                fingers.frame(&mut app, &[(mouse, Release(button))]);
+                assert_eq!(activated(&app), 0, "{button:?}");
+                assert!(!held(&app, a), "{button:?}: the game's way again");
+            }
+        }
+
+        /// The left button's drag goes on through the right button's lift
+        /// on the same mouse: a release or drag end is the lift of its own
+        /// button alone.
+        ///
+        /// Wrong-answer: any release or drag end of a pointer lifts its
+        /// finger.
+        /// Ruled-out-by: A still held, and the list scrolling on, after the
+        /// right button lets go mid-drag.
+        #[test]
+        fn a_drag_goes_on_through_another_buttons_lift() {
+            let mut app = app();
+            let (scroll, a, _) = two_buttons(&mut app);
+            paced(&mut app);
+            let mouse = PointerId::Mouse;
+            let (left, right) = (PointerButton::Primary, PointerButton::Secondary);
+            let mut fingers = Fingers::new(&mut app, &[mouse]);
+            fingers.frame(&mut app, &[(mouse, Press(right, a))]);
+            fingers.frame(&mut app, &[(mouse, Press(left, a))]);
+            for _ in 0..2 {
+                fingers.frame(&mut app, &[(mouse, dy(-10.0))]);
+            }
+            assert!(held(&app, a), "held at the slop");
+            fingers.frame(&mut app, &[(mouse, Release(right))]);
+            assert!(held(&app, a), "still held");
+            fingers.frame(&mut app, &[(mouse, dy(-10.0))]);
+            assert_eq!(scrolled(&app, scroll), 30.0, "scrolls on");
+            fingers.frame(&mut app, &[(mouse, Release(left))]);
+            assert!(fling_speed(&app, scroll) > 0.0, "flings");
+            assert!(!held(&app, a), "let go");
+            assert_eq!(activated(&app), 0);
+        }
+
+        /// A primary that picking forgot, with no lift heard, is off the
+        /// area though another button of its pointer is still down.
+        ///
+        /// Wrong-answer: a finger is down while any button of its pointer
+        /// is.
+        /// Ruled-out-by: A, held by the left button's catch of the fling,
+        /// let go as the left lifts over nothing, the right still down.
+        #[test]
+        fn a_primary_gone_unheard_is_off_whatever_else_is_down() {
+            let mut app = app();
+            let (scroll, a, b) = two_buttons(&mut app);
+            paced(&mut app);
+            let mouse = PointerId::Mouse;
+            let (left, right) = (PointerButton::Primary, PointerButton::Secondary);
+            let mut fingers = mouse_drag(&mut app, left, a, dy(-10.0));
+            fingers.frame(&mut app, &[(mouse, Up)]);
+            fingers.frame(&mut app, &[(mouse, Press(left, a))]);
+            assert_eq!(fling_speed(&app, scroll), 0.0, "caught");
+            assert!(held(&app, a), "held by the catch");
+            fingers.frame(&mut app, &[(mouse, Press(right, b))]);
+            // The list moves out from under the mouse: picking sends the
+            // left's lift nowhere.
+            fingers.frame(&mut app, &[(mouse, Away)]);
+            fingers.frame(&mut app, &[(mouse, Release(left))]);
+            assert!(!held(&app, a), "let go");
+        }
+
         /// A swipe area, on page 0 of 3, with a button in it.
         fn swipe_area_and_button(app: &mut App) -> (Entity, Entity) {
             let world = app.world_mut();
@@ -4520,6 +4928,98 @@ mod tests {
             app.update();
             fingers.frame(&mut app, &[(f2, Down(a))]);
             assert!(held(&app, a), "held again");
+        }
+
+        /// Another button's refusal locks a control only to refuse the
+        /// press or click: the control doesn't come to look disabled, its
+        /// cursor never held at "not allowed", not even for the frame
+        /// picking copies the cursor to the window in.
+        ///
+        /// Wrong-answer: the refusal counted as a lock of the game's, so
+        /// the control looks disabled between the hover maps and the
+        /// sweep, and picking shows "not allowed" for that frame.
+        /// Ruled-out-by: the widget never made to look disabled as the
+        /// right and middle buttons press and lift on it.
+        #[test]
+        fn another_buttons_refusal_doesnt_look_disabled() {
+            #[derive(Resource, Default)]
+            struct LookedDisabled(usize);
+            let mut app = app();
+            app.init_resource::<LookedDisabled>().add_observer(
+                |_: On<Add<crate::interaction::LooksDisabled>>, mut n: ResMut<LookedDisabled>| {
+                    n.0 += 1
+                },
+            );
+            let (_, a, _) = two_buttons(&mut app);
+            let mouse = PointerId::Mouse;
+            let mut fingers = Fingers::new(&mut app, &[mouse]);
+            for button in OTHER_BUTTONS {
+                fingers.frame(&mut app, &[(mouse, Press(button, a))]);
+                fingers.frame(&mut app, &[(mouse, Release(button))]);
+            }
+            assert_eq!(app.world().resource::<LookedDisabled>().0, 0);
+        }
+
+        /// A right click on a control in a swipe area that has the
+        /// gesture activates nothing, with the kit's plugin or with the
+        /// headless widgets' alone: no button but the primary acts on a
+        /// control, whichever plugin brought the area.
+        ///
+        /// Wrong-answer: the refusal comes with the scrolls' plugin only,
+        /// so under the headless widgets alone the right click on the
+        /// swipe's other button activates it.
+        /// Ruled-out-by: nothing activated, under either plugin.
+        #[test]
+        fn another_button_activates_nothing_in_a_swipe_under_either_plugin() {
+            for whole_kit in [true, false] {
+                let mut app = if whole_kit {
+                    app()
+                } else {
+                    headless_only_app()
+                };
+                let (area, a) = swipe_area_and_button(&mut app);
+                let b = app
+                    .world_mut()
+                    .spawn((Button, TapToActivate, Node::default(), ChildOf(area)))
+                    .id();
+                app.update();
+                let (f1, mouse) = (finger(1), PointerId::Mouse);
+                let mut fingers = Fingers::new(&mut app, &[f1, mouse]);
+                fingers.frame(&mut app, &[(f1, Down(a))]);
+                fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+                assert_eq!(swipe(&app, area).sideways(), Some(true));
+                let right = PointerButton::Secondary;
+                fingers.frame(&mut app, &[(mouse, Press(right, b))]);
+                fingers.frame(&mut app, &[(mouse, Release(right))]);
+                assert_eq!(activated(&app), 0, "whole kit: {whole_kit}");
+            }
+        }
+
+        /// A right click released in the frame the mouse leaves the
+        /// control toggles nothing: picking sends the release, and the
+        /// click with it, to what the pointer hovered the frame before,
+        /// which is what is refused.
+        ///
+        /// Wrong-answer: the release refused where the pointer hovers now,
+        /// which is nothing, so the click reaches the checkbox (Bevy's
+        /// checkbox toggles whether or not it is pressed).
+        /// Ruled-out-by: the checkbox unchanged.
+        #[test]
+        fn another_buttons_release_as_it_leaves_toggles_nothing() {
+            let mut app = app();
+            let checkbox = app
+                .world_mut()
+                .spawn((bevy::ui_widgets::Checkbox, TapToActivate, Node::default()))
+                .id();
+            hear_changes(&mut app);
+            app.update();
+            let mouse = PointerId::Mouse;
+            let mut fingers = Fingers::new(&mut app, &[mouse]);
+            let right = PointerButton::Secondary;
+            fingers.frame(&mut app, &[(mouse, Press(right, checkbox))]);
+            fingers.frame(&mut app, &[]);
+            fingers.frame(&mut app, &[(mouse, Away), (mouse, Release(right))]);
+            assert_eq!(heard(&app), (0, 0, 0), "a right click toggles nothing");
         }
     }
 
