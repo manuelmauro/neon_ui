@@ -302,6 +302,38 @@ fn a_fade_taken_away_leaves_the_pages_shielded_as_they_are_now() {
     assert_eq!(press_on(&mut app, pages, 0)[..1], [shield]);
 }
 
+/// A page built again while it slides out, not committed and still
+/// showing, is shielded before any pointer can reach it: a press in the
+/// next frame lands on its shield, not on its content.
+///
+/// Wrong answer: a shield spawned in `Structure` but not ordered before
+/// Bevy's UI stack (`UiSystems::Stack`), which picking goes by, so that
+/// the page is picked unshielded for a frame; or one spawned after
+/// layout. Ruled out by pressing in the frame after the page is built.
+#[test]
+fn a_page_built_again_while_it_slides_out_is_shielded_at_once() {
+    let mut app = app();
+    let (carousel, mut pages) = carousel(&mut app);
+    toward_page_1(&mut app, carousel);
+    let world = app.world_mut();
+    world.entity_mut(pages[0]).despawn();
+    pages[0] = world.spawn((CarouselPage(0), ChildOf(carousel))).id();
+    let content = world
+        .spawn((
+            Node {
+                width: percent(100),
+                height: px(100),
+                ..default()
+            },
+            ChildOf(pages[0]),
+        ))
+        .id();
+    app.update();
+    let reached = press_on(&mut app, pages, 0);
+    let shield = shield(&app, pages[0]);
+    assert_eq!(reached[..1], [shield], "not {content}: {reached:?}");
+}
+
 /// Where Bevy's UI picking takes only nodes marked [`Pickable`] (and
 /// cameras marked [`UiPickingCamera`]), a page sliding out is shielded
 /// all the same: a press on it lands on its shield, not on the page the
