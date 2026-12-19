@@ -32,7 +32,7 @@ pub(super) fn let_go_of_faded_focus(
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use crate::a11y::Decoration;
+    use crate::a11y::HiddenFromScreenReaders;
     use crate::focus::{FocusIndicator, FocusPlugin};
     use bevy::{
         a11y::AccessibilityNode,
@@ -559,11 +559,15 @@ mod tests {
         let (mut app, Row { card, b, c, .. }) = app();
         app.world_mut()
             .entity_mut(c)
-            .insert((Decoration, ChildOf(card)));
+            .insert((HiddenFromScreenReaders, ChildOf(card)));
         fade(&mut app, card, 0.0);
         app.update();
-        app.world_mut().entity_mut(b).insert(Decoration);
-        app.world_mut().entity_mut(c).remove::<Decoration>();
+        app.world_mut()
+            .entity_mut(b)
+            .insert(HiddenFromScreenReaders);
+        app.world_mut()
+            .entity_mut(c)
+            .remove::<HiddenFromScreenReaders>();
         app.update();
         assert!(hidden(&app, c), "unmarked, but faded");
         app.world_mut().entity_mut(card).remove::<FadeOut>();

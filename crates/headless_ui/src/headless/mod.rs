@@ -18,9 +18,10 @@
 //!   in a row and pan with the finger, one to one, then spring to the page
 //!   committed (half way, or flicked). Its [`pan`](Carousel::pan), in
 //!   pages, is the one value the pages follow, and a game can follow it
-//!   too. Offscreen pages hide, pages in transit take no taps or focus,
-//!   and a [`CarouselFocus`] takes the focus once its page is committed and
-//!   the pan is half way to it.
+//!   too. Offscreen pages hide, pages in transit take no taps, only the
+//!   page nearest the pan on its way to the committed one takes the keys
+//!   and screen readers, and a [`CarouselFocus`] takes the focus once its
+//!   page is committed and the pan is half way to it.
 //!   With [`ReducedMotion`], which the game sets, it cuts instead.
 //! - [`Choice`]: one of a few options side by side, chosen by tapping
 //!   it, over Bevy's `RadioGroup`; it triggers [`ChoiceChanged`].

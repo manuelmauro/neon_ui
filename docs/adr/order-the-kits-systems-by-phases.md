@@ -87,7 +87,7 @@ The phases, in the order they run:
 | `Structure` | `PostUpdate`, before `UiSystems::Prepare` and `VisibilityPropagate` | the tree and layout inputs: nodes spawned, despawned or reparented, skins dressed, pages and popups placed, the text scale and safe area applied |
 | `FocusRings` | `PostUpdate`, after `MenuFocusSystem`, before `InputFocusSystems::FocusChangeEvents` and `UiSystems::Layout` | focus that can't stay (under a fade, on a page off the keys) is let go, then focus rings are drawn |
 | *Layout* | Bevy's `UiSystems::Layout` | |
-| `AfterLayout` | `PostUpdate`, after `UiSystems::Layout` and `UiSystems::PostLayout`, before `AccessibilitySystems::Update` | writes only for drawing or the accessibility tree, past layout's change detection: pattern layers cut and fitted to their laid-out nodes, a faded node hidden again from screen readers |
+| `AfterLayout` | `PostUpdate`, after `UiSystems::Layout` and `UiSystems::PostLayout`, before `AccessibilitySystems::Update` | writes only for drawing or the accessibility tree, past layout's change detection: pattern layers cut and fitted to their laid-out nodes, a node held hidden from screen readers (`a11y::hide_again`) hidden again |
 | `FinalPaint` | `Last` | the fades: what a frame draws under a fade is dimmed, however late it came |
 | *Extraction* | Bevy's render extraction | |
 

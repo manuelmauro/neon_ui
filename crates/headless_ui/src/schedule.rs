@@ -87,8 +87,11 @@ pub enum UiPhase {
     /// labels and bounds), and before the accessibility tree is built:
     /// writes only for drawing or the accessibility tree, past layout's
     /// change detection, with the last word over Bevy's. Pattern layers are
-    /// cut and fitted to their laid-out nodes, and a faded node is hidden
-    /// again from screen readers.
+    /// cut and fitted to their laid-out nodes, and a node held hidden from
+    /// screen readers (marked
+    /// [`HiddenFromScreenReaders`](crate::a11y::HiddenFromScreenReaders),
+    /// under a fade, or on a carousel page off the keys) that someone
+    /// showed is hidden again.
     AfterLayout,
     /// In `Last`: the fades, which hold back a node's `Pickable`, dim its
     /// colours and put back what no fade covers any more, after everything

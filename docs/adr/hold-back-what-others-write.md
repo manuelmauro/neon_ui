@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: Hold back what others write
-description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled) is held back through crate::hold: how a held node has it (off, on, or at a value) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and the keys go with the focus.'
+description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, the HiddenFromScreenReaders mark and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
 tags: [architecture, input, focus]
 generated:
   by: arkouda/0.8.0
@@ -22,7 +22,9 @@ Proposed
 Some widgets need a node they don't own to have a component their own
 way for a while. A fade holds every node under it off the pointer, out
 of the tab order, off the arrows and hidden from screen readers. A
-carousel takes the pages it hasn't committed out of the tab order.
+carousel takes the pages it hasn't committed out of the tab order, and
+should take them from screen readers too. A `Decoration` kept what
+only decorates from screen readers.
 
 The carousel did it by saving the page's `TabGroup` and putting a modal
 one in its place (`Parked(Option<TabGroup>)`), then restoring the saved
@@ -62,17 +64,29 @@ picking (`bevy_picking`, `cursor.rs`, `update_cursor`, in `PreUpdate`
 at `PickingSystems::Last`) copies the hovered entity's `EntityCursor`,
 or its nearest ancestor's, to the window.
 
+Screen readers met every page of a carousel: the one on show, the ones
+sliding in or out, and the ones hidden off it. Bevy 0.20.1 builds the
+accessibility tree (bevy_winit, `accessibility.rs`,
+`update_accessibility_nodes`) from every entity with an
+`AccessibilityNode`, whatever its `Visibility`, each under its parent
+when that has one and under the window if not; AccessKit
+(accesskit_consumer, `filters.rs`) leaves out a node marked hidden with
+all under it. The hidden flag is a field of `AccessibilityNode`, and was
+held by the fade (`anim/held.rs`) and by `Decoration`, each by a rule of
+its own, each knowing of the other by name: a third holder would have
+had to be taught to both.
+
 A first cut kept a record per holder for the keys and for a value, and
 a shared record only for the lock. That needed three traits, three
-record types and three ways to register; it allowed one holder of a
+record types and three ways to register, each with its own lifecycle; it allowed one holder of a
 value only, since two would each take the other's held value for a
 write; and a holder's count could drift from the holders on the node,
 as a public holder taken off by hand left the node locked for good.
 
 ## Decision
 
-- `crate::hold` holds the one model for a whole component held on a
-  node another writes too. How a held node has the component is the
+- `crate::hold` holds the one model for what the kit holds on a node
+  another writes too: a whole component, and one field. How a held node has the component is the
   component's own policy (`Holdable::HELD`, a `HeldAs`), not the
   holder's:
   - **off** the node (`TabIndex`, `AutoDirectionalNavigation`: the
@@ -108,12 +122,47 @@ as a public holder taken off by hand left the node locked for good.
   and taken off by `let_go`. Its `on_remove` hook (`released`) lets go
   of what it holds, so a holder taken off any way, by `let_go`, by the
   game, or with a bundle, lets go, and the set of holders can't drift
-  from the holders on the node. The fade's `Faded` also keeps what it
-  holds by rules of its own (the hidden flag, its colours), which its
-  caller puts back from the holder `let_go` gives back.
-- The observers of each component are added once, however many
-  holders hold it (`hold::register::<H>`, idempotent per component),
-  and a hold without them trips a debug assertion.
+  from the holders on the node. The fade's colours are held by a rule
+  of its own (`ColourTracks`, on `Faded`), which the fade puts back
+  before it lets go.
+- How holders share a record on a node is written once, whatever is
+  held (`hold::Record`, with `seize_record` and `release_record`): the
+  first holder takes the node over and puts the record on, another joins
+  its set of holders, and the last to let go takes the record off before
+  it puts back what it says, so that what is put back isn't seen as a
+  write. What a record keeps of the node, how it holds and puts back,
+  and how others' writes are seen are each kind's own: `Held<T>` for a
+  whole component, and one record for the one field held.
+- That field is the screen readers' hidden flag of a node's
+  `AccessibilityNode` (`a11y::HiddenFlag`), held set. Its record
+  (`HeldHidden`) keeps whether the node would be hidden without any
+  holder. The first holder hides the node; the last to let go shows it,
+  unless it would be hidden without them. Another field would need a
+  record and a way of seeing writes of its own. A write to the flag
+  can't be told from a write to the node's label by change tick, so a write is known by its value: an
+  accessibility node put on a held node is recorded as it came and
+  hidden, and a held node found shown before Bevy builds the tree is
+  recorded as shown and hidden again (`hide_again`, in `UiPhase::AfterLayout`,
+  after Bevy's accessibility systems write the nodes and before the tree
+  is built, which registering the flag schedules, since its reader is
+  always Bevy's; it visits only the nodes whose accessibility node was
+  written, so a settled frame costs nothing there). Its holders are a
+  fade, a node marked `HiddenFromScreenReaders` and a carousel page off
+  the keys; the node is read only when none holds it.
+- Since a write in place that hides a held node can't be told from the
+  hold's own, a game hides a node by holding it, not by writing the
+  flag: `a11y::HiddenFromScreenReaders` is the public holder of the
+  flag, which composes with the others like any holder. It replaces
+  `Decoration`, which did the same thing under a name that said only
+  why: a decoration is marked by it too. A holder put on by others, a
+  public marker, holds as it is put on: its `on_add` hook
+  (`hold::seized`) seizes at the next command flush. The mark needs the
+  kit's plugin to see writes, and held without it, it panics in every
+  build, naming the plugin, rather than hide half of what it should.
+- What sees others' writes to each thing held is added once, however
+  many holders hold it (`hold::register::<H>`, idempotent per component
+  and for the flag, by one mark, `hold::first_registration`), and a hold
+  without it trips a debug assertion.
 - The kit's holders of `InteractionDisabled` are a scroll's or swipe's
   hold on the control it took the gesture from (`HeldByScroll`), a
   stepper's key at its end, a pager's step with nowhere to turn, the
@@ -167,14 +216,26 @@ as a public holder taken off by hand left the node locked for good.
   covers whatever comes there later, popups included, and a carousel on
   such a page. It never touches a `TabGroup`. The page with the keys is
   the committed page once the pan is half way to it, and until then the
-  page it is leaving: the keys go with the focus, so the focused node is
-  never off them. A node is held exactly while it, or anything it is
+  page nearest the pan on the way there, from the page it is leaving: on
+  a slide of one page, the page it is leaving; on a jump past pages,
+  each page passed as it is the nearest the pan, never a page gone off
+  the carousel while one on the way shows. The keys go with the focus,
+  so the focused node is never off them: the focus is let go as its page
+  hands them on, and only the committed page's `CarouselFocus` takes it. A node is held exactly while it, or anything it is
   under, is a page marked `Parked`. `hold_where_parked` applies that rule
   to a subtree whenever a page is parked or given the keys; whenever a
   node is spawned or moved onto or off a parked page, as a child or a
   popup (`Insert`/`Remove` of `ChildOf` and `PopupOf`); and a page moved
   into or out of a carousel is parked or let go of as it moves. Each of
   these is applied at the next command flush.
+- The carousel's holder of a node on a page off the keys holds its
+  hidden flag too, with its keys: screen readers meet the page with the
+  keys and the focus, and no other. A page sliding in or out shows, but
+  isn't met until it has the keys: the screen reader's focus is the
+  keyboard's (Bevy hands AccessKit `InputFocus`), so the page it can
+  be on is the page it reads. Hiding only the pages off the carousel
+  would leave a page that shows, but can't be focused, read beside the
+  focused one, and from half way the page that has lost the focus.
 - Focus on a node off the keys is let go, in `PostUpdate` after the
   pages are placed and in `PreUpdate` before keys are sent, as the fade
   lets go of focus under it.
@@ -184,10 +245,6 @@ as a public holder taken off by hand left the node locked for good.
 
 What this does not cover, each held by a rule of its own:
 
-- **A field of a component.** The screen readers' hidden flag on an
-  `AccessibilityNode` is held by the fade (`anim/held.rs`) and by
-  `Decoration`, each by value, and each knows of the other by name. A
-  third holder of that flag would have to be taught to both.
 - **Colours** the fade dims, multiplied through nested fades each frame
   (`ColourTracks`).
 - **A value that isn't a constant.** The held value is the component's
@@ -243,6 +300,17 @@ What this does not cover, each held by a rule of its own:
   that lets go before `hold_back` runs in a frame puts back what was
   recorded as of its last run, so each reader schedules both its
   `hold_back` and its let go accordingly.
+- Screen readers meet only the page with the keys. During the first
+  half of a slide, the page coming in is on show but not read; from half
+  way, the page going away is on show but not read.
+- A node the game hid from screen readers stays hidden as a fade, the
+  mark or a carousel lets go of it; one it showed, or gave a new
+  accessibility node, while one of them held it is shown after. One it
+  hid in place while held looks as held, so is put back as recorded
+  before: a game keeps a node hidden by marking it
+  `HiddenFromScreenReaders`, which holds whatever else does. Taking the
+  mark off puts the flag back as the node would have it without the
+  mark, not always shown.
 - Every `ChildOf` and `PopupOf` insert or removal runs one more
   observer. It walks the node's ancestors and queues work only under a
   parked page, or for a held node, as the fade's newcomer observers do.

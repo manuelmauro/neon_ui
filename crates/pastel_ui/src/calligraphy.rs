@@ -18,7 +18,7 @@ use bevy::{
     picking::Pickable,
     prelude::*,
 };
-use headless_ui::a11y::Decoration;
+use headless_ui::a11y::HiddenFromScreenReaders;
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::theme::{Tint, tinted};
@@ -282,7 +282,7 @@ pub fn swash(swash: Swash, ink: impl Into<Tint>) -> impl Scene {
         }
         @{image}
         Pickable::IGNORE
-        Decoration
+        HiddenFromScreenReaders
     }
 }
 

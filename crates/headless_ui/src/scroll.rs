@@ -190,7 +190,7 @@ impl Holder for HeldByScroll {
 /// its release must not activate it.
 pub(crate) fn hold_control(mut control: EntityWorldMut) {
     control.remove::<Pressed>();
-    hold::hold_with(&mut control, |_| HeldByScroll(()));
+    hold::hold_with(&mut control, HeldByScroll(()));
 }
 
 /// Lets go of a held control.
