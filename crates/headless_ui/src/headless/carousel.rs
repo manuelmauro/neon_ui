@@ -811,8 +811,8 @@ type Pages<'w, 's> = Query<
 >;
 
 /// Places each page as far off as the pan is from it, hides it once off
-/// the carousel, shields all but the committed page from taps, and parks
-/// all but the page with the keys, off them.
+/// the carousel, shields all but the committed page from taps (one shield
+/// a page), and parks all but the page with the keys, off them.
 fn place_pages(
     carousels: Query<(&Carousel, &Pager)>,
     mut pages: Pages,
@@ -841,11 +841,18 @@ fn place_pages(
             transform.translation = placement.translation();
         }
         visibility.set_if_neq(placement.visibility());
-        let shield = kids
+        let mut on_page = kids
             .into_iter()
             .flatten()
             .copied()
-            .find(|&kid| shields.contains(kid));
+            .filter(|&kid| shields.contains(kid));
+        let shield = on_page.next();
+        // One shield a page. A page copied whole is placed as it lands,
+        // before its children are copied, so it is given one, and then
+        // has the one copied with it too.
+        for extra in on_page {
+            commands.entity(extra).despawn();
+        }
         match shield.and_then(|shield| shields.get_mut(shield).ok()) {
             Some(mut shield) => {
                 shield.set_if_neq(placement.shield_visibility());
