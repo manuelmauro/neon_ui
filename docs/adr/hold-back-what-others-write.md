@@ -73,8 +73,36 @@ The Bevy 0.20.1 facts the design relies on:
   unconditionally, whatever else requires them (`world_mut.rs`,
   `register_contributed_bundle_info`).
 - **Ticks.** An observer runs at the tick the world is at, which the
-  change that ran it was made at; a hook is no system at all. So a write
-  in place either makes lands at the tick of the change that set it off.
+  change that ran it was made at, and moves the world's tick on as it
+  starts (`increment_change_tick`, as every system does); a hook is no
+  system at all. So a write in place either makes lands at the tick of
+  the change that set it off, and a hook that runs after an observer of
+  the same change finds the world at a later tick.
+- **Entity cloning.** `EntityCloner` (`clone_entities.rs`), and every
+  call built on it (`clone_and_spawn`, `clone_with_opt_out`,
+  `clone_components`, `move_components`, their commands), picks how to
+  copy each component of the source: the cloner's own override, else
+  the component's `clone_behavior` (`Ignore`, or a `Custom` function
+  given the source's value), else its default, which is `Clone` for a
+  component that derives both, and otherwise reflection, which skips a
+  type the app doesn't register. A component that implements
+  `Component` by hand gets the default only. A `Custom` function is
+  given the source's component alone, not the rest of the source, nor
+  what the clone was told to leave out; it can queue a step of its own
+  (`ComponentCloneCtx::queue_deferred`), which Bevy runs with the whole
+  world once every component is read, and before the copy is written
+  or, in a move, anything is taken off the source. What it copies is
+  written in one insert on the target, at the world's change tick, with
+  the requirements of what it copies (`insert_by_ids`), running hooks
+  and observers as any insert does. What the clone leaves out is left
+  out of that insert: a component denied (`deny`, which denies what
+  requires it too), one an opt-in clone doesn't allow, and, with
+  `InsertMode::Keep`, one the target has already. On an entity that has
+  a component already, the copy replaces it: its `on_discard` hook runs
+  on the old value, then its `on_insert` on the new, and neither
+  `on_add` nor `on_remove`. A move (`move_components`) takes off the
+  source, after, as one removal, what it copies and every component with
+  a `Custom` behaviour, written or not; one that is `Ignore`d stays.
 
 ## Decision
 
@@ -86,7 +114,9 @@ another writes too, and every writer above goes through it.
 **The invariant: a node's record of a thing held counts exactly the
 holders of it on the node, wherever an observer or a command of a
 game's or the kit's runs, and is on the node while any of them is.**
-Code that follows what is held (the cursor follows the lock, a scroll's
+One exception: the `Remove` observers of a removal that takes the
+record off itself see it aside, empty, as it settles (below); none of
+the kit's reads a record there. Code that follows what is held (the cursor follows the lock, a scroll's
 taps follow the press, a carousel's keys follow the pages, a dropdown's
 lock follows the dropdown) can go by the holder on the node or by the
 record: they agree.
@@ -105,17 +135,20 @@ It holds by construction:
   which `focus::hold_rings_back` calls).
 - **A record** (`hold::Record<K>`) is one per node per thing held,
   shared by every holder of it there. It keeps the holders, by
-  component id, and whether it holds the node: the count's own, which no
+  component id, and how far it has come (`Stage`: landed, a copy
+  landing or landed, or holding the node): the count's own, which no
   kind can reach. What it keeps of the node is its kind's (`hold::Kind`):
   `Whole<T>` for a component (what the node would have without any
-  holder, the value held at, the tick of the kit's last write), and
+  holder, the value held at, the tick of the kit's last write),
   `HiddenFlag` for the flag (whether the node would be hidden without
-  any). `Held<T>` is a component's record, and can say whether the node
+  any), and a fade's `ColourTracks` for the colours (each as it would
+  be without the fade). `Held<T>` is a component's record, and can say whether the node
   would have it without one named holder (`Held::has_without`).
 - **A holder** is a component on each node it holds, declared by
   `hold::holder!`, the one way to make one. The macro writes the
   holder's `Component`: the records of what it holds required, from its
-  `Holds`, and its two hooks. It is put on by `hold`, taken off by
+  `Holds`, its two hooks, and its clone behaviour, by who puts it on
+  (below). It is put on by `hold`, taken off by
   `let_go`, or by anyone, any way: by the game, in a bundle, with the
   node.
 - **Its hooks count it.** `on_add` (`hold::seized`) counts it in, and
@@ -133,16 +166,69 @@ It holds by construction:
   has the record taken off (`let_go_now`), unless a holder has come
   again by then, which finds the node still held. Every change of
   holders is told of (`Kind::holders_changed`, `Holdable::holders_changed`).
-- **A record settles its own removal,** by its `on_remove` hook,
+- **A record settles its own removal,** by its `on_discard` hook,
   however it is taken off: by its let go, with the node, or by a game,
-  under holders it leaves (`remove_with_requires` on one of them). It
-  is kept aside (`Orphans<K>`) until
+  under holders it leaves (`remove_with_requires` on one of them). Bevy
+  runs it before the `on_remove` hook of any holder taken off with it.
+  It is kept aside (`Orphans<K>`) until
   the command flush after, still counting its holders: one that lands
-  meanwhile takes it back. Then (`settle`) it is put back on under the
+  meanwhile takes it back. Until then the node has an empty record,
+  which holds nothing. Then (`settle`) it is put back on under the
   holders still on the node, which hold the node again, seeing what the
   game wrote meanwhile as a write while held (`Kind::hold_again`); with
   none, what it says is put back. The record is off the node before
   anything is put back, so a put back isn't seen as a write.
+- **A copy is the node as the game set it.** A node copied by Bevy's
+  entity cloning keeps the invariant on the copy by one rule, which the
+  record and `hold::holder!` give every kind and every holder:
+  - Each record is copied by a clone behaviour of its own
+    (`copy_record`): one that holds the node, or a copy not yet holding,
+    is copied, with no holders; one that doesn't hold it yet isn't, so a
+    holder copied with it brings a new one, which records the copy as it
+    is. What the copy keeps is read on the node as the clone copies it,
+    in the step the clone behaviour queues (`copy_from`), where it is
+    exact: a node held is looked at first, as the kit's next look would
+    (`Kind::look`), so that a write it hadn't seen there is seen by its
+    change tick, which the copy doesn't have; and a copy not yet holding
+    keeps what it will (`Copy::kept`).
+  - The copy lends nothing until the command flush the clone makes, so
+    no observer of the clone takes what it wrote for a write while held.
+    Then (`copy_now`, queued by the record's `on_insert` hook, with the
+    tick the record was written at) what the copied record kept is the
+    copy's where the clone wrote what it keeps, as it was told to
+    (`Kind::came_with`): a component held on or at a value the clone
+    wrote, an accessibility node. A value written in place on the copy
+    as it lands, by a game's observer of the clone, is the copy's own,
+    told by its value. Where the clone wrote nothing of it (a deny, an
+    opt-in clone that doesn't allow it, `InsertMode::Keep` over what the
+    node has), the node keeps its own: what its own record kept, if one
+    held it, or what it has.
+  - The copy is held by the holders that came with it, and by the
+    node's own. With none it is never held: what it keeps is put back
+    there and then, and no holder is told of, since none came or went.
+  - A holder is declared by who puts it on, which is how a copy has it.
+    One the kit puts on by a rule of its own (declared `kit`) is the
+    rule's, and not copied (`ComponentCloneBehavior::Ignore`): to the
+    kit's rules a copy is a node spawned as the game set it, and each
+    holds it where it finds it so, as it would a node spawned there, at
+    its next run: at the clone's flush for the rules observers run (a
+    `ChildOf` or `PopupOf` inserted, a lock, a fade, a scroll's taps, a
+    page parked), at the next `UiPhase::Parts` for a part's lock, at the
+    next `VisualStates` for a dropdown's. A copied holder would hold the
+    copy where no rule gave it; most rules let go of such a stray at
+    their next run, but not all: no rule would let go of a copy of a
+    page off the keys put nowhere. One the game puts on (the mark,
+    declared `game`) is the game's, copied by `Clone`, whatever the app
+    registers, and holds the copy as it holds the node.
+  - A copy over a node that has a record of the same thing replaces it:
+    the old one is kept aside by its `on_discard` hook, and the copy takes
+    back its holders, which are still on the node, as it lands. What the
+    clone wrote is a write to that node while held, the latest; what it
+    didn't, the node keeps.
+  - A move (`move_components`) is a copy, and takes the node's record
+    off it after. Its holders the kit put on stay, and hold the node
+    still; what the record kept of what the move took is the copy's
+    alone, so the node has none of it back once let go of (`Kind::moved`).
 - **Watching** what sees others' writes is added by `hold::watch::<H>`
   from each plugin that puts `H` on, once per thing however many
   holders and plugins watch it, in any order. Nothing has to be
@@ -198,7 +284,10 @@ and no holder is told of. `hold_with` leaves a node already gone alone.
 
 ### The holders
 
-| Holder | Holds | Held exactly while |
+Each is held while its rule finds the node so, from the rule's next run
+after the node comes so (below):
+
+| Holder | Holds | Held while |
 |---|---|---|
 | `scroll::HeldByScroll` (public to read, no state, made only by the kit) | `InteractionDisabled` | a scroll or swipe has the drag it took from the control; one no scroll or swipe around it holds any more (moved out mid-drag) is let go of after the drags end in `PreUpdate` |
 | `stepper::AtItsEnd` | `InteractionDisabled` | the key's stepper (the nearest around it) is at the key's end |
@@ -208,7 +297,7 @@ and no holder is told of. `hold_with` leaves a node already gone alone.
 | `interaction::LooksDisabled` | `EntityCursor`, at "not allowed" | the widget is interactive and looks disabled: locked, unless only a scroll's hold locks it, and then only while it would be locked without that hold (`looks_disabled`, which the look uses too) |
 | `focus::Ringed` | `Outline`, at the ring | the indicator's ring shows |
 | `scroll::TapsInScroll` | `ActivateOnPress`, off; `TapToActivate`, on | the control is inside a scroll (under one by `ChildOf`) and has `ActivateOnPress`, or would without the hold |
-| `anim::Faded` | `Pickable`, at `IGNORE`; the keys; the hidden flag | the node is under a fade |
+| `anim::Faded` | `Pickable`, at `IGNORE`; the keys; the hidden flag; the colours, dimmed | the node is under a fade |
 | `carousel::OnParkedPage` | the keys; the hidden flag | the node, or anything it is under, is a page off the keys (`Parked`) |
 | `a11y::HiddenFromScreenReaders` (public) | the hidden flag | it is on the node |
 
@@ -257,6 +346,13 @@ How each is kept to its rule:
   `PreUpdate` before keys are sent, as the fade lets go of focus under
   it. Pointer input is left to the carousel's own shields, entities it
   spawns and owns, which follow the committed page at once.
+- **A copy** of a node is held by the mark if the node is marked, and by
+  the kit's holders as their rules find it, as a node spawned there is:
+  a copy on a page off the keys is held as it lands there, and one with
+  no parent is on no page; a copy of a part is locked, if its own is, at
+  the next `UiPhase::Parts`, and one of a locked dropdown at the next
+  `VisualStates`, so a copy made after them in a frame takes input
+  unlocked until then, as a part spawned there would.
 - **The mark** holds as it is put on, as every holder does. A write to
   the flag in place that hides a held node can't be told from the
   hold's own, so a game hides a node by marking it, not by writing the
@@ -278,10 +374,18 @@ How each is kept to its rule:
   this: it lets go of controls no drag claims, and never holds again one
   a game let go of.
 
-What this does not cover: the **colours** a fade dims, multiplied
-through nested fades each frame (`ColourTracks`, on `Faded`). They lie
-over what the hold holds: the fade dims a held ring as it shows, and
-puts back what the hold left once it is taken away, before it lets go.
+The **colours** a fade dims are a thing held too (`anim::ColourTracks`,
+a node's record of them), but their own kind's: what it keeps is
+listed, and others' writes seen, as the fade paints the node each
+frame, multiplied through nested fades, not by observers. A write is
+told by its component's change tick against the tick the fade last
+painted the node at, for a component that is a colour and nothing else,
+and by its value elsewhere. So a copy, a move, a despawn and a let go
+go through the record as for every other kind: a copy's colours, which
+the clone wrote as the fade left the node's, are the fade's own from the
+tick they landed at, and are put back as the copy is let go of. They
+lie over what the hold holds of a ring: the fade dims a held ring's
+outline as it shows, and puts it back, through the ring's hold.
 
 ## Alternatives considered
 
@@ -310,6 +414,21 @@ puts back what the hold left once it is taken away, before it lets go.
   and `try_on_add` silently drops a hook for a holder that has one of
   its own. Declaring them in the holder's component leaves nothing to
   forget, or to order.
+- **A copy held by the node's holders,** every holder copied with it:
+  a kit's holder is held while something about the node in the kit is
+  so, which a copy needn't be (a ring on the focus, a scroll's drag, a
+  page off the keys for a copy with no parent). Most rules let go of a
+  stray at their next run, which would make the copy held a while for
+  nothing, but the carousel's finds no copy put nowhere, which would be
+  held for good. A copy recorded as it lands, as a
+  node spawned held, was what Bevy did with the records' default: it
+  took what the node showed while held for the game's, so a copy of a
+  marked node stayed hidden once unmarked, and one of a node held by a
+  kit's holder, copied without it, was held for good.
+- **A clone behaviour for each held component** (`TabIndex`,
+  `AccessibilityNode`, ...): they are Bevy's, and a behaviour is given
+  only by a component's own `Component` or per cloner; the record is
+  the kit's, and knows what the node would have.
 - **Leaving `remove_with_requires` unsupported** on the public holders:
   it is a stock Bevy call on a public type, and it left the node held
   for good.
@@ -346,12 +465,32 @@ What a game sees:
   while held.
 - A game that despawns a node from an observer of what the kit writes
   there despawns it, and the kit goes on with every other node.
+- A node a game copies with Bevy's entity cloning has a copy as the
+  game set the node: a copy of a marked node is marked, hidden, and as
+  the game had the node once unmarked; a copy of a button on a page off
+  the keys has the tab index the game gave it once on no such page; a
+  copy of a node held at a value has its own value once let go of.
+  Copied over a node, it writes the copied node as the game set it.
 - Taking the mark off puts the flag back as the node would have it
   without the mark, not always shown. A node the game hid in place while
   held looks as held, so is put back as recorded before.
 
 The limits of what a write can be seen as:
 
+- A clone that leaves a node's record out copies what the node shows
+  while held, as it would of a node no hold knows of: an opt-in clone
+  that allows a held component (a `TabIndex`, an `AccessibilityNode`)
+  but no holder of it, whose requirements would bring the record; and
+  one with `InsertMode::Keep` over a held node, which keeps that node's
+  record and takes what else it copies for a write while held. An
+  opt-out clone that denies a holder still copies the record, and the
+  copy is never held.
+- A component held off is not on the node, so no clone's filter or
+  insert mode sees it: the copy has the game's with the record, though
+  the clone denies it, or keeps what the node it lands on has.
+- A copy over a node under a fade takes the copied node's colours for
+  its own, and a colour component the clone leaves out, as the fade
+  left it on that node, for the one it fades from.
 - A key a game takes off a held node can't be seen, because the node has
   none, so the one from before comes back. A key that comes with a
   component a game puts on a held node because that component requires
@@ -376,7 +515,14 @@ What it costs:
 - Each holder's insert brings its records and runs one more hook, and
   each removal one more, and the record's own; a record is let go of at
   the command flush after its last holder goes. A despawned held node
-  keeps its records aside until that flush.
+  keeps its records aside until that flush. Each record's insert runs
+  its `on_insert` hook, which looks at the record's stage and returns
+  unless it is a copy landing.
+- A copy reads each record on the node it copies, once, and is held, or
+  has what it keeps put back, at the clone's flush. A fade puts the
+  colours back from a command as it lets go, through a query of its own,
+  once per node; while it fades, it tells a colour written by its tick,
+  as Bevy's `Changed` does (`fading/*` in the benches).
 - A settled screen costs nothing: the parts' checks read a tick and the
   owners' change ticks, the cursor is held by observers, each lit ring
   costs two looks at its outline's change tick per frame, and
@@ -393,6 +539,7 @@ What it costs:
 What it asks of the kit's code:
 
 - A holder is declared by `hold::holder!`, and watched by
-  `hold::watch` from each plugin that puts it on.
+  `hold::watch` from each plugin that puts it on. One the game puts on
+  is declared `game`, and one the kit puts on `kit`.
 - A field held needs a record kind and a way of seeing writes of its
   own, as the hidden flag has.

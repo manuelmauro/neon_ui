@@ -180,7 +180,7 @@ pub struct TapToActivate;
 #[derive(Debug, Default)]
 pub(crate) struct TapsInScroll;
 
-hold::holder!(TapsInScroll, (ActivateOnPress, TapToActivate));
+hold::holder!(TapsInScroll, (ActivateOnPress, TapToActivate), kit);
 
 /// Whether a control activates on press: it doesn't, held in a scroll.
 impl Holdable for ActivateOnPress {
@@ -206,7 +206,7 @@ impl Holdable for TapToActivate {
 #[derive(Debug)]
 pub struct HeldByScroll(());
 
-hold::holder!(HeldByScroll, InteractionDisabled);
+hold::holder!(HeldByScroll, InteractionDisabled, kit);
 
 /// Holds off `control`, the target of a gesture a scroll or swipe took:
 /// its release must not activate it.
@@ -2403,5 +2403,107 @@ mod tests {
         assert!(app.world().get::<ChildOf>(control).is_none(), "moved out");
         assert_eq!(activates_on(&app, control), (true, false), "out of it");
         assert_eq!(activates_on(&app, beside), (false, true), "beside: in it");
+    }
+
+    /// What of `control` the kit's holders hold: whether it activates on
+    /// press and on a tap, whether it is locked, and its cursor.
+    fn held_of(app: &App, control: Entity) -> ((bool, bool), bool, Option<EntityCursor>) {
+        let locked = app
+            .world()
+            .entity(control)
+            .contains::<InteractionDisabled>();
+        (activates_on(app, control), locked, cursor(app, control))
+    }
+
+    /// A copy of an interactive control the kit holds is, to the kit's
+    /// rules, a control spawned as the game set it, in the scroll and out of it: one in a
+    /// scroll taps there, one put nowhere activates on press; one copied
+    /// mid-drag isn't held off, the drag being the control's, not the
+    /// copy's; and one copied as the game locks the control shows "not
+    /// allowed" as the control does, and the game's cursor once unlocked.
+    ///
+    /// Wrong answers: a copy of what the control has while held, no press,
+    /// a tap, a lock, which no holder lets go of (ruled out by each copy
+    /// as a control the game spawns with it, there); and a copy held by a
+    /// holder copied with it (ruled out by the copy put nowhere, and the
+    /// copy of the dragged control, as their twins).
+    #[test]
+    fn a_copy_of_a_control_the_kit_holds_is_as_one_spawned_there() {
+        use crate::interaction::Interactive;
+        let mut app = app();
+        let (scroll, control) = scroll_and_control_on_press(&mut app);
+        app.world_mut().entity_mut(control).insert(ChildOf(scroll));
+        app.update();
+        let grab = EntityCursor::System(SystemCursorIcon::Grab);
+        let node = app.world().get::<Node>(control).unwrap().clone();
+        let mut twins = Vec::new();
+        let mut copy_now = |app: &mut App, locked: bool| {
+            for under in [Some(scroll), None] {
+                let mut source = app.world_mut().entity_mut(control);
+                let copy = match under {
+                    Some(_) => source.clone_and_spawn(),
+                    None => source.clone_and_spawn_with_opt_out(|builder| {
+                        builder.deny::<ChildOf>();
+                    }),
+                };
+                let mut fresh = app.world_mut().spawn((
+                    node.clone(),
+                    Button,
+                    ActivateOnPress,
+                    Interactive,
+                    grab.clone(),
+                ));
+                if let Some(under) = under {
+                    fresh.insert(ChildOf(under));
+                }
+                if locked {
+                    fresh.insert(InteractionDisabled);
+                }
+                twins.push((copy, fresh.id()));
+            }
+        };
+        app.world_mut()
+            .entity_mut(control)
+            .insert((Interactive, grab.clone()));
+        app.update();
+        copy_now(&mut app, false);
+        hold_in_scroll(&mut app, control);
+        app.update();
+        copy_now(&mut app, false);
+        let_go_in_scroll(&mut app, control);
+        app.world_mut()
+            .entity_mut(control)
+            .insert(InteractionDisabled);
+        app.update();
+        assert_eq!(cursor(&app, control), Some(NOT_ALLOWED));
+        copy_now(&mut app, true);
+        for frame in 0..3 {
+            app.update();
+            for &(copy, fresh) in &twins {
+                assert_eq!(
+                    held_of(&app, copy),
+                    held_of(&app, fresh),
+                    "frame {frame}: {copy} as {fresh}"
+                );
+            }
+        }
+        let (copy, _) = twins[4];
+        assert_eq!(
+            cursor(&app, copy),
+            Some(NOT_ALLOWED),
+            "locked, in the scroll"
+        );
+        for &(copy, fresh) in &twins[4..] {
+            for entity in [copy, fresh] {
+                app.world_mut()
+                    .entity_mut(entity)
+                    .remove::<InteractionDisabled>();
+            }
+        }
+        app.update();
+        for &(copy, fresh) in &twins {
+            assert_eq!(held_of(&app, copy), held_of(&app, fresh), "unlocked");
+        }
+        assert_eq!(cursor(&app, copy), Some(grab), "the game's");
     }
 }

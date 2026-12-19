@@ -3,10 +3,14 @@
 mod colours;
 mod inert;
 
-use bevy::{ecs::relationship::Relationship, picking::Pickable, prelude::*};
+use bevy::{
+    ecs::{change_detection::Tick, relationship::Relationship, system::SystemChangeTick},
+    picking::Pickable,
+    prelude::*,
+};
 
 use crate::a11y::HiddenFlag;
-use crate::hold::{self, Held, HeldAs, Holdable, Keys, hold_back};
+use crate::hold::{self, Held, HeldAs, Holdable, Keys, Record, hold_back};
 use crate::popup::{PopupOf, UiTree};
 use crate::schedule::UiPhase;
 use colours::{ColourTracks, Painted, PaintedItem};
@@ -163,17 +167,16 @@ struct Fading {
 }
 
 /// A node under a fade: the fade holds back how it takes the pointer
-/// ([`Pickable`], at [`Pickable::IGNORE`]), its [`Keys`], off it, and
-/// its hidden flag ([`HiddenFlag`]), set, by the rule of [`crate::hold`]; and
-/// by a rule of its own, each colour it draws, which it puts back as the
-/// fade is taken away.
+/// ([`Pickable`], at [`Pickable::IGNORE`]), its [`Keys`], off it, its
+/// hidden flag ([`HiddenFlag`]), set, and each colour it draws
+/// ([`ColourTracks`]), dimmed, by the rule of [`crate::hold`].
 #[derive(Debug, Default)]
-pub(crate) struct Faded {
-    /// Each colour it draws.
-    colours: ColourTracks,
-}
+pub(crate) struct Faded;
 
-hold::holder!(Faded, (Pickable, Keys, HiddenFlag));
+hold::holder!(Faded, (Pickable, Keys, HiddenFlag, ColourTracks), kit);
+
+/// A node's record of its colours, held by a fade.
+type Dimmed = Record<ColourTracks>;
 
 /// How a node takes the pointer: off it, held by a fade.
 impl Holdable for Pickable {
@@ -344,11 +347,13 @@ fn tick_fades(
 /// in the benches).
 fn fade(
     roots: Query<(&FadeOut, &Fading)>,
-    mut nodes: Query<(Entity, &mut Faded, Painted), Without<Held<Outline>>>,
-    mut rings: Query<(Entity, &mut Faded, Painted, &mut Held<Outline>)>,
+    mut nodes: Query<(Entity, &mut Dimmed, Painted), Without<Held<Outline>>>,
+    mut rings: Query<(Entity, &mut Dimmed, Painted, &mut Held<Outline>)>,
     tree: UiTree,
+    ticks: SystemChangeTick,
     mut commands: Commands,
 ) {
+    let now = ticks.this_run();
     // Every fade around the node, its own included, takes its share.
     let left = |entity| {
         tree.up(entity)
@@ -356,16 +361,23 @@ fn fade(
             .map(|(fade, fading): (&FadeOut, &Fading)| fade.left(fading.elapsed))
             .reduce(|a, b| a * b)
     };
-    for (entity, mut faded, mut painted) in &mut nodes {
-        paint(
-            entity,
-            left(entity),
-            &mut faded,
-            &mut painted,
-            &mut commands,
-        );
+    // No one reads a record's change.
+    for (entity, mut record, mut painted) in &mut nodes {
+        if let Some(colours) = record.bypass_change_detection().held_mut() {
+            paint(
+                entity,
+                left(entity),
+                colours,
+                &mut painted,
+                now,
+                &mut commands,
+            );
+        }
     }
-    for (entity, mut faded, mut painted, mut ring) in &mut rings {
+    for (entity, mut record, mut painted, mut ring) in &mut rings {
+        let Some(colours) = record.bypass_change_detection().held_mut() else {
+            continue;
+        };
         let left = left(entity);
         // No one reads a record's change: only the outline's is marked.
         ring.bypass_change_detection().write_over(
@@ -375,29 +387,29 @@ fn fade(
                 // A ring's write recorded as the fade left the ring, seen
                 // through before the fade paints the ring again.
                 if let Some(written) = written {
-                    faded.colours.see_through(written);
+                    colours.see_through(written);
                 }
-                paint(entity, left, &mut faded, painted, &mut commands);
+                paint(entity, left, colours, painted, now, &mut commands);
             },
         );
     }
 }
 
-/// Dims a node under a fade by `left` of its colours, or, with no fade
-/// over it any more, puts back what the fade held back.
+/// Dims a node under a fade by `left` of its colours, at the tick `now`,
+/// or, with no fade over it any more, lets go of it, which puts back what
+/// the fade held back.
 #[inline(always)]
 fn paint(
     entity: Entity,
     left: Option<f32>,
-    faded: &mut Faded,
+    colours: &mut ColourTracks,
     painted: &mut PaintedItem,
+    now: Tick,
     commands: &mut Commands,
 ) {
     match left {
-        Some(left) => faded.colours.fade(left, painted),
+        Some(left) => colours.fade(left, painted, now),
         None => {
-            // The fade has been taken away: what it held back is put back.
-            faded.colours.put_back(painted);
             commands.queue(move |world: &mut World| {
                 if let Ok(mut node) = world.get_entity_mut(entity) {
                     hold::let_go::<Faded>(&mut node);
@@ -2154,5 +2166,129 @@ mod tests {
             assert_eq!(node.get::<Pickable>(), None, "{when:?}: on the pointer");
             assert_eq!(alpha(&app, kept), 1.0, "{when:?}: back");
         }
+    }
+
+    /// Spawns a node under a white root, with every colour of a component
+    /// that is a colour and nothing else white, and has the root fade out
+    /// for a while: the node is half dimmed. Gives the root and the node.
+    fn half_faded(app: &mut App) -> (Entity, Entity) {
+        let white = Color::WHITE;
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        let node = app
+            .world_mut()
+            .spawn((
+                (Node::default(), BackgroundColor(white), OuterColor(white)),
+                (TextColor(white), TextBackgroundColor(white)),
+                (StrikethroughColor(white), UnderlineColor(white)),
+                ChildOf(root),
+            ))
+            .id();
+        app.update();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        for _ in 0..4 {
+            app.update();
+        }
+        let left = alpha(app, node);
+        assert!(0.0 < left && left < 1.0, "half dimmed: {left}");
+        (root, node)
+    }
+
+    /// A copy of a node under a fade is the node as the game set it, to
+    /// the fade as to every other holder: one under no fade has its own
+    /// colours, and takes the pointer as the game had it; one under the
+    /// same fade is dimmed as the node is, and has its colours back with
+    /// it; a copy of the faded root fades anew, and has its colours back
+    /// once its fade is taken away.
+    ///
+    /// Wrong answers: the copy's colours, as the clone wrote them, dimmed,
+    /// taken for the game's (ruled out by full alpha after, of each); and
+    /// a copy under the fade dimmed again from there (ruled out by the
+    /// copy's alpha the node's).
+    #[test]
+    fn a_copy_of_a_faded_node_is_the_node_as_the_game_set_it() {
+        let mut app = app();
+        let (root, node) = half_faded(&mut app);
+        let alone = app
+            .world_mut()
+            .entity_mut(node)
+            .clone_and_spawn_with_opt_out(|builder| {
+                builder.deny::<ChildOf>();
+            });
+        let beside = app.world_mut().entity_mut(node).clone_and_spawn();
+        let root_copy = app.world_mut().entity_mut(root).clone_and_spawn();
+        app.update();
+        assert_eq!(alpha(&app, alone), 1.0, "alone: its own colour");
+        assert_eq!(
+            app.world().get::<Pickable>(alone),
+            None,
+            "alone: the game's"
+        );
+        assert!(!app.world().entity(alone).contains::<Faded>());
+        assert_eq!(
+            alpha(&app, beside),
+            alpha(&app, node),
+            "beside: as the node"
+        );
+        for fading in [root, root_copy] {
+            app.world_mut().entity_mut(fading).remove::<FadeOut>();
+        }
+        app.update();
+        for (entity, at) in [
+            (node, "node"),
+            (beside, "beside"),
+            (root_copy, "root's copy"),
+        ] {
+            assert_eq!(alpha(&app, entity), 1.0, "{at}: back");
+        }
+    }
+
+    /// Each colour of a faded node that is a colour and nothing else, the
+    /// game wrote since the fade last painted it, even just as the fade
+    /// left it, is the copy's as it is the node's: what both have once
+    /// the fade is taken away.
+    ///
+    /// Wrong answer: the copy's colour, as the clone wrote it just as the
+    /// fade left the node's, taken for the fade's, so that the copy has
+    /// the node's white back (ruled out by each of the copy's colours the
+    /// node's: its background, outer colour, text, text background,
+    /// strikethrough and underline).
+    #[test]
+    fn a_colour_written_just_before_a_faded_node_is_copied_is_the_copys() {
+        let mut app = app();
+        let (root, node) = half_faded(&mut app);
+        let colours = |app: &App, entity: Entity| {
+            let node = app.world().entity(entity);
+            [
+                node.get::<BackgroundColor>().unwrap().0,
+                node.get::<OuterColor>().unwrap().0,
+                node.get::<TextColor>().unwrap().0,
+                node.get::<TextBackgroundColor>().unwrap().0,
+                node.get::<StrikethroughColor>().unwrap().0,
+                node.get::<UnderlineColor>().unwrap().0,
+            ]
+        };
+        let written = colours(&app, node);
+        let mut entity = app.world_mut().entity_mut(node);
+        entity.get_mut::<BackgroundColor>().unwrap().0 = written[0];
+        entity.get_mut::<OuterColor>().unwrap().0 = written[1];
+        entity.get_mut::<TextColor>().unwrap().0 = written[2];
+        entity.get_mut::<TextBackgroundColor>().unwrap().0 = written[3];
+        entity.get_mut::<StrikethroughColor>().unwrap().0 = written[4];
+        entity.get_mut::<UnderlineColor>().unwrap().0 = written[5];
+        let copy = app
+            .world_mut()
+            .entity_mut(node)
+            .clone_and_spawn_with_opt_out(|builder| {
+                builder.deny::<ChildOf>();
+            });
+        app.world_mut().entity_mut(root).remove::<FadeOut>();
+        app.update();
+        assert_eq!(colours(&app, node), written, "the node's writes");
+        assert_eq!(colours(&app, copy), written, "the copy's, as the node's");
     }
 }

@@ -104,7 +104,7 @@ pub(super) fn step_stepper(
 #[derive(Debug, Default)]
 pub(crate) struct AtItsEnd;
 
-hold::holder!(AtItsEnd, InteractionDisabled);
+hold::holder!(AtItsEnd, InteractionDisabled, kit);
 
 /// Locks each stepper's key at its end of the range, and lets go of
 /// every other: a key is held exactly while it is a key of the stepper

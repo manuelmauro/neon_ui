@@ -95,7 +95,7 @@ pub struct Dropdown {
 #[derive(Debug, Default)]
 pub(crate) struct LockedDropdown;
 
-hold::holder!(LockedDropdown, InteractionDisabled);
+hold::holder!(LockedDropdown, InteractionDisabled, kit);
 
 /// Locks each new or changed dropdown that is `disabled`, and lets go of
 /// each that no longer is.

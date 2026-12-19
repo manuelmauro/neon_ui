@@ -80,7 +80,7 @@ pub(super) fn choose(
 #[derive(Debug, Default)]
 pub(crate) struct OfALockedChoice;
 
-hold::holder!(OfALockedChoice, InteractionDisabled);
+hold::holder!(OfALockedChoice, InteractionDisabled, kit);
 
 /// Checks the chosen option of every new or changed choice.
 pub(super) fn check_choices(

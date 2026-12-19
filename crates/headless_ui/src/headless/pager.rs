@@ -87,7 +87,7 @@ fn turn(entity: Entity, step: PagerStep, pagers: &mut Query<&mut Pager>, command
 #[derive(Debug, Default)]
 pub(crate) struct NowhereToTurn;
 
-hold::holder!(NowhereToTurn, InteractionDisabled);
+hold::holder!(NowhereToTurn, InteractionDisabled, kit);
 
 /// Locks each pager's step that has nowhere to turn, and lets go of
 /// every other: a step is held exactly while the pager it turns (the

@@ -365,7 +365,7 @@ struct Parked;
 #[derive(Debug, Default)]
 struct OnParkedPage;
 
-hold::holder!(OnParkedPage, (Keys, HiddenFlag));
+hold::holder!(OnParkedPage, (Keys, HiddenFlag), kit);
 
 pub(super) fn plugin(app: &mut App) {
     hold::watch::<OnParkedPage>(app);

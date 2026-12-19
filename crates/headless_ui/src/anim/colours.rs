@@ -1,22 +1,38 @@
 //! What a fade holds back of a node's colours: each colour the node draws,
 //! as it would be without the fade, so that the fade dims it from there
-//! and puts it back as it was.
+//! and puts it back as it was. A thing held by the rule of [`crate::hold`],
+//! as all a fade holds: a node's record of it is its [`ColourTracks`].
 
 use bevy::{
-    ecs::{component::Mutable, query::QueryData},
+    ecs::{
+        change_detection::Tick,
+        component::Mutable,
+        query::{QueryData, QueryState},
+    },
     prelude::*,
     text::{StrikethroughColor, TextCursorStyle, UnderlineColor},
 };
 
-use crate::redraw::{ImageRedraw, ImageRedrawItem};
+use crate::{
+    hold::{Gone, Held, Kind, Record, Thing},
+    redraw::{ImageRedraw, ImageRedrawItem},
+};
 
 /// Each colour a node under a fade draws, as it would be without the fade,
-/// and how much of its alpha the fades left it when they last painted it.
-#[derive(Debug)]
-pub(super) struct ColourTracks {
+/// and how much of its alpha the fades left it when they last painted it:
+/// a node's record of its colours, held by a fade ([`Faded`](super::Faded)).
+/// The fade paints the node itself, and sees others' writes as it does.
+#[derive(Clone, Debug)]
+pub(crate) struct ColourTracks {
     /// How much of their alpha the fades left the colours when they last
     /// painted them.
     left: f32,
+    /// The tick the fade last painted the colours at: a colour written
+    /// since, of a component that is a colour and nothing else, is
+    /// someone else's ([`Shape::Colour`]). For a copy, the tick the clone
+    /// wrote it at, which wrote the copy's colours as the fade left the
+    /// node's.
+    ours: Tick,
     /// Each colour the node draws, sorted by component, in the order of
     /// [`Painted`], then by place in the component.
     tracks: Vec<Track>,
@@ -25,24 +41,19 @@ pub(super) struct ColourTracks {
     spare: Vec<Track>,
 }
 
-impl Default for ColourTracks {
-    fn default() -> Self {
-        ColourTracks {
-            left: 1.0,
-            tracks: Vec::new(),
-            spare: Vec::new(),
-        }
-    }
-}
-
 impl ColourTracks {
     /// Dims each of the node's colours to `left` of its alpha as it would
-    /// be without the fade.
+    /// be without the fade, at the tick `now`.
     #[inline]
-    pub(super) fn fade(&mut self, left: f32, node: &mut PaintedItem) {
+    pub(super) fn fade(&mut self, left: f32, node: &mut PaintedItem, now: Tick) {
         let mut listed = std::mem::take(&mut self.spare);
         listed.clear();
-        let mut brush = Brush::new(Stroke::Fade(left), self.left, &self.tracks, &mut listed);
+        let mut brush = Brush::new(
+            Stroke::Fade(left),
+            (self.left, self.ours, now),
+            &self.tracks,
+            &mut listed,
+        );
         node.paint(&mut brush);
         match brush.kept() {
             Some(kept) => {
@@ -52,6 +63,7 @@ impl ColourTracks {
             None => self.spare = std::mem::replace(&mut self.tracks, listed),
         }
         self.left = left;
+        self.ours = now;
     }
 
     /// Sees the fade's own dimming through in `outline`, a write to the
@@ -73,16 +85,159 @@ impl ColourTracks {
     }
 
     /// Puts each of the node's colours back as it would be without the
-    /// fade, but for those written since the fade last painted them.
-    pub(super) fn put_back(&self, node: &mut PaintedItem) {
+    /// fade, at the tick `now`, but for those written since the fade last
+    /// painted them.
+    fn put_back_now(&self, node: &mut PaintedItem, now: Tick) {
         let mut unlisted = Vec::new();
-        let mut brush = Brush::new(Stroke::PutBack, self.left, &self.tracks, &mut unlisted);
+        let mut brush = Brush::new(
+            Stroke::PutBack,
+            (self.left, self.ours, now),
+            &self.tracks,
+            &mut unlisted,
+        );
         node.paint(&mut brush);
     }
 }
 
-/// The number of the outline among the components [`Painted`] goes over.
+/// The colours of every node, to put them back from a command
+/// ([`ColourTracks::put_back`]), where no system's query reaches them;
+/// and a ring's outline held at the ring, which they are put back through.
+#[derive(Resource)]
+struct Painting(QueryState<(Painted, Option<&'static mut Held<Outline>>)>);
+
+impl FromWorld for Painting {
+    fn from_world(world: &mut World) -> Self {
+        Painting(QueryState::new(world))
+    }
+}
+
+impl Thing for ColourTracks {
+    type Kind = Self;
+}
+
+/// The fade paints a node it holds itself, and sees there what others
+/// wrote ([`super::fade`]): a node is held as it is painted, and nothing
+/// watches it but the fade.
+impl Kind for ColourTracks {
+    fn watch(app: &mut App) {
+        app.init_resource::<Painting>();
+    }
+
+    /// No colour yet: the fade lists them as it first paints the node.
+    fn record(world: &World, _node: Entity) -> Self {
+        ColourTracks {
+            left: 1.0,
+            ours: world.read_change_tick(),
+            tracks: Vec::new(),
+            spare: Vec::new(),
+        }
+    }
+
+    fn hold(_node: &mut EntityWorldMut) -> Result<(), Gone> {
+        Ok(())
+    }
+
+    /// Puts the colours back as the last fade lets go, as
+    /// [`super::fade`] paints them: a ring's through its hold, which sees
+    /// the ring's write made since, and takes the colours put back for
+    /// the kit's own.
+    fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone> {
+        let entity = node.id();
+        node.world_scope(|world| {
+            let now = world.change_tick();
+            world.resource_scope(|world, mut painting: Mut<Painting>| {
+                let Ok((mut painted, ring)) = painting.0.get_mut(world, entity) else {
+                    return;
+                };
+                let Some(mut ring) = ring else {
+                    self.put_back_now(&mut painted, now);
+                    return;
+                };
+                // No one reads a record's change: only the outline's is marked.
+                ring.bypass_change_detection().write_over(
+                    &mut painted,
+                    PaintedItem::outline,
+                    |painted, written| {
+                        if let Some(written) = written {
+                            self.see_through(written);
+                        }
+                        self.put_back_now(painted, now);
+                    },
+                );
+            });
+        });
+        Ok(())
+    }
+
+    fn hold_again(_node: &mut EntityWorldMut) -> Result<(), Gone> {
+        Ok(())
+    }
+
+    /// A colour written since the fade last painted it, of a component
+    /// that is a colour and nothing else, is someone else's, which the
+    /// copy has as the node does: the fade lists it anew as it finds it.
+    /// Every other is told by its value ([`Shape`]).
+    fn look(node: &mut EntityWorldMut) {
+        let now = node.world().read_change_tick();
+        let Some(ours) = node
+            .get::<Record<Self>>()
+            .and_then(Record::held)
+            .map(|held| held.ours)
+        else {
+            return;
+        };
+        let changed = |component: u8| match component {
+            BACKGROUND => changed_since::<BackgroundColor>(node, ours, now),
+            OUTER => changed_since::<OuterColor>(node, ours, now),
+            TEXT => changed_since::<TextColor>(node, ours, now),
+            TEXT_BACKGROUND => changed_since::<TextBackgroundColor>(node, ours, now),
+            STRIKETHROUGH => changed_since::<StrikethroughColor>(node, ours, now),
+            UNDERLINE => changed_since::<UnderlineColor>(node, ours, now),
+            _ => false,
+        };
+        let written: Vec<u8> = COLOURS.into_iter().filter(|&c| changed(c)).collect();
+        if written.is_empty() {
+            return;
+        }
+        if let Some(mut record) = node.get_mut::<Record<Self>>()
+            && let Some(held) = record.held_mut()
+        {
+            held.tracks.retain(|t| !written.contains(&t.component));
+        }
+    }
+
+    /// The clone wrote the copy's colours as the fade left the node's, at
+    /// `landed`: as the fade's own. A component it left out, the node's
+    /// own, is told by its value.
+    fn came_with(copy: &mut Self, _world: &World, _node: Entity, landed: Tick) -> bool {
+        copy.ours = landed;
+        true
+    }
+}
+
+/// Whether `node`'s `T` was written since `ours`, at `now`.
+fn changed_since<T: Component>(node: &EntityWorldMut, ours: Tick, now: Tick) -> bool {
+    node.get_ref::<T>()
+        .is_some_and(|found| found.last_changed().is_newer_than(ours, now))
+}
+
+/// The numbers of the components [`Painted`] goes over that are a colour
+/// and nothing else ([`Shape::Colour`]), and of the outline.
+const BACKGROUND: u8 = 1;
+const OUTER: u8 = 2;
 const OUTLINE: u8 = 4;
+const TEXT: u8 = 9;
+const TEXT_BACKGROUND: u8 = 11;
+const STRIKETHROUGH: u8 = 12;
+const UNDERLINE: u8 = 13;
+const COLOURS: [u8; 6] = [
+    BACKGROUND,
+    OUTER,
+    TEXT,
+    TEXT_BACKGROUND,
+    STRIKETHROUGH,
+    UNDERLINE,
+];
 
 /// A colour being faded: what it would be without the fade. Each colour
 /// is tracked on its own, so a write to one leaves the others as the fade
@@ -157,6 +312,10 @@ struct Brush<'a> {
     /// How much of their alpha the fades left the colours when they last
     /// painted the node.
     was: f32,
+    /// The tick they last painted it at.
+    ours: Tick,
+    /// The tick it is painted at.
+    now: Tick,
     /// The node's colours as the fade last found them, sorted by
     /// component and place.
     found: &'a [Track],
@@ -179,7 +338,14 @@ struct Brush<'a> {
 }
 
 impl<'a> Brush<'a> {
-    fn new(stroke: Stroke, was: f32, found: &'a [Track], listed: &'a mut Vec<Track>) -> Self {
+    /// A brush of `stroke` for colours last painted at `was` of their
+    /// alpha, at the tick `ours`, painting at the tick `now`.
+    fn new(
+        stroke: Stroke,
+        (was, ours, now): (f32, Tick, Tick),
+        found: &'a [Track],
+        listed: &'a mut Vec<Track>,
+    ) -> Self {
         debug_assert!(
             found.is_sorted_by_key(|t| (t.component, t.slot)),
             "tracks out of order: {found:?}"
@@ -187,6 +353,8 @@ impl<'a> Brush<'a> {
         Brush {
             stroke,
             was,
+            ours,
+            now,
             found,
             keep: true,
             listed,
@@ -325,13 +493,13 @@ trait Canvas {
 
 /// A component is written past change detection, and marked as changed
 /// only if a colour is, so that a fade that has finished writes nothing.
-/// That also leaves the fade's own writes out of what it finds marked
-/// the next time it runs: Bevy counts as changed what was marked after a
-/// system last ran.
+/// One marked since the fade last painted it is someone else's: the
+/// fade's own marks are made at that tick.
 impl<T: Colours> Canvas for Mut<'_, T> {
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) -> bool {
-        brush.written = T::SHAPE == Shape::Colour && self.is_changed();
+        brush.written =
+            T::SHAPE == Shape::Colour && self.last_changed().is_newer_than(brush.ours, brush.now);
         brush.moves = T::SHAPE == Shape::Moving;
         let mut changed = false;
         self.bypass_change_detection()
@@ -361,7 +529,7 @@ impl Canvas for ImageRedrawItem<'_, '_> {
 /// and put back, like every other.
 #[derive(QueryData)]
 #[query_data(mutable)]
-pub(super) struct Painted {
+pub(crate) struct Painted {
     background: Option<&'static mut BackgroundColor>,
     outer: Option<&'static mut OuterColor>,
     border: Option<&'static mut BorderColor>,
@@ -389,7 +557,9 @@ impl PaintedItem<'_, '_> {
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) {
         brush.component(self.background.as_mut());
+        debug_assert_eq!(brush.component, BACKGROUND, "the background's number");
         brush.component(self.outer.as_mut());
+        debug_assert_eq!(brush.component, OUTER, "the outer colour's number");
         brush.component(self.border.as_mut());
         brush.component(self.outline.as_mut());
         debug_assert_eq!(brush.component, OUTLINE, "the outline's number");
@@ -398,6 +568,7 @@ impl PaintedItem<'_, '_> {
         brush.component(self.shadow.as_mut());
         brush.component(self.image.as_mut());
         brush.component(self.text.as_mut());
+        debug_assert_eq!(brush.component, TEXT, "the text's number");
         brush.component(self.text_shadow.as_mut());
         if brush.component(self.text_background.as_mut()) {
             // Bevy 0.20 draws a text again for a change to its
@@ -410,8 +581,11 @@ impl PaintedItem<'_, '_> {
                 text.set_changed();
             }
         }
+        debug_assert_eq!(brush.component, TEXT_BACKGROUND, "its number");
         brush.component(self.strikethrough.as_mut());
+        debug_assert_eq!(brush.component, STRIKETHROUGH, "its number");
         brush.component(self.underline.as_mut());
+        debug_assert_eq!(brush.component, UNDERLINE, "its number");
         brush.component(self.cursor.as_mut());
         brush.component(self.inline_image.as_mut());
     }

@@ -215,12 +215,14 @@ pub(crate) fn update_visual_states(
 /// Whether a widget looks disabled: locked, unless only a scroll holds
 /// it locked (`scroll`, [`HeldByScroll`]'s id), which it does only to
 /// refuse the release: then only if it would be locked without the hold.
+/// A lock not held yet is the game's own.
 fn looks_disabled(
     locked: bool,
     held: Option<&Held<InteractionDisabled>>,
     scroll: bevy::ecs::component::ComponentId,
 ) -> bool {
-    held.map_or(locked, |held| held.has_without(scroll))
+    held.and_then(|held| held.has_without(scroll))
+        .unwrap_or(locked)
 }
 
 /// An interactive widget that looks disabled: its cursor is held at "not
@@ -228,7 +230,7 @@ fn looks_disabled(
 #[derive(Debug, Default)]
 pub(crate) struct LooksDisabled;
 
-hold::holder!(LooksDisabled, EntityCursor);
+hold::holder!(LooksDisabled, EntityCursor, kit);
 
 /// The cursor on a widget: "not allowed" while it looks disabled.
 impl Holdable for EntityCursor {
