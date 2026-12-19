@@ -17,9 +17,16 @@
 //! the mark, a fade over the node, a carousel page off the keys, holds it
 //! set, and the node is met only once none does.
 
-use crate::hold::{self, Gone, Kind, Record, Thing};
+use crate::hold::{self, Copy, Gone, Kind, Record, Thing};
 use crate::schedule::UiPhase;
-use bevy::{a11y::AccessibilityNode, ecs::change_detection::Tick, prelude::*};
+use bevy::{
+    a11y::AccessibilityNode,
+    ecs::{
+        component::{ComponentCloneBehavior, Immutable, StorageType},
+        entity::{ComponentCloneCtx, EntityHashMap, EntityMapper, SourceComponent},
+    },
+    prelude::*,
+};
 
 /// A node screen readers skip while it is marked: one that only
 /// decorates, a printed pattern or an ornament, or one the game keeps
@@ -104,7 +111,9 @@ type HeldHidden = Record<HiddenFlag>;
 
 impl Kind for HiddenFlag {
     fn watch(app: &mut App) {
-        app.add_observer(hide_new_node)
+        app.init_resource::<Landing>()
+            .add_observer(hide_new_node)
+            .add_observer(unstand)
             .add_systems(PostUpdate, hide_again.in_set(UiPhase::AfterLayout));
     }
 
@@ -115,40 +124,58 @@ impl Kind for HiddenFlag {
         HiddenFlag { without }
     }
 
-    /// A write in place, which runs no one's code.
+    /// A write in place, which runs no one's code; and the flag's
+    /// stand-in put on beside the accessibility node ([`OwnFlag`]).
     fn hold(node: &mut EntityWorldMut) -> Result<(), Gone> {
         if let Some(mut a11y) = node.get_mut::<AccessibilityNode>() {
             hide(&mut a11y);
         }
-        Ok(())
+        stand_for_flag(node)
     }
 
     /// What was written meanwhile, in place or by a new accessibility
     /// node, is a change, which [`hide_again`] sees before Bevy builds
-    /// the tree next: nothing to do here.
-    fn hold_again(_node: &mut EntityWorldMut) -> Result<(), Gone> {
-        Ok(())
+    /// the tree next: only the flag's stand-in, which a move takes with
+    /// the record, is put back ([`OwnFlag`]).
+    fn hold_again(node: &mut EntityWorldMut) -> Result<(), Gone> {
+        stand_for_flag(node)
     }
 
     /// The flag came with the copy's accessibility node, if the clone
-    /// wrote one. A node shown was shown by someone else: on the node,
-    /// unseen by [`hide_again`] yet, or on the copy, by a game's observer
-    /// as it landed. Only the kit hides it, so that is exact, and the
-    /// node needs no look as it is copied.
-    fn came_with(copy: &mut Self, world: &World, node: Entity, landed: Tick) -> bool {
-        let Some(a11y) = world
+    /// wrote one: the hold leaves the node on, so the clone's filter sees
+    /// it as on the node as the game set it. A node shown was shown by
+    /// someone else: on the node, unseen by [`hide_again`] yet, or on the
+    /// copy, by a game's observer as it landed. Only the kit hides it, so
+    /// that is exact, and the node needs no look as it is copied. With no
+    /// accessibility node written, the node keeps its own flag.
+    fn copied(copy: Copy<Self>, world: &World, node: Entity) -> Option<Self> {
+        let Copy {
+            mut of,
+            before,
+            held,
+            landed,
+            ..
+        } = copy;
+        match world
             .entity(node)
             .get_ref::<AccessibilityNode>()
             .filter(|a11y| a11y.last_changed() == landed)
-        else {
-            return false;
-        };
-        copy.see_shown(!a11y.is_hidden());
-        true
+        {
+            Some(a11y) => {
+                of.see_shown(!a11y.is_hidden());
+                Some(of)
+            }
+            None => held.then_some(before),
+        }
     }
 
-    /// A write in place, which runs no one's code.
+    /// A write in place, which runs no one's code; and the flag's
+    /// stand-in taken off ([`OwnFlag`]).
     fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone> {
+        if node.contains::<OwnFlag>() {
+            node.remove::<OwnFlag>();
+            hold::there(node)?;
+        }
         if !self.without
             && let Some(mut a11y) = node.get_mut::<AccessibilityNode>()
             && a11y.is_hidden()
@@ -171,17 +198,113 @@ fn hide(a11y: &mut Mut<AccessibilityNode>) -> bool {
 
 /// Hides an accessibility node put on a held node, the one Bevy gives it
 /// or a new one the game gives it, as it is put there, recording whether
-/// it came hidden.
+/// it came hidden, and puts the flag's stand-in on beside it ([`OwnFlag`]).
+/// One a clone that keeps what the node has put there comes with the flag
+/// the copied node had as the game set it ([`Landing`]).
 fn hide_new_node(
     insert: On<Insert<AccessibilityNode>>,
-    mut nodes: Query<(&mut HeldHidden, &mut AccessibilityNode)>,
+    mut nodes: Query<(&mut HeldHidden, &mut AccessibilityNode, Has<OwnFlag>)>,
+    mut landing: ResMut<Landing>,
+    mut commands: Commands,
 ) {
-    if let Ok((mut record, mut a11y)) = nodes.get_mut(insert.entity)
-        && let Some(held) = record.held_mut()
-    {
-        held.without = hide(&mut a11y);
+    let entity = insert.entity;
+    let Ok((mut record, mut a11y, stands)) = nodes.get_mut(entity) else {
+        return;
+    };
+    let Some(held) = record.held_mut() else {
+        return;
+    };
+    let came_hidden = hide(&mut a11y);
+    held.without = landing.0.remove(&entity).unwrap_or(came_hidden);
+    if !stands {
+        commands.queue(move |world: &mut World| {
+            if let Ok(mut node) = world.get_entity_mut(entity) {
+                let _gone = stand_for_flag(&mut node);
+            }
+        });
     }
 }
+
+/// Takes the flag's stand-in ([`OwnFlag`]) off a node whose accessibility
+/// node is taken off, at the command flush after, unless it has another.
+fn unstand(
+    remove: On<Remove<AccessibilityNode>>,
+    stands: Query<(), With<OwnFlag>>,
+    mut commands: Commands,
+) {
+    let entity = remove.entity;
+    if stands.contains(entity) {
+        commands.queue(move |world: &mut World| {
+            if let Ok(mut node) = world.get_entity_mut(entity)
+                && !node.contains::<AccessibilityNode>()
+            {
+                node.remove::<OwnFlag>();
+            }
+        });
+    }
+}
+
+/// A held node's stand-in, to Bevy's entity cloning, for its hidden flag
+/// as the game set it: on the node while a record holds it and it has an
+/// accessibility node, and never without one. A clone that keeps what the
+/// node it lands on has (Bevy's `InsertMode::Keep`) writes neither a
+/// record nor an accessibility node over one that has them; onto a held
+/// node with no accessibility node it writes the copied node's, as the
+/// hold shows it, hidden, and leaves the node's own record, which would
+/// record it as it comes. Bevy gives a clone behaviour no insert mode
+/// (`ComponentCloneCtx`): the stand-in, which the clone skips onto a node
+/// that has an accessibility node, is copied exactly when that is
+/// written, and sets aside for it the copied node's flag as the game set
+/// it ([`Landing`]). It writes nothing of itself ([`own_flag_copied`]).
+#[derive(Debug)]
+pub(crate) struct OwnFlag;
+
+impl Component for OwnFlag {
+    const STORAGE_TYPE: StorageType = StorageType::SparseSet;
+    type Mutability = Immutable;
+
+    fn clone_behavior() -> ComponentCloneBehavior {
+        ComponentCloneBehavior::Custom(own_flag_copied)
+    }
+}
+
+/// Puts the flag's stand-in ([`OwnFlag`]) on `node`, if a record holds it
+/// and it has an accessibility node.
+fn stand_for_flag(node: &mut EntityWorldMut) -> Result<(), Gone> {
+    if node.contains::<OwnFlag>()
+        || !node.contains::<AccessibilityNode>()
+        || !node.get::<HeldHidden>().is_some_and(|r| r.held().is_some())
+    {
+        return Ok(());
+    }
+    node.insert(OwnFlag);
+    hold::there(node)
+}
+
+/// How Bevy's entity cloning copies the flag's stand-in ([`OwnFlag`]): it
+/// writes none, and, onto a held node whose record the clone left alone,
+/// sets aside the copied node's flag as the game set it for the
+/// accessibility node the clone writes there ([`hide_new_node`]), until
+/// the command flush the clone makes.
+fn own_flag_copied(_own: &SourceComponent, ctx: &mut ComponentCloneCtx) {
+    let (node, copy) = (ctx.source(), ctx.target());
+    ctx.queue_deferred(move |world: &mut World, _: &mut dyn EntityMapper| {
+        let Some(game) = hold::stand_in_copied::<HiddenFlag>(world, node, copy) else {
+            return;
+        };
+        world.resource_mut::<Landing>().0.insert(copy, game.without);
+        world.commands().queue(move |world: &mut World| {
+            world.resource_mut::<Landing>().0.remove(&copy);
+        });
+    });
+}
+
+/// The hidden flag of the node a clone copies, as the game set it, by the
+/// held node it lands on, whose record the clone left alone, for the
+/// accessibility node it writes there, from when the clone reads it until
+/// it writes ([`own_flag_copied`]).
+#[derive(Resource, Default)]
+struct Landing(EntityHashMap<bool>);
 
 /// Hides again each held node that someone showed to screen readers,
 /// before Bevy builds the accessibility tree, recording that it would be
@@ -811,5 +934,118 @@ mod tests {
             .remove::<HiddenFromScreenReaders>();
         app.update();
         assert!(!hidden(&app, shown), "its own, shown, once unmarked");
+    }
+
+    /// A node the game shows to screen readers, held hidden, copied over
+    /// another by a clone that leaves the accessibility node out (a deny)
+    /// or keeps what the other has (Bevy's `InsertMode::Keep`), leaves the
+    /// other its own, shown or hidden, or none, once every holder lets go
+    /// of it; and onto one with none, the clone keeping, gives it the
+    /// node's as the game set it, shown, whether a holder of the other's
+    /// holds it or none does. Copied with neither, it gives it the node's,
+    /// shown.
+    ///
+    /// Wrong answers: the node's flag put on the other's own (ruled out by
+    /// the hidden one hidden after a deny or a keep); and the flag as the
+    /// held node shows it, hidden, taken for the game's, as an
+    /// accessibility node put on a held node is recorded as it comes
+    /// (ruled out by one with none, held, then let go of, shown after a
+    /// keep).
+    #[test]
+    fn a_copy_has_the_flag_the_clone_was_told_to_copy_as_the_game_set_it() {
+        use bevy::ecs::{bundle::InsertMode, entity::EntityCloner};
+        let shut = || {
+            let mut node = button();
+            node.set_hidden();
+            node
+        };
+        // What the other has of its own: none, shown, hidden.
+        let owns: [Option<fn() -> AccessibilityNode>; 3] = [None, Some(button), Some(shut)];
+        for how in ["deny", "keep", "replace"] {
+            for held in [false, true] {
+                for (which, own) in owns.iter().enumerate() {
+                    let mut app = layout_app(400, 800, HeadlessUiPlugin);
+                    let node = app.world_mut().spawn((Node::default(), button())).id();
+                    holding(&mut app, node, 0, true);
+                    let other = app.world_mut().spawn(Node::default()).id();
+                    if let Some(own) = own {
+                        app.world_mut().entity_mut(other).insert(own());
+                    }
+                    if held {
+                        holding(&mut app, other, 1, true);
+                    }
+                    app.update();
+                    let mut cloner = EntityCloner::build_opt_out(app.world_mut());
+                    match how {
+                        "deny" => {
+                            cloner.deny::<AccessibilityNode>();
+                        }
+                        "keep" => {
+                            cloner.insert_mode(InsertMode::Keep);
+                        }
+                        _ => {}
+                    }
+                    cloner.clone_entity(node, other);
+                    app.world_mut().flush();
+                    app.update();
+                    if held {
+                        holding(&mut app, other, 1, false);
+                        app.update();
+                    }
+                    let at = format!("{how} held {held} own {which}");
+                    let has = app.world().get::<AccessibilityNode>(other);
+                    match (how, which) {
+                        ("deny", 0) => assert!(has.is_none(), "{at}: none"),
+                        ("replace", _) | ("keep", 0) | (_, 1) => {
+                            assert!(!hidden(&app, other), "{at}: shown");
+                        }
+                        _ => assert!(hidden(&app, other), "{at}: its own, hidden"),
+                    }
+                }
+            }
+        }
+    }
+
+    /// A marked node the game shows to screen readers, copied by an
+    /// opt-in clone that allows the mark and the accessibility node, has
+    /// a copy hidden while marked and shown once unmarked, as the game had
+    /// the node; one that allows only the mark, copied over a node the
+    /// game hid, leaves that node its own, hidden once unmarked.
+    ///
+    /// Wrong answers: the flag as the marked node shows it, hidden, taken
+    /// for the game's (ruled out by the copy shown once unmarked); and the
+    /// marked node's flag put on the other's own, which the clone wasn't
+    /// told to copy (ruled out by it hidden once unmarked).
+    #[test]
+    fn a_mark_copied_by_an_allow_is_as_the_game_had_it() {
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        let marked = app
+            .world_mut()
+            .spawn((Node::default(), button(), HiddenFromScreenReaders))
+            .id();
+        let mut shut = button();
+        shut.set_hidden();
+        let other = app.world_mut().spawn((Node::default(), shut)).id();
+        app.update();
+        let copy = app
+            .world_mut()
+            .entity_mut(marked)
+            .clone_and_spawn_with_opt_in(|builder| {
+                builder.allow::<(HiddenFromScreenReaders, AccessibilityNode)>();
+            });
+        bevy::ecs::entity::EntityCloner::build_opt_in(app.world_mut())
+            .allow::<HiddenFromScreenReaders>()
+            .clone_entity(marked, other);
+        app.world_mut().flush();
+        app.update();
+        assert!(hidden(&app, copy) && hidden(&app, other), "hidden marked");
+        for entity in [copy, other] {
+            app.world_mut()
+                .entity_mut(entity)
+                .remove::<HiddenFromScreenReaders>();
+        }
+        app.update();
+        assert!(!hidden(&app, copy), "the copy shown once unmarked");
+        assert!(hidden(&app, other), "the other's own, hidden");
     }
 }
