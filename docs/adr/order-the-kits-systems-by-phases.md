@@ -143,8 +143,8 @@ fit:
   first drag must start from a forgotten state (#53). Focus on a node
   moved under a fade, or onto a page off the keys, late in the previous
   frame must be let go before Enter
-  reaches it (#41, #47). A control put in a scroll is set to activate
-  on a tap by observers as it comes there, not by a system (see
+  reaches it (#41, #47). A control put in a drag area is set to
+  activate on a tap by observers as it comes there, not by a system (see
   `hold-back-what-others-write`). A game's write to the cursor of a
   widget that looks disabled must be held back before picking copies
   the cursor to the window in

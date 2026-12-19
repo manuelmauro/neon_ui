@@ -183,9 +183,13 @@ Rejected:
   dispatches keys in no order against picking). Making it exact takes
   Bevy's widgets reading the button.
 - A control held off doesn't activate on its lift. One given
-  `ActivateOnPress` activates as the finger lands, before any area can
-  hold it; inside a scroll the kit turns those into tap controls, inside
-  a swipe it doesn't.
+  `ActivateOnPress` would activate as the finger lands, before any area
+  can hold it, so inside any drag area (a scroll, a swipe, a carousel's)
+  the kit holds it to a tap, for as long as it is there
+  (`grip::TapsInDragArea`, in `hold-back-what-others-write`), with the
+  rescue of a tap picking misses (`activate_missed_taps`). Both are the
+  grip's, in the plugin every drag area brings, so a swipe area under
+  the headless widgets alone holds its press controls to a tap too.
 - The hold is `HeldByDragArea`, one stateless holder of
   `InteractionDisabled` (see `hold-back-what-others-write`), counted once
   per node however many areas claim it. The claims live in the grips; an

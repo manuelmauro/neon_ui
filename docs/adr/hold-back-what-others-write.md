@@ -212,7 +212,7 @@ It holds by construction:
     kit's rules a copy is a node spawned as the game set it, and each
     holds it where it finds it so, as it would a node spawned there, at
     its next run: at the clone's flush for the rules observers run (a
-    `ChildOf` or `PopupOf` inserted, a lock, a fade, a scroll's taps, a
+    `ChildOf` or `PopupOf` inserted, a lock, a fade, a drag area's taps, a
     page parked), at the next `UiPhase::Parts` for a part's lock, at the
     next `VisualStates` for a dropdown's. A copied holder would hold the
     copy where no rule gave it; most rules let go of such a stray at
@@ -297,7 +297,7 @@ after the node comes so (below):
 | `dropdown::LockedDropdown` | `InteractionDisabled` | the `Dropdown`'s `disabled` is set; a neon dropdown keeps its own in step both ways |
 | `interaction::LooksDisabled` | `EntityCursor`, at "not allowed" | the widget is interactive and looks disabled: locked, unless only the kit's refusals lock it (a drag area's hold, another button's), and then only while it would be locked without them (`looks_disabled`, which the look uses too) |
 | `focus::Ringed` | `Outline`, at the ring | the indicator's ring shows |
-| `scroll::TapsInScroll` | `ActivateOnPress`, off; `TapToActivate`, on | the control is inside a scroll (under one by `ChildOf`) and has `ActivateOnPress`, or would without the hold |
+| `grip::TapsInDragArea` | `ActivateOnPress`, off; `TapToActivate`, on | the control is inside a drag area, a `Scroll` or a `PageSwipe` (under one by `ChildOf`), and has `ActivateOnPress`, or would without the hold |
 | `anim::Faded` | `Pickable`, at `IGNORE`; the keys; the hidden flag; the colours, dimmed | the node is under a fade |
 | `carousel::OnParkedPage` | the keys; the hidden flag | the node, or anything it is under, is a page off the keys (`Parked`) |
 | `a11y::HiddenFromScreenReaders` (public) | the hidden flag | it is on the node |
@@ -333,10 +333,10 @@ How each is kept to its rule:
   control no area on its path claims. A holder kind with
   several claimants per node is kept this way, by a sweep over the
   claimants, not by any one of them.
-- **A scroll's taps** follow `tap_where_scrolled`, which applies the
+- **A drag area's taps** follow `tap_in_drag_areas`, which applies the
   rule to a subtree whenever a control is given `ActivateOnPress`, a
-  node is given a parent or made a root, or a `Scroll` is put on or
-  taken off, at the next command flush, and walks only while some
+  node is given a parent or made a root, or a `Scroll` or a `PageSwipe`
+  is put on or taken off, at the next command flush, and walks only while some
   control would activate on press. These are observers, not systems.
 - **A carousel** holds the keys off every node on every page but the one
   with the keys, the page included, which covers whatever comes there
