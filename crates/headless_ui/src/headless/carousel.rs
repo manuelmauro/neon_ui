@@ -334,14 +334,14 @@ pub struct CarouselFocus;
 
 /// Over a page of a [`Carousel`]: takes the page's taps while it slides
 /// in or out, not committed, and lets drags go on to the swipe. The
-/// carousel spawns one in each page that has none, as its child, in
-/// [`UiPhase::Structure`], before the page is laid out (so a page copied
-/// whole keeps the one copied with it), on the pointer (with a
+/// carousel gives each page one, as its child, on the pointer (with a
 /// [`Pickable`], so it takes taps where picking needs one), and hides it
 /// over the committed page, which lets the taps through. It never writes
 /// the shield's `Pickable` again, so that a
 /// [`FadeOut`](crate::anim::FadeOut) around the carousel holds it off the
-/// pointer with nothing to fight.
+/// pointer with nothing to fight. A page is given its shield in
+/// [`UiPhase::Structure`], before it is laid out or picked, so that a
+/// page copied whole keeps the one copied with it.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct CarouselShield;
