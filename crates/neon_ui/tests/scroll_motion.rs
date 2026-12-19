@@ -169,7 +169,7 @@ fn trace(
                     button: PointerButton::Primary,
                     hit: hit(),
                 };
-                ui_testkit::lifted(app);
+                ui_testkit::lifted(app, bevy::picking::pointer::PointerId::Touch(1));
                 app.world_mut().trigger(release.clone());
                 app.world_mut().write_message(release);
                 record(app, "release".to_owned(), &mut rows);

@@ -8,8 +8,7 @@ use bevy::{
         tab_navigation::{TabGroup, TabIndex},
     },
     picking::{
-        backend::HitData,
-        events::{Pointer, PointerDrag, PointerDragEnd, PointerState},
+        events::{Pointer, PointerDrag, PointerDragEnd},
         pointer::{PointerButton, PointerId},
     },
     prelude::*,
@@ -23,7 +22,7 @@ use neon_ui::{
     },
     overscroll::{Edge, Overscroll},
 };
-use ui_testkit::{cancel, end_drag, frames, headless_app, pointer};
+use ui_testkit::{cancel, end_drag, frames, headless_app, lifted, pointer_of, pressing};
 
 /// The carousel's width in the tests, in dp.
 const WIDTH: f32 = 400.0;
@@ -648,16 +647,14 @@ fn an_inner_carousel_keeps_its_swipes() {
 
 /// Touch `id`.
 fn touch(id: u64) -> Pointer {
-    let mut pointer = pointer();
-    pointer.id = PointerId::Touch(id);
-    pointer
+    pointer_of(PointerId::Touch(id))
 }
 
 /// Moves touch `id` on `on` by `dx` dp, in moves of 4 dp a frame.
 fn slide_with(app: &mut App, id: u64, on: Entity, dx: f32) {
     let moves = (dx.abs() / 4.0).round().max(1.0) as usize;
     for _ in 0..moves {
-        touching(app, id, on);
+        down(app, id, on);
         app.world_mut().trigger(PointerDrag {
             entity: on,
             pointer: touch(id),
@@ -684,34 +681,13 @@ fn lift_with(app: &mut App, id: u64, on: Entity) {
 
 /// Picking has touch `id` down on `on`, as from its press to its lift.
 fn down(app: &mut App, id: u64, on: Entity) {
-    let location = touch(id).location().clone();
-    let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
-    app.world_mut()
-        .resource_mut::<PointerState>()
-        .get_mut(PointerId::Touch(id), PointerButton::Primary)
-        .pressing
-        .insert(on, (location, bevy::platform::time::Instant::now(), hit));
-}
-
-/// Picking has touch `id` down, as it has for any drag: on `on`, unless
-/// it is down on something already.
-fn touching(app: &mut App, id: u64, on: Entity) {
-    let pressing = app
-        .world()
-        .resource::<PointerState>()
-        .get(PointerId::Touch(id), PointerButton::Primary)
-        .is_some_and(|buttons| !buttons.pressing.is_empty());
-    if !pressing {
-        down(app, id, on);
-    }
+    pressing(app, PointerId::Touch(id), PointerButton::Primary, on);
 }
 
 /// Picking no longer has touch `id` down: as it has once it sends the
 /// touch's drag end or cancel.
 fn up(app: &mut App, id: u64) {
-    app.world_mut()
-        .resource_mut::<PointerState>()
-        .clear(PointerId::Touch(id));
+    lifted(app, PointerId::Touch(id));
 }
 
 /// A second finger on a carousel another pans neither pans it nor,

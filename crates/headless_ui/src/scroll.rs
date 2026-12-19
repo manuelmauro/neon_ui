@@ -622,10 +622,7 @@ mod tests {
     use bevy::{
         picking::{
             cursor::EntityCursor,
-            events::{
-                PointerCancel, PointerClick, PointerDragEnd, PointerPress, PointerRelease,
-                PointerState,
-            },
+            events::{PointerCancel, PointerClick, PointerDragEnd, PointerPress, PointerRelease},
             pointer::{PointerButton, PointerId},
         },
         ui_widgets::Button,
@@ -638,6 +635,7 @@ mod tests {
         grip::{HeldByDragArea, let_go_of_strays},
         interaction::interactive,
     };
+    use ui_testkit::{lifted, pointer_of, pressing};
 
     /// A button as a kit makes one, without a look: it activates on a tap.
     fn plain_button(label: &'static str) -> impl Scene {
@@ -720,11 +718,7 @@ mod tests {
             .query_filtered::<Entity, With<Scroll>>()
             .single(app.world())
             .unwrap();
-        app.world_mut()
-            .resource_mut::<PointerState>()
-            .get_mut(PointerId::Touch(1), PointerButton::Primary)
-            .pressing
-            .clear();
+        lifted(app, PointerId::Touch(1));
         app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().grip = Grip::Free;
         app.world_mut().run_system_cached(let_go_of_strays).unwrap();
         assert!(!app.world().entity(control).contains::<HeldByDragArea>());
@@ -1095,25 +1089,13 @@ mod tests {
         assert_eq!(app.world().resource::<Chosen>().0, [second]);
     }
 
-    fn pointer(id: PointerId) -> bevy::picking::events::Pointer {
-        use bevy::{camera::NormalizedRenderTarget, picking::pointer::Location};
-        let location = Location {
-            target: NormalizedRenderTarget::None {
-                width: 400,
-                height: 800,
-            },
-            position: Vec2::ZERO,
-        };
-        bevy::picking::events::Pointer::new(id, location)
-    }
-
     /// The finger the tests drag with: touch 1.
     fn touch() -> bevy::picking::events::Pointer {
-        pointer(PointerId::Touch(1))
+        ui_testkit::pointer()
     }
 
     fn mouse() -> bevy::picking::events::Pointer {
-        pointer(PointerId::Mouse)
+        pointer_of(PointerId::Mouse)
     }
 
     fn drag_with(app: &mut App, pointer: bevy::picking::events::Pointer, on: Entity, delta: Vec2) {
@@ -1131,26 +1113,6 @@ mod tests {
             delta,
         });
         app.update();
-    }
-
-    /// Picking has `pointer`'s `button` down, as it has for any drag: on
-    /// `on`, unless it is down on something already.
-    fn pressing(
-        app: &mut App,
-        pointer: PointerId,
-        button: bevy::picking::pointer::PointerButton,
-        on: Entity,
-    ) {
-        let location = self::pointer(pointer).location().clone();
-        let mut state = app
-            .world_mut()
-            .resource_mut::<bevy::picking::events::PointerState>();
-        let buttons = state.get_mut(pointer, button);
-        if buttons.pressing.is_empty() {
-            buttons
-                .pressing
-                .insert(on, (location, bevy::platform::time::Instant::now(), hit()));
-        }
     }
 
     fn drag_by(app: &mut App, on: Entity, delta: Vec2) {
@@ -1718,7 +1680,7 @@ mod tests {
             .0
             .push(PointerDrag {
                 entity: button,
-                pointer: pointer(PointerId::Touch(2)),
+                pointer: pointer_of(PointerId::Touch(2)),
                 button: bevy::picking::pointer::PointerButton::Primary,
                 distance: Vec2::ZERO,
                 delta: Vec2::new(0.0, -20.0),
@@ -1743,14 +1705,14 @@ mod tests {
         // Touch 1 is gone: picking has it up, as it has a touch the
         // platform cancelled. Touch 2 is down, as picking has a finger it
         // sends drags of.
-        up(&mut app, PointerId::Touch(1));
+        lifted(&mut app, PointerId::Touch(1));
         down(&mut app, PointerId::Touch(2), button);
         app.world_mut()
             .resource_mut::<PickedDrags>()
             .0
             .push(PointerDrag {
                 entity: button,
-                pointer: pointer(PointerId::Touch(2)),
+                pointer: pointer_of(PointerId::Touch(2)),
                 button: bevy::picking::pointer::PointerButton::Primary,
                 distance: Vec2::ZERO,
                 delta: Vec2::new(-30.0, 4.0),
@@ -1758,11 +1720,11 @@ mod tests {
         start_touch(&mut app, 2);
         drag_with(
             &mut app,
-            pointer(PointerId::Touch(2)),
+            pointer_of(PointerId::Touch(2)),
             button,
             Vec2::new(-30.0, -4.0),
         );
-        end_drag_with(&mut app, pointer(PointerId::Touch(2)), button);
+        end_drag_with(&mut app, pointer_of(PointerId::Touch(2)), button);
         assert_eq!(page(&app, pager), 2, "the new swipe turns the page");
     }
 
@@ -3016,7 +2978,7 @@ mod tests {
 
     /// Touch `id`.
     fn touch_n(id: u64) -> bevy::picking::events::Pointer {
-        pointer(PointerId::Touch(id))
+        pointer_of(PointerId::Touch(id))
     }
 
     /// A drag of `pointer`'s `button` on `on`, by `delta`.
@@ -3102,20 +3064,7 @@ mod tests {
     /// Picking has `pointer`'s primary button down on `on`, as it does
     /// from a press until the release or cancel.
     fn down(app: &mut App, pointer: PointerId, on: Entity) {
-        use bevy::picking::{events::PointerState, pointer::PointerButton};
-        let location = self::pointer(pointer).location();
-        app.world_mut()
-            .get_resource_or_init::<PointerState>()
-            .get_mut(pointer, PointerButton::Primary)
-            .pressing
-            .insert(on, (location, bevy::platform::time::Instant::now(), hit()));
-    }
-
-    /// Picking no longer has `pointer` down: it lifted, or was cancelled.
-    fn up(app: &mut App, pointer: PointerId) {
-        app.world_mut()
-            .resource_mut::<bevy::picking::events::PointerState>()
-            .clear(pointer);
+        pressing(app, pointer, PointerButton::Primary, on);
     }
 
     /// A scroll 200 dp shorter than its content, with buttons A and B.
@@ -3190,7 +3139,7 @@ mod tests {
             for _ in 0..3 {
                 drag_with(app, touch_n(1), a, Vec2::new(0.0, -20.0));
             }
-            up(app, PointerId::Touch(1));
+            lifted(app, PointerId::Touch(1));
             end_drag_with(app, touch_n(1), a);
         };
         let mut app = app();
@@ -3208,7 +3157,7 @@ mod tests {
         drag_with(&mut app, touch_n(2), b, Vec2::new(0.0, -5.0));
         assert_eq!(scrolled(&app, scroll), at + 5.0, "carried on");
         assert!(held(&app, b), "the scroll has the second finger's gesture");
-        up(&mut app, PointerId::Touch(2));
+        lifted(&mut app, PointerId::Touch(2));
         end_drag_with(&mut app, touch_n(2), b);
         assert_eq!(fling_speed(&app, scroll), 0.0, "its own speed");
         assert!(!held(&app, b));
@@ -3373,10 +3322,10 @@ mod tests {
         let mut app = app();
         let (_, a, _) = two_buttons(&mut app);
         down(&mut app, custom, a);
-        drag_with(&mut app, pointer(custom), a, Vec2::new(0.0, -20.0));
+        drag_with(&mut app, pointer_of(custom), a, Vec2::new(0.0, -20.0));
         app.update();
         assert!(held(&app, a), "down");
-        up(&mut app, custom);
+        lifted(&mut app, custom);
         app.update();
         assert!(!held(&app, a), "up");
 
@@ -3384,10 +3333,10 @@ mod tests {
         let mut app = self::app();
         let (_, pager, button) = paged(&mut app);
         down(&mut app, custom, button);
-        drag_with(&mut app, pointer(custom), button, Vec2::new(-60.0, 0.0));
+        drag_with(&mut app, pointer_of(custom), button, Vec2::new(-60.0, 0.0));
         app.update();
         assert!(held(&app, button), "a swipe, down");
-        up(&mut app, custom);
+        lifted(&mut app, custom);
         app.update();
         assert!(!held(&app, button), "a swipe, up");
         assert_eq!(page(&app, pager), 1, "as a cancel: no page turned");
@@ -3443,7 +3392,7 @@ mod tests {
             paced(app);
             down(app, PointerId::Touch(1), button);
             lose_a_swipe(app, button, -60.0);
-            up(app, PointerId::Touch(1));
+            lifted(app, PointerId::Touch(1));
             end_drag_on(app, button);
         };
         let mut app = app();
@@ -3466,7 +3415,7 @@ mod tests {
             .unwrap()
             .velocity();
         assert_eq!(velocity, Vec2::ZERO, "one move of its own: no speed yet");
-        up(&mut app, PointerId::Touch(2));
+        lifted(&mut app, PointerId::Touch(2));
         end_drag_with(&mut app, touch_n(2), button);
         assert_eq!(page(&app, pager), 1, "its own speed: no flick");
         assert!(!held(&app, button));
