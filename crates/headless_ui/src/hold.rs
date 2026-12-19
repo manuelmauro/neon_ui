@@ -391,6 +391,12 @@ pub(crate) trait Kind: Clone + Send + Sync + 'static {
     /// that left the node despawned.
     fn stand(node: &mut EntityWorldMut) -> Result<(), Gone>;
 
+    /// Whether a node no record holds has stand-ins too: where a hold
+    /// takes a part off a node, or puts one on, so that the part as the
+    /// game set it is on one node and not the other for a clone's filter
+    /// and insert mode to see ([`Own`]).
+    const STANDS_UNHELD: bool = false;
+
     /// Forgets in `kept`, what the record of `node` in `world` kept,
     /// what Bevy's entity cloning moved off the node (`move_components`),
     /// which is the copy's now: the game's, which the node no longer has.
@@ -1346,21 +1352,23 @@ impl<T: Holdable> Kind for Whole<T> {
             }
             HeldAs::Off => {}
         }
-        // Registered before any clone is built, so that a deny of `T`
-        // denies its stand-in, which requires it.
-        app.world_mut().register_component::<Own<T>>();
+        Own::<T>::watch(app);
     }
 
-    /// Its stand-in on while a record holds the node and says it would have
-    /// `T` without its holders ([`Own`]). One held off, which has no `T`,
-    /// has the game's put on beside it, as a write while held, and taken
-    /// off again: a stand-in goes on only beside what it stands for.
+    const STANDS_UNHELD: bool = true;
+
+    /// Its stand-in on while the node, as the game set it, has `T`
+    /// ([`Own`]): while a record holds it, if the record says it would
+    /// have `T` without its holders; or else, if it has `T`. One held off,
+    /// which has no `T`, has the game's put on beside it, as a write while
+    /// held, and taken off again: a stand-in goes on only beside what it
+    /// stands for.
     fn stand(node: &mut EntityWorldMut) -> Result<(), Gone> {
-        let game = node
-            .get::<Held<T>>()
-            .and_then(Record::held)
-            .and_then(|held| held.without.clone());
-        match game {
+        let Some(held) = node.get::<Held<T>>().and_then(Record::held) else {
+            let has = node.contains::<T>();
+            return Own::<T>::put(node, has);
+        };
+        match held.without.clone() {
             Some(game) if !node.contains::<T>() && !node.contains::<Own<T>>() => {
                 node.insert((game, Own::<T>::new()));
                 there(node)?;
@@ -1388,27 +1396,22 @@ impl<T: Holdable> Kind for Whole<T> {
     /// the node (by [`hold_back`] in a frame its holder lets go, before
     /// the let go is applied at a command flush): it stays.
     fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone> {
-        Self::stand(node)?;
         if let HeldAs::At { .. } = T::HELD
             && node
                 .get_ref::<T>()
                 .is_some_and(|found| self.ours != Some(found.last_changed()))
         {
             T::put_back(node);
-            return Ok(());
+        } else if let Some(without) = self.without {
+            node.insert(without);
+            there(node)?;
+            T::put_back(node);
+        } else {
+            node.remove::<T>();
+            there(node)?;
         }
-        match self.without {
-            Some(without) => {
-                node.insert(without);
-                there(node)?;
-                T::put_back(node);
-                Ok(())
-            }
-            None => {
-                node.remove::<T>();
-                there(node)
-            }
-        }
+        // The node is the game's again: its stand-in goes by its `T`.
+        Self::stand(node)
     }
 
     /// One held off that has it again was given it, and has it taken off
@@ -1531,9 +1534,13 @@ impl<T: Holdable> Kind for Whole<T> {
 /// `T`, and whether its stand-in is on it ([`Own`]).
 type HeldAt<T> = (Entity, &'static mut Held<T>, &'static mut T, Has<Own<T>>);
 
-/// The stand-in of the `T` the game gave a node a record holds ([`Stand`]):
-/// on it while the record says the node would have `T` without its
-/// holders, whether the hold takes `T` off or leaves it on.
+/// The stand-in of the `T` the game gave a node ([`Stand`]): on every node
+/// that, as the game set it, has `T`. On a node a record holds, while the
+/// record says the node would have `T` without its holders, whether the
+/// hold takes `T` off or leaves it on; on any other, while it has `T`. So a
+/// clone's filter and insert mode decide on it, on both nodes, as on the
+/// game's `T`: `InsertMode::Keep` skips it over a node that has its own,
+/// held off or not, and copies it onto a held node that only shows `T`.
 type Own<T> = Stand<Whole<T>, T>;
 
 /// A stand-in, to Bevy's entity cloning, for `P`, a part of what a record
@@ -1619,15 +1626,19 @@ fn stand_copied<K: Kind>(_stand: &SourceComponent, ctx: &mut ComponentCloneCtx) 
     });
 }
 
-/// Has a node held by a record of `K`, given `P`, have its stand-ins put
-/// right at the command flush after ([`Kind::stand`]).
+/// Has a node held by a record of `K`, or any node if a node no record
+/// holds has stand-ins too ([`Kind::STANDS_UNHELD`]), given `P`, have its
+/// stand-ins put right at the command flush after ([`Kind::stand`]).
 fn stand_on<K: Kind, P: Component>(
     add: On<Add<P>>,
-    nodes: Query<&Record<K>, Without<Stand<K, P>>>,
+    nodes: Query<Option<&Record<K>>, Without<Stand<K, P>>>,
     mut commands: Commands,
 ) {
     let entity = add.entity;
-    if nodes.get(entity).is_ok_and(Record::holding) {
+    if nodes
+        .get(entity)
+        .is_ok_and(|record| K::STANDS_UNHELD || record.is_some_and(Record::holding))
+    {
         commands.queue(move |world: &mut World| restand::<K>(world, entity));
     }
 }
@@ -3305,11 +3316,6 @@ mod tests {
                     ("keep", false),
                     ("keep", true),
                 ] {
-                    // A held-off component is on neither node, and nothing
-                    // tells an unheld one which mode Bevy copies in.
-                    if let (Kind::Off, "keep", false) = (kind, how, held) {
-                        continue;
-                    }
                     // Without what requires it, a deny is seen only by what
                     // the clone writes, which no held-off component is.
                     if let (Kind::Off, "deny alone") = (kind, how) {
@@ -3915,6 +3921,35 @@ mod tests {
                 None,
                 "opt-in {opt_in}: the copy"
             );
+        }
+    }
+
+    /// A node no hold knows of copied with `InsertMode::Keep` over a held
+    /// node the game gave none of what is held, which shows it held (a
+    /// lock, a shade of 0), gives it the node's, as a clone between the
+    /// two as the game set them would: a lock, a shade of 5, once the
+    /// other's holder lets go of it, of each kind.
+    ///
+    /// Wrong answer: what the held node shows taken for what it has, so
+    /// that the clone keeps that node's none (ruled out by a lock and 5,
+    /// not none).
+    #[test]
+    fn a_keep_clone_of_a_free_node_gives_a_held_one_what_it_lacks() {
+        for kind in KINDS {
+            let mut app = app();
+            let node = spawn_with(&mut app, kind, game_has(kind));
+            let target = spawn_with(&mut app, kind, None);
+            holding_nth(&mut app, kind, 1, target, true);
+            app.update();
+            EntityCloner::build_opt_out(app.world_mut())
+                .insert_mode(bevy::ecs::bundle::InsertMode::Keep)
+                .clone_entity(node, target);
+            app.world_mut().flush();
+            app.update();
+            holding_nth(&mut app, kind, 1, target, false);
+            app.update();
+            assert_eq!(has(&app, kind, target), game_has(kind), "{kind:?}");
+            assert_eq!(has(&app, kind, node), game_has(kind), "{kind:?}: the node");
         }
     }
 }
