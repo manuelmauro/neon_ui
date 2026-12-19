@@ -488,35 +488,25 @@ fn count<H: Holder, K: Kind>(world: &mut DeferredWorld, entity: Entity, holder: 
 /// from its `on_remove` hook, after which no observer runs before it is
 /// gone. The last to go has the record taken off and what it says put
 /// back at the next command flush, unless a holder has come again by then
-/// ([`let_go_now`]). A record taken off already, and kept aside to be
-/// settled, is counted in as well ([`Orphans`]), and its settle tells the
-/// holders.
+/// ([`let_go_now`]). One whose record is off the node already, kept
+/// aside to be settled ([`Orphans`]), is counted out of it there, and the
+/// settle tells the holders.
 fn uncount<K: Kind>(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
     if let Some(mut orphans) = world.get_resource_mut::<Orphans<K>>()
         && let Some(orphan) = orphans.0.get_mut(&entity)
     {
-        let remaining = orphan.holders.remove(holder);
-        debug_assert!(
-            !matches!(remaining, Remaining::NotAHolder),
-            "a holder counted out that never was"
-        );
+        orphan.holders.remove(holder);
         return;
     }
     let mut record = world
         .get_mut::<Record<K>>(entity)
         .expect("a holder on a node has its record there, or kept aside");
-    let remaining = record.holders.remove(holder);
+    let last = record.holders.remove(holder);
     let mut commands = world.commands();
-    match remaining {
-        Remaining::NotAHolder => {
-            debug_assert!(false, "a holder counted out that never was");
-        }
-        Remaining::Others => {
-            commands.queue(move |world: &mut World| holders_changed::<K>(world, entity));
-        }
-        Remaining::NoOne => {
-            commands.queue(move |world: &mut World| let_go_now::<K>(world, entity));
-        }
+    if last {
+        commands.queue(move |world: &mut World| let_go_now::<K>(world, entity));
+    } else {
+        commands.queue(move |world: &mut World| holders_changed::<K>(world, entity));
     }
 }
 
@@ -842,16 +832,6 @@ impl<T: Holdable> Kind for Whole<T> {
     }
 }
 
-/// What a holder letting go leaves of a record's holders.
-enum Remaining {
-    /// It held nothing there: they are as they were.
-    NotAHolder,
-    /// Others still hold it.
-    Others,
-    /// It was the last: none holds it any more.
-    NoOne,
-}
-
 /// The holders that hold one thing on one node, in its record: each one's
 /// component id, once, as their hooks count them; and whether the record
 /// holds the node, which it does from the command flush after its first
@@ -870,17 +850,15 @@ impl Holders {
         self.ids.push(holder);
     }
 
-    /// Counts `holder` out, and says what that leaves.
-    fn remove(&mut self, holder: ComponentId) -> Remaining {
-        let before = self.ids.len();
-        self.ids.retain(|&h| h != holder);
-        if self.ids.len() == before {
-            Remaining::NotAHolder
-        } else if self.ids.is_empty() {
-            Remaining::NoOne
-        } else {
-            Remaining::Others
+    /// Counts `holder` out, counted in by its `on_add` hook, and says
+    /// whether it was the last.
+    fn remove(&mut self, holder: ComponentId) -> bool {
+        let at = self.ids.iter().position(|&h| h == holder);
+        debug_assert!(at.is_some(), "a holder counted out that never was");
+        if let Some(at) = at {
+            self.ids.swap_remove(at);
         }
+        self.ids.is_empty()
     }
 
     /// Whether any holder but `holder` holds it.
