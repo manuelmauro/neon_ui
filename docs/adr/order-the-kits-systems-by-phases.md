@@ -69,16 +69,18 @@ of that schedule (the release of focus under a fade runs in `PreUpdate`
 and `PostUpdate`, in one phase in each). Kits order phases, not pairs of
 systems. Inside a phase, two systems are ordered only where one needs what
 the other has just done, and the code says why at each such ordering.
-Only one such ordering crosses modules: the focus rings follow
-`LetGoOfFocus`, a crate-private set of the two releases of focus (the
-fade's and the carousel's), so no ring is drawn round focus let go in
-that frame.
+Two such orderings cross modules, each through a crate-private set: the
+focus rings follow `LetGoOfFocus`, the two releases of focus (the fade's
+and the carousel's), so no ring is drawn round focus let go in that
+frame; and the drag areas' lifts (`grip::Lifts`: the scrolls', then the
+swipes', each reading what the other's areas have the gesture under) go
+before the sweep that lets go of what no area claims any more.
 
 The phases, in the order they run:
 
 | Phase | Schedule, and its place there | What runs in it |
 |---|---|---|
-| `Ready` | `PreUpdate`, after `InputSystems`, before `PickingSystems::Hover`, `PickingSystems::Last` and `InputFocusSystems::Dispatch` | kit state is made ready for this frame's input before Bevy fires its observers and copies the hovered widget's cursor to the window: lost drags and swipes are forgotten, focus under a fade or on a carousel's page off the keys is let go, the game's writes to a cursor held at "not allowed" are held back |
+| `Ready` | `PreUpdate`, after `InputSystems`, before `PickingSystems::Hover`, `PickingSystems::Last` and `InputFocusSystems::Dispatch` | kit state is made ready for this frame's input before Bevy fires its observers and copies the hovered widget's cursor to the window: lost drags and swipes are forgotten, and what they held let go, focus under a fade or on a carousel's page off the keys is let go, the game's writes to a cursor held at "not allowed" are held back |
 | `Input` | `PreUpdate`, after `PickingSystems::Last` and `InputFocusSystems::Dispatch` | what picking and the window sent is read into kit state: drags end, flings are caught, the window's size class is followed |
 | `Parts` | `Update` | kit widgets and their headless parts agree, and the parts' checks and locks (`Checked`, `InteractionDisabled`) follow what the parts say |
 | `VisualStates` | `Update` | quick taps settle, and every `VisualState` is worked out |
@@ -104,7 +106,12 @@ The rules every phase keeps:
   in `Last`).
 - Each field has one owner, which writes it only when it really changes.
 - Keep invariants in structure: relationships, required components and
-  children, not systems that patch them up.
+  children, not systems that patch them up. The one sanctioned sweep is
+  the drag areas' (`grip::let_go_of_strays`, see
+  `follow-one-finger-per-drag-area`): a control several areas can hold
+  is let go once none claims it, which no structure says, as a holder is
+  counted per kind and `hold-back-what-others-write` rejects a
+  relationship per hold.
 - The phases are public, so a game orders its own systems against them.
   A system that changes a kit's widget from code (a carousel's page, a
   dropdown's choice, options or open state, a control disabled) goes
@@ -127,7 +134,9 @@ fit:
   `PickingSystems::Hover` and key observers in `Dispatch`, and the kit's
   observers read its state there. A drag whose end never came must be
   forgotten before the new gesture's events reach the scroll and swipe
-  observers (#24). The two systems that forget them are also placed
+  observers (#24), and the control it held let go of, by the sweep run
+  in `Ready` as well as in `Input`, so the new gesture's press on it
+  isn't refused (#54). The two systems that forget them are also placed
   before `PickingSystems::ProcessInput`, which the rest of `Ready` need
   not be: a drag records the pointer that drives it, and a new touch's
   first drag must start from a forgotten state (#53). Focus on a node moved under a fade, or onto a page off

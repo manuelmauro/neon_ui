@@ -7,18 +7,22 @@ use bevy::{
         InputFocus,
         tab_navigation::{TabGroup, TabIndex},
     },
+    picking::{
+        events::{Pointer, PointerDrag, PointerDragEnd},
+        pointer::{PointerButton, PointerId},
+    },
     prelude::*,
     ui_widgets::{Activate, Button},
 };
 use neon_ui::{
+    grip::{DRAG_SLOP, HeldByDragArea},
     headless::{
         Carousel, CarouselFocus, CarouselPage, CarouselShield, EDGE_GIVE, HeadlessPlugin,
         PageChanged, PageSwipe, Pager, PagerStep, ReducedMotion,
     },
     overscroll::{Edge, Overscroll},
-    scroll::DRAG_SLOP,
 };
-use ui_testkit::{cancel, end_drag, frames, headless_app};
+use ui_testkit::{cancel, end_drag, frames, headless_app, lifted, pointer_of, pressing};
 
 /// The carousel's width in the tests, in dp.
 const WIDTH: f32 = 400.0;
@@ -219,6 +223,29 @@ fn the_pages_follow_the_finger() {
     assert!((pan(&app, carousel) - 0.1).abs() < 1e-5, "back with it");
     assert_eq!(page(&app, carousel), 0);
     assert!(committed(&app).is_empty());
+}
+
+/// A swipe holds off the button it starts on until the finger lifts, in
+/// an app with the headless widgets alone, without the scrolls' plugin:
+/// the button is let go as the swipe ends, and taps again.
+///
+/// Wrong-answer: only the scrolls' plugin lets go of what a swipe held.
+/// Ruled-out-by: the button's hold and lock gone once the finger lifts.
+#[test]
+fn a_swipe_lets_go_of_its_button_without_the_scrolls_plugin() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let on = button(&mut app, carousel, 0);
+    drag(&mut app, on, -100.0);
+    let held = |app: &App| app.world().entity(on).contains::<HeldByDragArea>();
+    assert!(held(&app), "held while it swipes");
+    lift(&mut app, on);
+    assert!(!held(&app), "let go");
+    assert!(
+        !app.world()
+            .entity(on)
+            .contains::<bevy::ui::InteractionDisabled>()
+    );
 }
 
 /// Let go half way, the carousel commits to the next page, tells the game
@@ -627,6 +654,106 @@ fn an_inner_carousel_keeps_its_swipes() {
     assert!(pan(&app, outer) > 0.5, "nothing to turn: the outer pans");
     lift(&mut app, rows[0]);
     assert_eq!(page(&app, outer), 1);
+}
+
+/// Touch `id`.
+fn touch(id: u64) -> Pointer {
+    pointer_of(PointerId::Touch(id))
+}
+
+/// Moves touch `id` on `on` by `dx` dp, in moves of 4 dp a frame.
+fn slide_with(app: &mut App, id: u64, on: Entity, dx: f32) {
+    let moves = (dx.abs() / 4.0).round().max(1.0) as usize;
+    for _ in 0..moves {
+        down(app, id, on);
+        app.world_mut().trigger(PointerDrag {
+            entity: on,
+            pointer: touch(id),
+            button: PointerButton::Primary,
+            distance: Vec2::ZERO,
+            delta: Vec2::new(dx / moves as f32, 0.0),
+        });
+        app.update();
+    }
+}
+
+fn lift_with(app: &mut App, id: u64, on: Entity) {
+    let end = PointerDragEnd {
+        entity: on,
+        pointer: touch(id),
+        button: PointerButton::Primary,
+        distance: Vec2::ZERO,
+    };
+    up(app, id);
+    app.world_mut().trigger(end.clone());
+    app.world_mut().write_message(end);
+    app.update();
+}
+
+/// Picking has touch `id` down on `on`, as from its press to its lift.
+fn down(app: &mut App, id: u64, on: Entity) {
+    pressing(app, PointerId::Touch(id), PointerButton::Primary, on);
+}
+
+/// Picking no longer has touch `id` down: as it has once it sends the
+/// touch's drag end or cancel.
+fn up(app: &mut App, id: u64) {
+    lifted(app, PointerId::Touch(id));
+}
+
+/// A second finger on a carousel another pans neither pans it nor,
+/// lifting, lets go of the pan: the pages follow the first finger alone.
+///
+/// Wrong-answer: both fingers' moves pan it, adding up.
+/// Ruled-out-by: the pan still a quarter after the second finger's 100 dp.
+/// Wrong-answer: any finger's lift lets the pan go.
+/// Ruled-out-by: still dragged, nothing committed, as the second lifts;
+/// and the first finger's 120 dp more panning on from there.
+#[test]
+fn a_second_finger_neither_pans_nor_lets_go_of_a_carousel() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let on = button(&mut app, carousel, 0);
+    drag(&mut app, on, -100.0);
+    assert_eq!(pan(&app, carousel), 0.25);
+    slide_with(&mut app, 2, on, -100.0);
+    assert_eq!(pan(&app, carousel), 0.25, "the second finger's moves");
+    lift_with(&mut app, 2, on);
+    assert!(app.world().get::<Carousel>(carousel).unwrap().dragging());
+    assert!(committed(&app).is_empty());
+    slide(&mut app, on, -120.0, 4.0);
+    assert!((pan(&app, carousel) - 0.55).abs() < 1e-5);
+    frames(&mut app, 10);
+    lift(&mut app, on);
+    assert_eq!(committed(&app), [1]);
+}
+
+/// The finger panning a carousel lifts while another is still down on it:
+/// that one carries the pan on from where it is, as a phone's pages do.
+///
+/// Wrong-answer: the first finger's lift lets the pan go, and the other
+/// finger takes it afresh, past the slop.
+/// Ruled-out-by: still dragged and nothing committed as the first lifts,
+/// and the second finger's 100 dp panning a quarter page on from there.
+#[test]
+fn a_finger_left_on_a_carousel_carries_the_pan_on() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let on = button(&mut app, carousel, 0);
+    down(&mut app, 1, on);
+    down(&mut app, 2, on);
+    drag(&mut app, on, -150.0);
+    assert!((pan(&app, carousel) - 0.375).abs() < 1e-5);
+    up(&mut app, 1);
+    lift(&mut app, on);
+    assert!(app.world().get::<Carousel>(carousel).unwrap().dragging());
+    assert!(committed(&app).is_empty());
+    slide_with(&mut app, 2, on, -100.0);
+    assert!((pan(&app, carousel) - 0.625).abs() < 1e-5, "carried on");
+    frames(&mut app, 10);
+    up(&mut app, 2);
+    lift_with(&mut app, 2, on);
+    assert_eq!(committed(&app), [1]);
 }
 
 /// A page copied alone, with its button (Bevy's linked cloning), into the

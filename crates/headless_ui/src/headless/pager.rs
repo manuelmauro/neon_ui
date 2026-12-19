@@ -2,10 +2,7 @@
 //! swipe on a [`PageSwipe`] area.
 
 use bevy::{
-    picking::{
-        events::{PointerCancel, PointerDrag, PointerDragEnd},
-        pointer::PointerId,
-    },
+    picking::events::PointerDrag,
     prelude::*,
     ui::{InteractionDisabled, UiScale},
     ui_widgets::Activate,
@@ -14,9 +11,12 @@ use bevy::{
 use super::PartsMoved;
 use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
+    grip::{
+        DRAG_SLOP, DragArea, End, Finger, Fingers, FingersDown, Grip, Lift, Off, WithAreas, claim,
+        claim_all_inside, path, touch_lost,
+    },
     hold,
     overscroll::{Edge, Overscroll},
-    scroll::{Controls, DRAG_SLOP, control_of, hold_control, path, release_control},
 };
 
 /// A page among `pages`, for a list too long for one screen, turned by the
@@ -197,25 +197,33 @@ impl Default for SwipeThreshold {
 /// finger went since the swipe took the drag (a carousel's: by how far
 /// its pan was pulled, the same).
 ///
+/// An area follows one finger at a time (the decision record
+/// `follow-one-finger-per-drag-area` says how): a second finger doesn't
+/// move the swipe, and once the drag is the swipe's, the control under
+/// that finger is held off and doesn't activate on its lift (one given
+/// `ActivateOnPress` activates as the finger lands, before anything can
+/// hold it); the first finger lifting, the second carries it on. Inside a
+/// list or area that has the gesture, an area that hasn't takes none.
+///
 /// Areas nest, as a paged table in a paged screen: an inner area with
 /// nothing to turn (no pager, or a single page) leaves its sideways drags
 /// to the area around it. One with pages keeps them, even past its first
 /// or last page, where its edge lights: a swipe too many doesn't turn the
 /// page around it.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Reflect)]
+#[derive(Component, Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 #[require(Overscroll)]
+#[component(clone_behavior = Custom(crate::grip::at_rest::<PageSwipe>))]
 pub struct PageSwipe {
-    /// The pointer driving the drag, from its first move.
-    pointer: Option<PointerId>,
+    /// Who is on the drag: the finger it follows, and the controls held
+    /// off under each finger.
+    grip: Grip,
     /// How far the current drag has gone, in dp.
     travelled: Vec2,
     /// Whether the drag is this area's swipe (`Some(true)`), not its own
     /// (`Some(false)`: up or down, or sideways with nothing to turn, left
     /// to an area around it), or not yet decided.
     sideways: Option<bool>,
-    /// The control the swipe started on, held off until it ends.
-    held: Option<Entity>,
     /// How far the drag had gone sideways, in dp, when the swipe took it:
     /// a pull past the first or last page counts from there, as a
     /// carousel's pan follows the finger from there.
@@ -248,11 +256,6 @@ impl PageSwipe {
     /// second (it would no longer flick), and between drags.
     pub fn velocity(&self) -> Vec2 {
         self.velocity
-    }
-
-    /// Whether the swipe holds `control` off, the control it started on.
-    pub(crate) fn holds(&self, control: Entity) -> bool {
-        self.held == Some(control)
     }
 
     /// Adds a move of `delta` dp at `now` seconds: measures the drag's
@@ -298,6 +301,18 @@ impl PageSwipe {
             Some((at, _)) if now - at <= FLICK_WINDOW => self.velocity,
             _ => Vec2::ZERO,
         }
+    }
+}
+
+/// A swipe area is a drag area: it has the gesture once its drag goes
+/// sideways.
+impl DragArea for PageSwipe {
+    fn grip(&self) -> &Grip {
+        &self.grip
+    }
+
+    fn gesture(&self) -> Option<Finger> {
+        self.grip.followed().filter(|_| self.sideways == Some(true))
     }
 }
 
@@ -366,21 +381,36 @@ fn has_pages(pager: Option<&Pager>) -> bool {
 
 pub(super) fn swipe_pages(
     mut drag: On<PointerDrag>,
-    mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
+    mut areas: WithAreas<(&mut PageSwipe, &mut Overscroll)>,
     (children, pagers, carousels): (Query<&Children>, Query<&Pager>, Query<(), With<Carousel>>),
-    parents: Query<&ChildOf>,
-    controls: Controls,
+    down: FingersDown,
     (ui_scale, time, reduced): (Res<UiScale>, Res<Time>, Res<ReducedMotion>),
     mut commands: Commands,
 ) {
     let area = drag.entity;
-    let inside_another = parents
+    let around = areas.p0().taken_around(area, &down.parents);
+    let mut swipes = areas.p1();
+    let inside_another = down
+        .parents
         .iter_ancestors(area)
         .any(|ancestor| swipes.contains(ancestor));
     let Ok((mut swipe, mut overscroll)) = swipes.get_mut(area) else {
         return;
     };
-    swipe.pointer.get_or_insert(drag.pointer.id);
+    if around && swipe.sideways != Some(true) {
+        // The drag is the area's around, whose gesture this is.
+        return;
+    }
+    let finger = Finger::new(drag.pointer.id, drag.button);
+    if !swipe.grip.follow(finger) {
+        // Another finger's: the area follows one. Once the swipe has the
+        // gesture, this finger is part of it, and a scroll around doesn't
+        // take it either.
+        if swipe.sideways == Some(true) {
+            drag.propagate(false);
+        }
+        return;
+    }
     swipe.track(
         drag.delta / ui_scale.0.max(f32::EPSILON),
         time.elapsed_secs(),
@@ -394,10 +424,10 @@ pub(super) fn swipe_pages(
         });
         if swipe.sideways == Some(true) {
             swipe.taken = swipe.travelled.x;
-            if let Some(control) = control_of(drag.original_event_target(), &parents, &controls) {
-                commands.entity(control).queue_silenced(hold_control);
-                swipe.held = Some(control);
+            if let Some(control) = down.control_of(drag.original_event_target()) {
+                claim(&mut swipe.grip, finger, control, &mut commands);
             }
+            claim_all_inside(&mut swipe.grip, area, &down, &mut commands);
         }
     }
     if swipe.sideways == Some(true) {
@@ -419,90 +449,157 @@ pub(super) fn swipe_pages(
     }
 }
 
-/// Forgets the swipes whose drag never ended, its touch lost (see
-/// [`touch_lost`](crate::scroll::touch_lost)): the cancel of a touch the
-/// platform took over can miss the area (see
-/// [`forget_lost_drags`](crate::scroll::forget_lost_drags)), and a swipe
-/// left mid-way would keep later drags as its own. It turns nothing. A
-/// mouse's swipe, or a touch's still down, is left alone.
+/// The swipes [`forget_lost_swipes`] ended, for [`end_swipes`] to end as
+/// a cancel ends one.
+#[derive(Resource, Default)]
+pub(crate) struct LostSwipes(Vec<(Entity, PageSwipe)>);
+
+/// Lets go of each lost touch on a swipe area (see [`touch_lost`]) as a
+/// cancel, through the
+/// area's one lift path: a lost touch the swipe follows hands it to a
+/// finger still down inside the area, or ends it, turning nothing (and
+/// [`end_swipes`] lets a carousel's pan go, as for a cancel); another's
+/// drops what it held. Ordered as
+/// [`forget_lost_drags`](crate::scroll::forget_lost_drags), for the same
+/// reasons.
 pub(crate) fn forget_lost_swipes(
     touches: Option<Res<Touches>>,
-    mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
-    mut commands: Commands,
+    mut areas: WithAreas<(Entity, &mut PageSwipe, &mut Overscroll)>,
+    down: FingersDown,
+    mut lost_swipes: ResMut<LostSwipes>,
 ) {
     let Some(touches) = touches else {
         return;
     };
-    for (mut swipe, mut overscroll) in &mut swipes {
-        if !swipe
-            .pointer
-            .is_some_and(|pointer| crate::scroll::touch_lost(pointer, &touches))
-        {
-            continue;
-        }
-        overscroll.release();
-        if let Some(control) = std::mem::take(&mut *swipe).held {
-            commands.entity(control).queue_silenced(release_control);
+    let lost = |finger: Finger| touch_lost(finger.pointer, &touches);
+    let taken = areas.p0().taken();
+    for (area, mut swipe, mut overscroll) in &mut areas.p1() {
+        for lift in swipe.grip.lost(lost) {
+            let next = || down.next_inside(area, &taken, lost);
+            if let Some(ended) = lift_off((&mut swipe, &mut overscroll), lift, next) {
+                lost_swipes.0.push((area, ended));
+            }
         }
     }
 }
 
-/// Ends the swipes around each drag that ended (see
-/// [`path`](crate::scroll::path) for why from messages): lets go of the
-/// held control, and turns the page if the swipe went far enough, or
-/// commits a carousel to a page. A cancelled touch turns nothing.
-pub(super) fn end_swipes(
-    (mut ends, mut cancels): (MessageReader<PointerDragEnd>, MessageReader<PointerCancel>),
-    parents: Query<&ChildOf>,
-    mut swipes: Query<(&mut PageSwipe, &mut Overscroll, Option<&SwipeThreshold>)>,
+/// Follows each swipe area's fingers (see [`grip`](crate::grip)): a press
+/// on an area another finger swipes is held off; a lift ends the swipe,
+/// or hands it over.
+///
+/// As the finger the swipe follows lifts, or is cancelled, the swipe is
+/// handed to another finger down inside the area, if any (but one on an
+/// area inside it that has the gesture), which carries it on from where it is (a
+/// carousel's pan with it), its speed measured afresh. Otherwise the swipe
+/// ends, and turns the page if it went far enough, or commits a carousel
+/// to a page; a cancelled one turns nothing. Each finger off the area
+/// drops what it held.
+pub(crate) fn end_swipes(
+    mut fingers: Fingers,
+    mut areas: WithAreas<(
+        Entity,
+        &mut PageSwipe,
+        &mut Overscroll,
+        Option<&SwipeThreshold>,
+    )>,
     (children, carousels): (Query<&Children>, Query<(), With<Carousel>>),
     (mut pagers, mut panned): (
         Query<&mut Pager>,
         Query<(&mut Carousel, Option<&ComputedNode>)>,
     ),
     (time, reduced): (Res<Time>, Res<ReducedMotion>),
+    mut lost: ResMut<LostSwipes>,
     mut commands: Commands,
 ) {
-    let ended: Vec<(Entity, bool)> = ends
-        .read()
-        .map(|end| (end.entity, true))
-        .chain(cancels.read().map(|cancel| (cancel.entity, false)))
+    let mut swipes = areas.p1();
+    for (finger, target) in fingers.presses() {
+        let Some(control) = fingers.down.control_of(target) else {
+            continue;
+        };
+        // The innermost area that has the gesture holds the control.
+        let taken = path(target, &fingers.down.parents).find(|&area| {
+            swipes
+                .get(area)
+                .is_ok_and(|(_, swipe, _, _)| swipe.sideways == Some(true))
+        });
+        if let Some(Ok((_, mut swipe, _, _))) = taken.map(|area| swipes.get_mut(area)) {
+            claim(&mut swipe.grip, finger, control, &mut commands);
+        }
+    }
+    let lifts = fingers.lifts();
+    // Those lost this frame end as cancelled ones.
+    let mut ended: Vec<_> = lost
+        .0
+        .drain(..)
+        .map(|(area, swiped)| {
+            let threshold = swipes
+                .get(area)
+                .ok()
+                .and_then(|(.., threshold)| threshold.copied());
+            (area, swiped, false, threshold)
+        })
         .collect();
-    for (target, may_turn) in ended {
-        for area in path(target, &parents) {
-            let Ok((mut swipe, mut overscroll, threshold)) = swipes.get_mut(area) else {
-                continue;
-            };
+    let taken = areas.p0().taken();
+    for (area, mut swipe, mut overscroll, threshold) in &mut areas.p1() {
+        // Only an area a lift concerns is written.
+        for lift in fingers.off(&swipe.grip, &lifts) {
+            let next = || fingers.down.next_inside(area, &taken, |_| false);
+            if let Some(swiped) = lift_off((&mut swipe, &mut overscroll), lift, next) {
+                ended.push((area, swiped, lift.end == End::Lifted, threshold.copied()));
+            }
+        }
+    }
+    for (area, ended, may_turn, threshold) in ended {
+        if ended.sideways != Some(true) {
+            continue;
+        }
+        let Some(pager) = pager_of(area, &children, &pagers.as_readonly(), &carousels) else {
+            continue;
+        };
+        let vx = ended.release_velocity(time.elapsed_secs()).x;
+        if !reduced.0
+            && let Ok((mut carousel, node)) = panned.get_mut(pager)
+        {
+            let width = node.map_or(0.0, |node| node.size().x * node.inverse_scale_factor);
+            let page = commit(&mut carousel, &ended, vx, width, may_turn, pager, &pagers);
+            if let Some(page) = page {
+                go(pager, page, &mut pagers, &mut commands);
+            }
+            continue;
+        }
+        if !may_turn {
+            continue;
+        }
+        let threshold = threshold.unwrap_or_default().0;
+        let Some(step) = swipe_step(ended.travelled.x, vx, threshold) else {
+            continue;
+        };
+        turn(pager, step, &mut pagers, &mut commands);
+    }
+}
+
+/// `lift`'s finger is off the swipe area: see [`end_swipes`]. Returns
+/// the swipe, if it ended.
+fn lift_off(
+    (swipe, overscroll): (&mut PageSwipe, &mut Overscroll),
+    lift: Lift,
+    next: impl FnOnce() -> Option<Finger>,
+) -> Option<PageSwipe> {
+    match swipe.grip.lift(lift.finger, next) {
+        Off::Kept => None,
+        Off::HandedOver => {
+            swipe.velocity = Vec2::ZERO;
+            swipe.moved = None;
+            // Before the drag picks its way, the new finger's own drag
+            // picks it.
+            if swipe.sideways.is_none() {
+                swipe.travelled = Vec2::ZERO;
+            }
+            None
+        }
+        Off::Ended => {
             overscroll.release();
-            let ended = std::mem::take(&mut *swipe);
-            if let Some(control) = ended.held {
-                commands.entity(control).queue_silenced(release_control);
-            }
-            if ended.sideways != Some(true) {
-                continue;
-            }
-            let Some(pager) = pager_of(area, &children, &pagers.as_readonly(), &carousels) else {
-                continue;
-            };
-            let vx = ended.release_velocity(time.elapsed_secs()).x;
-            if !reduced.0
-                && let Ok((mut carousel, node)) = panned.get_mut(pager)
-            {
-                let width = node.map_or(0.0, |node| node.size().x * node.inverse_scale_factor);
-                let page = commit(&mut carousel, &ended, vx, width, may_turn, pager, &pagers);
-                if let Some(page) = page {
-                    go(pager, page, &mut pagers, &mut commands);
-                }
-                continue;
-            }
-            if !may_turn {
-                continue;
-            }
-            let threshold = threshold.copied().unwrap_or_default().0;
-            let Some(step) = swipe_step(ended.travelled.x, vx, threshold) else {
-                continue;
-            };
-            turn(pager, step, &mut pagers, &mut commands);
+            Some(std::mem::take(swipe))
         }
     }
 }

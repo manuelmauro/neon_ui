@@ -214,7 +214,8 @@ fn changes_in_and_around(app: &mut App, widget: Entity) -> [BTreeMap<String, usi
 /// part of another widget while one moves, or never quite arrives; and the
 /// colour of pastel's printed pattern written as any change to its
 /// `ImageNode`, after which Bevy measures it, and the texts around the
-/// button, again.
+/// button, again; and a lift that writes the drag areas around, which
+/// follow no finger.
 #[test]
 fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
     let bare = bare(1);
@@ -245,8 +246,6 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
         ("VisualState", 1),
     ]);
     let lifting = counts(&[("PickingInteraction", 1), ("VisualState", 1)]);
-    // The scroll the button is in hears the finger leave.
-    let let_go = counts(&[("ScrollDrag", 1)]);
 
     for (name, mut app) in tea_parties(1200) {
         let inside = match name {
@@ -265,7 +264,14 @@ fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
                 &landing,
                 &BTreeMap::new(),
             ),
-            (TouchPhase::Ended, VisualState::Idle, &lifting, &let_go),
+            // The scroll the button is in follows no finger, as nothing
+            // dragged it: the lift is none of its business.
+            (
+                TouchPhase::Ended,
+                VisualState::Idle,
+                &lifting,
+                &BTreeMap::new(),
+            ),
         ] {
             touch(&mut app, phase, at);
             let first = changes_in_and_around(&mut app, button);

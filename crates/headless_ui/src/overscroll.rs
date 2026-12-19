@@ -23,7 +23,12 @@
 //! is in it, and a page swipe turns the pager in it.
 
 use crate::schedule::UiPhase;
-use bevy::{picking::Pickable, prelude::*, ui::IgnoreScroll};
+use bevy::{
+    ecs::entity::{ComponentCloneCtx, SourceComponent},
+    picking::Pickable,
+    prelude::*,
+    ui::IgnoreScroll,
+};
 
 /// How deep the glow reaches into the area from its edge, in dp, though
 /// never past the area's middle.
@@ -69,6 +74,7 @@ impl Edge {
 /// [`EdgeGlow`] in the area, in the [`OverscrollGlow`] colour.
 #[derive(Component, Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
+#[component(clone_behavior = Custom(let_go_on_copy))]
 pub struct Overscroll {
     /// The pull past each edge, in dp, while a drag holds it.
     pulled: [f32; 4],
@@ -161,6 +167,19 @@ impl Overscroll {
     /// Whether the glows have anything to light or fade.
     fn lighting(&self) -> bool {
         self.held || self.glow != [0.0; 4] || self.struck != [0.0; 4]
+    }
+}
+
+/// The clone behaviour of [`Overscroll`]: a copy is lit as the original
+/// is, but not pulled. The pull is whoever holds it (the area's drag, or
+/// the game's own `set` each frame), which the copy doesn't have: copied,
+/// it would stay held, lit for good, with nothing to let it go. So the
+/// copy's light fades from where it is, as after a drag's end.
+fn let_go_on_copy(source: &SourceComponent, ctx: &mut ComponentCloneCtx) {
+    if let Some(original) = source.read::<Overscroll>() {
+        let mut copy = original.clone();
+        copy.release();
+        ctx.write_target_component(copy);
     }
 }
 

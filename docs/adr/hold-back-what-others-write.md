@@ -289,12 +289,12 @@ after the node comes so (below):
 
 | Holder | Holds | Held while |
 |---|---|---|
-| `scroll::HeldByScroll` (public to read, no state, made only by the kit) | `InteractionDisabled` | a scroll or swipe has the drag it took from the control; one no scroll or swipe around it holds any more (moved out mid-drag) is let go of after the drags end in `PreUpdate` |
+| `grip::HeldByDragArea` (public to read, no state, made only by the kit) | `InteractionDisabled` | a drag area (a scroll or swipe) on the control's path claims it: a finger on the control is part of a gesture the area took (see `follow-one-finger-per-drag-area`); one no area claims any more (every such finger lifted, or lost, or the control moved out mid-drag) is let go of by the sweep in `PreUpdate`, after the lost touches are forgotten (`Ready`) and after the drags end (`Input`) |
 | `stepper::AtItsEnd` | `InteractionDisabled` | the key's stepper (the nearest around it) is at the key's end |
 | `pager::NowhereToTurn` | `InteractionDisabled` | the step's pager (the nearest around it) has nowhere to turn it |
 | `choice::OfALockedChoice` | `InteractionDisabled` | the option is a child of a `disabled` `Choice` |
 | `dropdown::LockedDropdown` | `InteractionDisabled` | the `Dropdown`'s `disabled` is set; a neon dropdown keeps its own in step both ways |
-| `interaction::LooksDisabled` | `EntityCursor`, at "not allowed" | the widget is interactive and looks disabled: locked, unless only a scroll's hold locks it, and then only while it would be locked without that hold (`looks_disabled`, which the look uses too) |
+| `interaction::LooksDisabled` | `EntityCursor`, at "not allowed" | the widget is interactive and looks disabled: locked, unless only a drag area's hold locks it, and then only while it would be locked without that hold (`looks_disabled`, which the look uses too) |
 | `focus::Ringed` | `Outline`, at the ring | the indicator's ring shows |
 | `scroll::TapsInScroll` | `ActivateOnPress`, off; `TapToActivate`, on | the control is inside a scroll (under one by `ChildOf`) and has `ActivateOnPress`, or would without the hold |
 | `anim::Faded` | `Pickable`, at `IGNORE`; the keys; the hidden flag; the colours, dimmed | the node is under a fade |
@@ -322,6 +322,16 @@ How each is kept to its rule:
   where a ring comes and takes it off where one goes, only as the focus,
   its visibility or the indicators change. A ring restyled is followed
   by its hold.
+- **A drag area's hold** has several claimants on one node: the scrolls
+  and swipes on its path, each claiming the control under each of its
+  fingers in its `Grip`. The claims live in the claimants, not in the
+  holder, which has no state: an area puts the hold on as it claims a
+  control, never lets go itself, and one sweep (`let_go_of_strays`, run
+  after the areas drop the lost touches' claims and again after every
+  area has taken and dropped its claims for the frame) lets go of each
+  control no area on its path claims. A holder kind with
+  several claimants per node is kept this way, by a sweep over the
+  claimants, not by any one of them.
 - **A scroll's taps** follow `tap_where_scrolled`, which applies the
   rule to a subtree whenever a control is given `ActivateOnPress`, a
   node is given a parent or made a root, or a `Scroll` is put on or
@@ -382,12 +392,16 @@ How each is kept to its rule:
 - What counts as under a node is the kit's `UiTree` (see
   `popups-are-roots-under-their-owner`): a node's popups are under it
   for the fade and the carousel alike.
-- **A game that takes `HeldByScroll` off a control mid-drag** has its
-  way until the finger lifts: the control is let go of, and neither the
-  scroll nor the swipe holds it again for that drag, so the release
-  reaches it. Whatever reconciles a drag's claims on controls must keep
-  this: it lets go of controls no drag claims, and never holds again one
-  a game let go of.
+- **A game that takes `HeldByDragArea` off a control mid-drag** has its
+  way until the fingers lift: the control is let go of, and no claim
+  holds it again while any area still claims it, a new finger's or
+  another area's, so the release reaches it. The kit's own let-go says
+  it is the kit's (`grip::release_control` names the control it lets go
+  of as it does), so a hold taken off by anyone else where an area
+  claims the control is the game's, as a fact rather than by what the
+  kit happens not to do. The control is marked (`grip::HoldTakenOff`)
+  until the sweep finds it claimed by none; a drag after that holds it
+  as any.
 
 The **colours** a fade dims are a thing held too (`anim::ColourTracks`,
 a node's record of them), but their own kind's: what it keeps is

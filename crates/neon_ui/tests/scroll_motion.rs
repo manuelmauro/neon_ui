@@ -16,8 +16,9 @@ use bevy::{
 };
 use neon_ui::{
     controls::NeonTextButton,
+    grip::HeldByDragArea,
     overscroll::{Edge, Overscroll},
-    scroll::{HeldByScroll, NeonScroll, ScrollDrag},
+    scroll::{NeonScroll, ScrollDrag},
 };
 use support::{Align::*, Column, Row, fixed};
 use ui_testkit::DT;
@@ -114,7 +115,7 @@ fn trace(
             "-"
         };
         let control = world.entity(button);
-        let held = if control.contains::<HeldByScroll>() {
+        let held = if control.contains::<HeldByDragArea>() {
             "held"
         } else if control.contains::<InteractionDisabled>() {
             "disabled"
@@ -156,6 +157,7 @@ fn trace(
                     hit: hit(),
                     count: 1,
                 };
+                ui_testkit::touching(app, button);
                 app.world_mut().trigger(press.clone());
                 app.world_mut().write_message(press);
                 record(app, "press".to_owned(), &mut rows);
@@ -167,6 +169,7 @@ fn trace(
                     button: PointerButton::Primary,
                     hit: hit(),
                 };
+                ui_testkit::lifted(app, bevy::picking::pointer::PointerId::Touch(1));
                 app.world_mut().trigger(release.clone());
                 app.world_mut().write_message(release);
                 record(app, "release".to_owned(), &mut rows);
