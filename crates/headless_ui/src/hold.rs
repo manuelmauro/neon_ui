@@ -408,7 +408,10 @@ pub(crate) trait Kind: Clone + Send + Sync + 'static {
     /// Whether a node no record holds has stand-ins too: where a hold
     /// takes a part off a node, or puts one on, so that the part as the
     /// game set it is on one node and not the other for a clone's filter
-    /// and insert mode to see ([`Own`]).
+    /// and insert mode to see ([`Own`]). Then the kind's own observers of
+    /// its part keep a held node's, and the part's `Add` and `Remove`
+    /// observers ([`Stand::watch`]) keep only the rest's; else those keep
+    /// only a held node's.
     const STANDS_UNHELD: bool = false;
 
     /// Forgets in `kept`, what the record of `node` in `world` kept,
@@ -1686,34 +1689,42 @@ fn stand_copied<K: Kind>(_stand: &SourceComponent, ctx: &mut ComponentCloneCtx) 
     });
 }
 
-/// Has a node held by a record of `K`, or any node if a node no record
-/// holds has stand-ins too ([`Kind::STANDS_UNHELD`]), given `P`, have its
-/// stand-ins put right at the command flush after ([`Kind::stand`]).
+/// Has a node given `P`, with no stand-in of it, that these observers keep
+/// the stand-ins of ([`watched`]), have them put right at the command
+/// flush after ([`Kind::stand`]).
 fn stand_on<K: Kind, P: Component>(
     add: On<Add<P>>,
     nodes: Query<Option<&Record<K>>, Without<Stand<K, P>>>,
     mut commands: Commands,
 ) {
     let entity = add.entity;
-    if nodes
-        .get(entity)
-        .is_ok_and(|record| K::STANDS_UNHELD || record.is_some_and(Record::holding))
-    {
+    if nodes.get(entity).is_ok_and(watched) {
         commands.queue(move |world: &mut World| restand::<K>(world, entity));
     }
 }
 
-/// Has a node with the stand-in of `P` that `P` is taken off have its
-/// stand-ins put right at the command flush after ([`Kind::stand`]).
+/// Has a node with the stand-in of `P` that `P` is taken off, which these
+/// observers keep the stand-ins of ([`watched`]), have them put right at
+/// the command flush after ([`Kind::stand`]).
 fn stand_off<K: Kind, P: Component>(
     remove: On<Remove<P>>,
-    stands: Query<(), With<Stand<K, P>>>,
+    nodes: Query<Option<&Record<K>>, With<Stand<K, P>>>,
     mut commands: Commands,
 ) {
     let entity = remove.entity;
-    if stands.contains(entity) {
+    if nodes.get(entity).is_ok_and(watched) {
         commands.queue(move |world: &mut World| restand::<K>(world, entity));
     }
+}
+
+/// Whether the observers of a part keep the stand-ins of a node with
+/// `record` ([`Kind::STANDS_UNHELD`]): a held node's, of a kind whose
+/// stand-ins are on held nodes only; or else every other node's, since the
+/// kind's own observers of its part keep a held node's, and the kit puts
+/// what it holds on and off a node it holds by the hold, which puts the
+/// stand-in right as it does.
+fn watched<K: Kind>(record: Option<&Record<K>>) -> bool {
+    record.is_some_and(Record::holding) != K::STANDS_UNHELD
 }
 
 /// Puts the stand-ins of `K` on `entity` right ([`Kind::stand`]), unless
