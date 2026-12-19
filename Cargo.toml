@@ -5,18 +5,19 @@
 #   states, the mobile-first tokens). Knows nothing of any palette.
 # - `neon_ui`: neon over deep space.
 # - `pastel_ui`: pastel paper, calligraphy and patterns.
+# - `ui_testkit`: what the kits' tests and benchmarks share.
 # - `showcase`: the same screen in each kit, to look at.
 #
 # Games depend on a kit by git revision and Cargo finds it by name in this
 # workspace: `neon_ui = { git = "...", rev = "..." }` keeps working.
 [workspace]
 resolver = "3"
-members = ["crates/headless_ui", "crates/neon_ui", "crates/pastel_ui", "crates/showcase"]
+members = ["crates/headless_ui", "crates/neon_ui", "crates/pastel_ui", "crates/showcase", "crates/ui_testkit"]
 # The showcase turns all of Bevy's features on (a window, rendering), and
 # Cargo adds features up across what it builds together: leave it out of
 # plain `cargo test` and `cargo clippy`, so the kits are checked with their
 # own features alone. Build it with `-p showcase`.
-default-members = ["crates/headless_ui", "crates/neon_ui", "crates/pastel_ui"]
+default-members = ["crates/headless_ui", "crates/neon_ui", "crates/pastel_ui", "crates/ui_testkit"]
 
 [workspace.package]
 version = "0.1.0"
@@ -31,6 +32,7 @@ publish = false
 headless_ui = { path = "crates/headless_ui" }
 neon_ui = { path = "crates/neon_ui" }
 pastel_ui = { path = "crates/pastel_ui" }
+ui_testkit = { path = "crates/ui_testkit" }
 # Only what the kits themselves use, so they never turn features on for a
 # game (Cargo features add up across a build). Rendering is the game's
 # choice.

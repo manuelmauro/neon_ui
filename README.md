@@ -8,6 +8,7 @@ Cargo workspace:
 | [`headless_ui`](crates/headless_ui) | Behaviour without a look: steppers, pagers, page swipes, carousels, choices and dropdowns; scrolling with drags and flings; the overscroll edge; fades; focus rings; the safe area; responsive layout; the `VisualState` looks follow; naming controls to screen readers; the mobile-first tokens and WCAG contrast. |
 | [`neon_ui`](crates/neon_ui) | Neon over deep space: square corners, hairline frames with a thick stripe, a condensed face, glows. |
 | [`pastel_ui`](crates/pastel_ui) | Pastel paper: cream pages and soft cards, washes of lavender, mint and rose printed with patterns, calligraphy, paper that lifts and tilts under the finger. |
+| [`ui_testkit`](crates/ui_testkit) | Development only: the windowless apps and the scripted finger the kits' tests and benchmarks share. |
 | [`showcase`](crates/showcase) | The same screen in each kit: `just showcase pastel`, `just showcase neon`, or `just screenshot neon out.png` to capture it in headless Chrome. |
 
 The two kits are looks over the same core, so they behave alike to the

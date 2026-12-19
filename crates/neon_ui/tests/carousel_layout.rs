@@ -10,11 +10,12 @@ use neon_ui::{
     NeonUiPlugin,
     headless::{Carousel, CarouselFocus, CarouselPage, CarouselShield, PageSwipe, Pager},
 };
-use support::{Line, rect};
+use support::Line;
+use ui_testkit::rect;
 
 /// An app laying out its UI in a 400 × 300 dp window at scale 2.
 fn app() -> App {
-    support::layout_app(400, 300, NeonUiPlugin)
+    ui_testkit::layout_app(400, 300, NeonUiPlugin)
 }
 
 /// Pages of different heights, in a carousel 300 dp wide, 50 dp in.

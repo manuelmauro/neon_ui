@@ -2,19 +2,11 @@
 //! touch targets, sit on the shared headless parts, and their skins ease,
 //! lift and print their patterns.
 
-use std::time::Duration;
-
 use bevy::{
-    asset::LoadState,
-    camera::{CameraPlugin, RenderTargetInfo},
-    input::InputPlugin,
-    input_focus::{InputFocus, InputFocusPlugin, InputFocusVisible},
+    input_focus::{InputFocus, InputFocusVisible},
     prelude::*,
-    scene::ScenePlugin,
-    time::TimeUpdateStrategy,
-    ui::{Checked, InteractionDisabled, UiPlugin},
+    ui::{Checked, InteractionDisabled},
     ui_widgets::{Activate, Button, RadioButton},
-    window::{ExitCondition, PrimaryWindow, WindowResolution},
 };
 use headless_ui::interaction::{Interactive, VisualState};
 use pastel_ui::{
@@ -28,89 +20,18 @@ use pastel_ui::{
     skin::{self, Skin},
     theme::{self, Palette, TARGET_MIN, Tint},
 };
+use ui_testkit::{all, frames, layout_app, load_faces};
 
 /// An app laying out its UI in a 400 × 800 dp window at scale 2, its clock
 /// stepping a 60th of a second a frame, with the kit and its faces loaded.
 fn app() -> App {
-    let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        AssetPlugin::default(),
-        ScenePlugin,
-        InputPlugin,
-        InputFocusPlugin,
-        bevy::ui_widgets::UiWidgetsPlugins,
-        bevy::picking::DefaultPickingPlugins,
-        TransformPlugin,
-        CameraPlugin,
-        WindowPlugin {
-            primary_window: None,
-            exit_condition: ExitCondition::DontExit,
-            close_when_requested: false,
-            ..default()
-        },
-        UiPlugin,
-        bevy::text::TextPlugin,
-        bevy::image::ImagePlugin::default(),
-        PastelUiPlugin,
-    ))
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
-        1.0 / 60.0,
-    )))
-    .init_asset::<bevy::image::TextureAtlasLayout>()
-    .init_asset::<bevy::mesh::Mesh>()
-    .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
-    .add_observer(stepper_self_update);
-    let world = app.world_mut();
-    world.spawn((
-        Window {
-            resolution: WindowResolution::new(400, 800),
-            ..default()
-        },
-        PrimaryWindow,
-    ));
-    let mut camera = Camera::default();
-    camera.computed.target_info = Some(RenderTargetInfo {
-        physical_size: UVec2::new(800, 1600),
-        scale_factor: 2.0,
-    });
-    world.spawn((Camera2d, camera));
-    load_fonts(&mut app);
+    let mut app = layout_app(400, 800, PastelUiPlugin);
+    app.add_observer(stepper_self_update);
+    load_faces(
+        &mut app,
+        [theme::FONT_BODY, theme::FONT_HAND, theme::FONT_FLOURISH],
+    );
     app
-}
-
-fn load_fonts(app: &mut App) {
-    let server = app.world().resource::<AssetServer>().clone();
-    let faces: Vec<Handle<Font>> = [theme::FONT_BODY, theme::FONT_HAND, theme::FONT_FLOURISH]
-        .into_iter()
-        .map(|path| server.load(path))
-        .collect();
-    for _ in 0..1000 {
-        if faces
-            .iter()
-            .all(|face| matches!(server.load_state(face), LoadState::Loaded))
-        {
-            app.world_mut().spawn(KeptFaces(faces));
-            return;
-        }
-        app.update();
-        std::thread::yield_now();
-    }
-    panic!("the kit's faces never loaded");
-}
-
-#[derive(Component)]
-struct KeptFaces(#[allow(dead_code)] Vec<Handle<Font>>);
-
-fn frames(app: &mut App, n: usize) {
-    for _ in 0..n {
-        app.update();
-    }
-}
-
-fn all<F: bevy::ecs::query::QueryFilter>(app: &mut App) -> Vec<Entity> {
-    let world = app.world_mut();
-    world.query_filtered::<Entity, F>().iter(world).collect()
 }
 
 fn size(app: &App, entity: Entity) -> Vec2 {

@@ -1,6 +1,7 @@
-//! What the snapshot tests share: apps on a fixed 60 fps clock, scripted
-//! pointer drags, per-frame tables sampled down to the rows that matter,
-//! and one-line-an-entity trees of what layout made of a widget.
+//! What the snapshot tests share, over `ui_testkit`'s apps on a fixed 60 fps
+//! clock and scripted drags: the kit's own apps, per-frame tables sampled
+//! down to the rows that matter, and one-line-an-entity trees of what layout
+//! made of a widget.
 //!
 //! Every snapshot is plain text, written the same each run: numbers to a
 //! fixed precision (never "-0"), no entity ids, no `Debug` dumps. Review a
@@ -9,33 +10,21 @@
 // Each test crate uses some of this.
 #![allow(dead_code)]
 
-use std::{fmt::Write, time::Duration};
+use std::fmt::Write;
 
 use bevy::{
     a11y::AccessibilityNode,
-    app::Plugins,
-    asset::LoadState,
-    camera::{CameraPlugin, NormalizedRenderTarget, RenderTargetInfo},
     ecs::world::EntityRef,
-    input::InputPlugin,
     input_focus::{
-        InputFocus, InputFocusPlugin,
+        InputFocus,
         tab_navigation::{TabGroup, TabIndex},
     },
-    picking::{
-        Pickable,
-        events::{PointerCancel, PointerDrag, PointerDragEnd},
-        pointer::{Location, PointerButton, PointerId},
-    },
+    picking::Pickable,
     prelude::*,
     scene::ScenePlugin,
-    time::TimeUpdateStrategy,
-    ui::{Checked, InteractionDisabled, Pressed, UiPlugin, UiScale},
-    window::{ExitCondition, PrimaryWindow, WindowPlugin, WindowResolution},
+    ui::{Checked, InteractionDisabled, Pressed},
 };
-
-/// One frame, in seconds: the apps' time steps by exactly this.
-pub const DT: f32 = 1.0 / 60.0;
+use ui_testkit::{headless_app, load_faces, rect};
 
 /// `x` to `places` decimals, without a "-0".
 pub fn fixed(x: f32, places: usize) -> String {
@@ -56,18 +45,6 @@ pub fn hex(color: Color) -> String {
     format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
 }
 
-/// A headless app (no layout, no window) whose clock steps a 60th of a
-/// second a frame.
-pub fn headless_app() -> App {
-    let mut app = App::new();
-    app.add_plugins((MinimalPlugins, InputPlugin, InputFocusPlugin))
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
-            DT,
-        )))
-        .init_resource::<UiScale>();
-    app
-}
-
 /// A headless app with the kit and Bevy's headless widgets, its scenes
 /// spawned but nothing laid out; its labels hold handles to fonts it never
 /// loads.
@@ -86,110 +63,9 @@ pub fn kit_app() -> App {
     app
 }
 
-/// An app laying out its UI in a `width` × `height` dp window at scale 2,
-/// its clock stepping a 60th of a second a frame, with Bevy's headless
-/// widgets and `plugins` (the kit, usually) added.
-pub fn layout_app<M>(width: u32, height: u32, plugins: impl Plugins<M>) -> App {
-    let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        AssetPlugin::default(),
-        ScenePlugin,
-        InputPlugin,
-        InputFocusPlugin,
-        bevy::ui_widgets::UiWidgetsPlugins,
-        bevy::picking::DefaultPickingPlugins,
-        TransformPlugin,
-        CameraPlugin,
-        WindowPlugin {
-            primary_window: None,
-            exit_condition: ExitCondition::DontExit,
-            close_when_requested: false,
-            ..default()
-        },
-        UiPlugin,
-        bevy::text::TextPlugin,
-        bevy::image::ImagePlugin::default(),
-    ))
-    .add_plugins(plugins)
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
-        DT,
-    )))
-    .init_asset::<bevy::image::TextureAtlasLayout>()
-    .init_asset::<bevy::mesh::Mesh>()
-    .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
-    let world = app.world_mut();
-    world.spawn((
-        Window {
-            resolution: WindowResolution::new(width, height),
-            ..default()
-        },
-        PrimaryWindow,
-    ));
-    let mut camera = Camera::default();
-    camera.computed.target_info = Some(RenderTargetInfo {
-        physical_size: UVec2::new(width * 2, height * 2),
-        scale_factor: 2.0,
-    });
-    world.spawn((Camera2d, camera));
-    app
-}
-
-/// Loads the kit's two faces and runs frames until they are in, so text
-/// spawned after is measured from its first frame, as it would be after a
-/// loading screen. Frames run here are before anything of the test's is
-/// spawned, so how many it takes changes nothing that is traced.
+/// Loads the kit's two faces: see [`load_faces`].
 pub fn load_fonts(app: &mut App) {
-    let server = app.world().resource::<AssetServer>().clone();
-    let faces: Vec<Handle<Font>> = [neon_ui::theme::FONT, neon_ui::theme::FONT_DISPLAY]
-        .into_iter()
-        .map(|path| server.load(path))
-        .collect();
-    for _ in 0..1000 {
-        if faces
-            .iter()
-            .all(|face| matches!(server.load_state(face), LoadState::Loaded))
-        {
-            // Kept, so the faces aren't dropped and loaded again.
-            app.world_mut().spawn(KeptFaces(faces));
-            return;
-        }
-        app.update();
-        std::thread::yield_now();
-    }
-    panic!("the kit's faces never loaded");
-}
-
-#[derive(Component)]
-struct KeptFaces(#[allow(dead_code)] Vec<Handle<Font>>);
-
-/// The one entity with a `C`.
-pub fn one<C: Component>(app: &mut App) -> Entity {
-    let world = app.world_mut();
-    world
-        .query_filtered::<Entity, With<C>>()
-        .single(world)
-        .unwrap()
-}
-
-/// Every entity with a `C`, in spawn order.
-pub fn all<C: Component>(app: &mut App) -> Vec<Entity> {
-    let world = app.world_mut();
-    let mut found: Vec<Entity> = world
-        .query_filtered::<Entity, With<C>>()
-        .iter(world)
-        .collect();
-    found.sort();
-    found
-}
-
-/// Where `entity` was laid out, in dp.
-pub fn rect(app: &App, entity: Entity) -> Rect {
-    let world = app.world();
-    let node = world.get::<ComputedNode>(entity).unwrap();
-    let at = world.get::<UiGlobalTransform>(entity).unwrap();
-    let scale = node.inverse_scale_factor;
-    Rect::from_center_size(at.translation * scale, node.size() * scale)
+    load_faces(app, [neon_ui::theme::FONT, neon_ui::theme::FONT_DISPLAY]);
 }
 
 /// Asserts every side-by-side option of each choice holds its label, and
@@ -222,54 +98,6 @@ pub fn options_hold_their_labels(app: &mut App) {
             outer.width()
         );
     }
-}
-
-/// A touch, for the pointer events the tests trigger.
-pub fn pointer() -> Pointer {
-    let location = Location {
-        target: NormalizedRenderTarget::None {
-            width: 400,
-            height: 800,
-        },
-        position: Vec2::ZERO,
-    };
-    Pointer::new(PointerId::Touch(1), location)
-}
-
-/// Triggers a drag by `delta` on `entity`, as picking would.
-pub fn drag(app: &mut App, entity: Entity, delta: Vec2) {
-    app.world_mut().trigger(PointerDrag {
-        entity,
-        pointer: pointer(),
-        button: PointerButton::Primary,
-        distance: Vec2::ZERO,
-        delta,
-    });
-}
-
-/// Ends the drag on `entity`, as picking would: triggered on it, and
-/// written as a message for what reads them.
-pub fn end_drag(app: &mut App, entity: Entity) {
-    let end = PointerDragEnd {
-        entity,
-        pointer: pointer(),
-        button: PointerButton::Primary,
-        distance: Vec2::ZERO,
-    };
-    app.world_mut().trigger(end.clone());
-    app.world_mut().write_message(end);
-}
-
-/// Cancels the touch on `entity`, as the system would.
-pub fn cancel(app: &mut App, entity: Entity) {
-    let hit = bevy::picking::backend::HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
-    let cancel = PointerCancel {
-        entity,
-        pointer: pointer(),
-        hit,
-    };
-    app.world_mut().trigger(cancel.clone());
-    app.world_mut().write_message(cancel);
 }
 
 /// How a column of a table lines its values up.
