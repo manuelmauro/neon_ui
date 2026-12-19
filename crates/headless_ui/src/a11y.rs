@@ -842,8 +842,9 @@ mod tests {
     }
 
     /// A node the game shows to screen readers, held hidden, copied over
-    /// another by a clone that leaves the accessibility node out (a deny)
-    /// or keeps what the other has (Bevy's `InsertMode::Keep`), leaves the
+    /// another by a clone that leaves the accessibility node out (a deny,
+    /// with or without what requires it) or keeps what the other has
+    /// (Bevy's `InsertMode::Keep`), leaves the
     /// other its own, shown or hidden, or none, once every holder lets go
     /// of it; and onto one with none, the clone keeping, gives it the
     /// node's as the game set it, shown, whether a holder of the other's
@@ -858,7 +859,7 @@ mod tests {
     /// keep).
     #[test]
     fn a_copy_has_the_flag_the_clone_was_told_to_copy_as_the_game_set_it() {
-        use bevy::ecs::{bundle::InsertMode, entity::EntityCloner};
+        use hold::How;
         let shut = || {
             let mut node = button();
             node.set_hidden();
@@ -866,7 +867,7 @@ mod tests {
         };
         // What the other has of its own: none, shown, hidden.
         let owns: [Option<fn() -> AccessibilityNode>; 3] = [None, Some(button), Some(shut)];
-        for how in ["deny", "keep", "replace"] {
+        for how in [How::Deny, How::DenyAlone, How::Keep, How::Replace] {
             for held in [false, true] {
                 for (which, own) in owns.iter().enumerate() {
                     let mut app = layout_app(400, 800, HeadlessUiPlugin);
@@ -880,28 +881,18 @@ mod tests {
                         holding(&mut app, other, 1, true);
                     }
                     app.update();
-                    let mut cloner = EntityCloner::build_opt_out(app.world_mut());
-                    match how {
-                        "deny" => {
-                            cloner.deny::<AccessibilityNode>();
-                        }
-                        "keep" => {
-                            cloner.insert_mode(InsertMode::Keep);
-                        }
-                        _ => {}
-                    }
-                    cloner.clone_entity(node, other);
+                    how.clone::<AccessibilityNode>(app.world_mut(), node, other);
                     app.world_mut().flush();
                     app.update();
                     if held {
                         holding(&mut app, other, 1, false);
                         app.update();
                     }
-                    let at = format!("{how} held {held} own {which}");
+                    let at = format!("{how:?} held {held} own {which}");
                     let has = app.world().get::<AccessibilityNode>(other);
                     match (how, which) {
-                        ("deny", 0) => assert!(has.is_none(), "{at}: none"),
-                        ("replace", _) | ("keep", 0) | (_, 1) => {
+                        (How::Deny | How::DenyAlone, 0) => assert!(has.is_none(), "{at}: none"),
+                        (How::Replace, _) | (How::Keep, 0) | (_, 1) => {
                             assert!(!hidden(&app, other), "{at}: shown");
                         }
                         _ => assert!(hidden(&app, other), "{at}: its own, hidden"),

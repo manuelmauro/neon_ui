@@ -1952,6 +1952,45 @@ macro_rules! test_holder {
 #[cfg(test)]
 pub(crate) use test_holder;
 
+/// How a test has Bevy's entity cloning copy a node, by which of its
+/// options.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum How {
+    /// Everything, written over what the other node has.
+    Replace,
+    /// Everything but the parts named, and what requires them.
+    Deny,
+    /// Everything but the parts named, alone
+    /// (`without_required_by_components`).
+    DenyAlone,
+    /// Everything the other node lacks (`InsertMode::Keep`).
+    Keep,
+}
+
+#[cfg(test)]
+impl How {
+    /// Clones `node` onto `target` in `world` so, `B` the parts it names.
+    pub(crate) fn clone<B: Bundle>(self, world: &mut World, node: Entity, target: Entity) {
+        let mut cloner = bevy::ecs::entity::EntityCloner::build_opt_out(world);
+        match self {
+            How::Replace => {}
+            How::Deny => {
+                cloner.deny::<B>();
+            }
+            How::DenyAlone => {
+                cloner.without_required_by_components(|builder| {
+                    builder.deny::<B>();
+                });
+            }
+            How::Keep => {
+                cloner.insert_mode(bevy::ecs::bundle::InsertMode::Keep);
+            }
+        }
+        cloner.clone_entity(node, target);
+    }
+}
+
 /// Every order of three, for a test of three holders.
 #[cfg(test)]
 pub(crate) const ORDERS: [[usize; 3]; 6] = [
@@ -3361,15 +3400,15 @@ mod tests {
         for kind in KINDS {
             for game in [false, true] {
                 for (how, held) in [
-                    ("deny", false),
-                    ("deny", true),
-                    ("deny alone", true),
-                    ("keep", false),
-                    ("keep", true),
+                    (How::Deny, false),
+                    (How::Deny, true),
+                    (How::DenyAlone, true),
+                    (How::Keep, false),
+                    (How::Keep, true),
                 ] {
                     // Without what requires it, a deny is seen only by what
                     // the clone writes, which no held-off component is.
-                    if let (Kind::Off, "deny alone") = (kind, how) {
+                    if let (Kind::Off, How::DenyAlone) = (kind, how) {
                         continue;
                     }
                     let mut app = app();
@@ -3380,26 +3419,12 @@ mod tests {
                         holding_nth(&mut app, kind, 1, target, true);
                     }
                     app.update();
-                    let mut cloner = EntityCloner::build_opt_out(app.world_mut());
-                    match how {
-                        "keep" => {
-                            cloner.insert_mode(bevy::ecs::bundle::InsertMode::Keep);
-                        }
-                        "deny" => {
-                            cloner.deny::<(
-                                TabIndex,
-                                AutoDirectionalNavigation,
-                                InteractionDisabled,
-                                Shade,
-                            )>();
-                        }
-                        _ => {
-                            cloner.without_required_by_components(|builder| {
-                                builder.deny::<(InteractionDisabled, Shade)>();
-                            });
-                        }
-                    }
-                    cloner.clone_entity(node, target);
+                    how.clone::<(
+                        TabIndex,
+                        AutoDirectionalNavigation,
+                        InteractionDisabled,
+                        Shade,
+                    )>(app.world_mut(), node, target);
                     app.world_mut().flush();
                     app.update();
                     if game {
@@ -3409,7 +3434,7 @@ mod tests {
                         holding_nth(&mut app, kind, 1, target, false);
                     }
                     app.update();
-                    let at = format!("{kind:?} game {game} {how} held {held}");
+                    let at = format!("{kind:?} game {game} {how:?} held {held}");
                     assert_eq!(has(&app, kind, target), other(kind), "{at}");
                     assert!(!recorded(&app, kind, target), "{at}: no record");
                 }
