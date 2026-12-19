@@ -75,8 +75,22 @@ pub(crate) enum HeldAs<T: Holdable> {
     /// ([`hold_back`], [`Held::hold_back`]), or a removal, seen as it is
     /// made and put back at the next command flush. A write past change
     /// detection is not seen, as Bevy means it, nor is an insert that
-    /// inserts nothing, as for a marker.
-    At(fn(&World) -> T),
+    /// inserts nothing, as for a marker. Made by [`HeldAs::at`].
+    At {
+        /// What it is held at, read from the world.
+        value: fn(&World) -> T,
+        /// Whether two of it are the same. A write in place made as the
+        /// kit puts it on lands at the kit's own tick, and is told from
+        /// the kit's by its value ([`write_as_put_on`]).
+        same: fn(&T, &T) -> bool,
+    },
+}
+
+impl<T: Holdable + PartialEq> HeldAs<T> {
+    /// Held at `value`, read from the world ([`HeldAs::At`]).
+    pub(crate) const fn at(value: fn(&World) -> T) -> Self {
+        HeldAs::At { value, same: T::eq }
+    }
 }
 
 /// A component holders hold back from others' writes.
@@ -163,10 +177,10 @@ impl<T: Holdable> Holds for T {
             HeldAs::Off | HeldAs::On(_) => {
                 app.add_observer(written::<T>);
             }
-            HeldAs::At(_) => {}
+            HeldAs::At { .. } => {}
         }
         match T::HELD {
-            HeldAs::On(_) | HeldAs::At(_) => {
+            HeldAs::On(_) | HeldAs::At { .. } => {
                 app.add_observer(taken::<T>);
             }
             HeldAs::Off => {}
@@ -538,7 +552,7 @@ impl<T: Holdable> Record for Held<T> {
     /// the node (by [`hold_back`] in a frame its holder lets go, before
     /// the let go is applied at a command flush): it stays.
     fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone> {
-        if let HeldAs::At(_) = T::HELD
+        if let HeldAs::At { .. } = T::HELD
             && node
                 .get_ref::<T>()
                 .is_some_and(|found| self.ours != Some(found.last_changed()))
@@ -616,7 +630,7 @@ fn held_value<T: Holdable>(world: &World) -> Option<T> {
     match T::HELD {
         HeldAs::Off => None,
         HeldAs::On(held) => Some(held),
-        HeldAs::At(value) => Some(value(world)),
+        HeldAs::At { value, .. } => Some(value(world)),
     }
 }
 
@@ -624,6 +638,12 @@ fn held_value<T: Holdable>(world: &World) -> Option<T> {
 /// what it is held at, marked as the kit's own in the record by its
 /// tick, which then moves the world's change tick on, so that a write
 /// straight after it, before any system runs, isn't taken for the kit's.
+///
+/// A `T` put on runs others' code as it goes on, at the kit's own tick:
+/// Bevy runs an observer at the tick the world is at, which the insert
+/// was made at, and a hook is not a system. A write of theirs in place
+/// can't be told from the kit's by its tick, so it is told by its value
+/// ([`write_as_put_on`]).
 fn hold_node<T: Holdable>(node: &mut EntityWorldMut) -> Result<(), Gone> {
     let tick = node.world().read_change_tick();
     let Some(mut record) = node.get_mut::<Held<T>>() else {
@@ -637,12 +657,36 @@ fn hold_node<T: Holdable>(node: &mut EntityWorldMut) -> Result<(), Gone> {
     match node.get_mut::<T>() {
         Some(mut found) => *found = held,
         None => {
-            node.insert(held);
+            node.insert(held.clone());
             there(node)?;
+            write_as_put_on(node, held);
         }
     }
     node.world_scope(World::increment_change_tick);
     Ok(())
+}
+
+/// Records a write to the `T` just put on `node`, held at `held`, made as
+/// it went on: what the node has, if not what it is held at, and if the
+/// node is still held. Holds it back at once, as the kit's own write.
+/// One that writes what it is held at can't be told from the kit's, as a
+/// write past change detection can't.
+fn write_as_put_on<T: Holdable>(node: &mut EntityWorldMut, held: T) {
+    let HeldAs::At { same, .. } = T::HELD else {
+        return;
+    };
+    let Some(found) = node.get::<T>().filter(|found| !same(found, &held)).cloned() else {
+        return;
+    };
+    let tick = node.world().read_change_tick();
+    let Some(mut record) = node.get_mut::<Held<T>>() else {
+        return;
+    };
+    record.without = Some(found);
+    record.ours = Some(tick);
+    if let Some(mut found) = node.get_mut::<T>() {
+        *found = held;
+    }
 }
 
 /// Records a `T` put on a held node: one held off is taken off again at
@@ -755,7 +799,7 @@ mod tests {
     struct Shade(u8);
 
     impl Holdable for Shade {
-        const HELD: HeldAs<Self> = HeldAs::At(|_| Shade(0));
+        const HELD: HeldAs<Self> = HeldAs::at(|_| Shade(0));
 
         /// Holds `Holdable::holders_changed` to its word: never called on
         /// a node gone.
@@ -1293,5 +1337,124 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// How a game writes a shade as the kit puts one on: from its observer
+    /// of the insert, or from a hook of it, by a command or in place.
+    #[derive(Clone, Copy, Debug)]
+    enum Way {
+        ObserverCommand,
+        ObserverInPlace,
+        HookCommand,
+        HookInPlace,
+    }
+
+    /// A game's write to a shade, made once, as the kit puts one on a
+    /// node that had none, is seen as any write while held is: held back,
+    /// and the node's once let go. So is a lock put on again as the kit
+    /// puts one on, which the node keeps after.
+    ///
+    /// Wrong answer: a write at the kit's own tick taken for the kit's,
+    /// so that it is not held back, and the node has none after, as it
+    /// had before. A write in place, by the game's observer or a hook,
+    /// lands at the kit's tick: Bevy gives an observer run the tick the
+    /// kit wrote at. Ruled out by: 0 while held and the game's 7 after,
+    /// whichever way it was written; a write by a command, which lands
+    /// later, is the pair it is told from.
+    #[test]
+    fn a_write_made_as_the_kit_puts_a_value_on_is_the_games() {
+        #[derive(Resource)]
+        struct Once;
+        fn first(world: &mut DeferredWorld) -> bool {
+            let first = world.contains_resource::<Once>();
+            if first {
+                world.commands().remove_resource::<Once>();
+            }
+            first
+        }
+        fn by_command(mut world: DeferredWorld, context: HookContext) {
+            if first(&mut world) {
+                world.commands().entity(context.entity).insert(Shade(7));
+            }
+        }
+        fn in_place(mut world: DeferredWorld, context: HookContext) {
+            if first(&mut world)
+                && let Some(mut shade) = world.get_mut::<Shade>(context.entity)
+            {
+                shade.0 = 7;
+            }
+        }
+        for way in [
+            Way::ObserverCommand,
+            Way::ObserverInPlace,
+            Way::HookCommand,
+            Way::HookInPlace,
+        ] {
+            let mut app = app();
+            let world = app.world_mut();
+            match way {
+                Way::ObserverCommand => {
+                    world.add_observer(
+                        |e: On<Insert<Shade>>, o: Option<Res<Once>>, mut c: Commands| {
+                            if o.is_some() {
+                                c.remove_resource::<Once>();
+                                c.entity(e.entity).insert(Shade(7));
+                            }
+                        },
+                    );
+                }
+                Way::ObserverInPlace => {
+                    world.add_observer(
+                        |e: On<Insert<Shade>>,
+                         o: Option<Res<Once>>,
+                         mut c: Commands,
+                         mut shades: Query<&mut Shade>| {
+                            if o.is_some() {
+                                c.remove_resource::<Once>();
+                                shades.get_mut(e.entity).unwrap().0 = 7;
+                            }
+                        },
+                    );
+                }
+                Way::HookCommand => {
+                    world
+                        .register_component_hooks::<Shade>()
+                        .on_insert(by_command);
+                }
+                Way::HookInPlace => {
+                    world
+                        .register_component_hooks::<Shade>()
+                        .on_insert(in_place);
+                }
+            }
+            let node = world.spawn_empty().id();
+            world.insert_resource(Once);
+            world.flush();
+            holding_by(&mut app, Kind::At, node, true);
+            app.update();
+            assert_eq!(has(&app, Kind::At, node), Some(0), "{way:?}: held back");
+            holding_by(&mut app, Kind::At, node, false);
+            assert_eq!(
+                has(&app, Kind::At, node),
+                Some(7),
+                "{way:?}: the game's after"
+            );
+        }
+        let mut app = app();
+        let world = app.world_mut();
+        world.add_observer(
+            |e: On<Insert<InteractionDisabled>>, o: Option<Res<Once>>, mut c: Commands| {
+                if o.is_some() {
+                    c.remove_resource::<Once>();
+                    c.entity(e.entity).insert(InteractionDisabled);
+                }
+            },
+        );
+        let node = world.spawn_empty().id();
+        world.insert_resource(Once);
+        world.flush();
+        holding_by(&mut app, Kind::On, node, true);
+        holding_by(&mut app, Kind::On, node, false);
+        assert_eq!(has(&app, Kind::On, node), Some(1), "the game's lock after");
     }
 }

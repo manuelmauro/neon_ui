@@ -95,7 +95,7 @@ impl Holder for Ringed {
 /// an error's) would need its own record of the field, as the screen
 /// readers' hidden flag has.
 impl Holdable for Outline {
-    const HELD: HeldAs<Self> = HeldAs::At(|world| world.resource::<FocusRing>().outline());
+    const HELD: HeldAs<Self> = HeldAs::at(|world| world.resource::<FocusRing>().outline());
 }
 
 /// The systems in [`UiPhase::FocusRings`] that let go of focus that can't

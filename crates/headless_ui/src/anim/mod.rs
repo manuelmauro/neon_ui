@@ -180,7 +180,7 @@ impl Holder for Faded {
 
 /// How a node takes the pointer: off it, held by a fade.
 impl Holdable for Pickable {
-    const HELD: HeldAs<Self> = HeldAs::At(|_| Pickable::IGNORE);
+    const HELD: HeldAs<Self> = HeldAs::at(|_| Pickable::IGNORE);
 }
 
 /// The animations alone, for a test that wants no more of the kit. Part of

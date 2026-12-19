@@ -126,7 +126,7 @@ as a public holder taken off by hand left the node locked for good.
     ring's in `UiPhase::BeforeLayout` just before layout, which follows
     `FocusRing` too; and the fade's of each ring it dims), or a removal,
     seen by a `Remove` observer and put back at the next command flush.
-- The value is read from the world (`HeldAs::At(fn(&World) -> T)`) as
+- The value is read from the world (`HeldAs::at(fn(&World) -> T)`) as
   the first holder takes a node over (`Held<T>`'s `Record::record`),
   and kept in the node's record, which `hold_back` holds the node at: a
   constant (`|_| Pickable::IGNORE`), or what a resource says, as a ring
@@ -168,6 +168,16 @@ as a public holder taken off by hand left the node locked for good.
   what that write sets off (a game's observer of it, run as the write
   is made, and the commands it queues, run at the write's flush) meets
   a held node, so a write it makes is seen as any write while held is.
+  A value the kit puts on a node that had none is the one write a
+  tick can't tell: Bevy runs an observer of the insert at the tick the
+  world is at, which the insert was made at, and a hook is no system at
+  all, so a write either makes in place lands at the kit's own tick.
+  Its commands land later and are told by tick. The kit tells a write
+  in place by its value instead (`HeldAs::At`'s `same`, for which a
+  value held is `PartialEq`): a node that has, once the insert is
+  made, other than what it is held at was written, and that write is
+  recorded and held back at once. One that writes the value held looks
+  as the kit's, as a write past change detection does.
 - Any change the kit makes to a node's components can run others' code:
   observers of what it changes, observers of any change (with no
   component), and commands they queue or that were queued before and
@@ -353,7 +363,9 @@ What this does not cover, held by a rule of its own:
   other node. One that writes the
   node again from there has its write seen as any write while held: a
   key put back as the keys are taken off is held off and is the node's
-  after; a lock or a value taken away as it is put on is held anew.
+  after; a lock or a value taken away as it is put on is held anew; a
+  value written over as it is put on, in place or by a command, is held
+  back and is the node's after.
 - A key that a game writes on a held node is recorded and is the node's
   once it is let go. One that a game takes off a held node can't be
   seen, because the node has none, so the one from before comes back.
