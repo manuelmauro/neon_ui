@@ -22,9 +22,8 @@
 //! size away. The kit's areas are not lit that way: a scroll moves what
 //! is in it, and a page swipe turns the pager in it.
 
+use crate::schedule::UiPhase;
 use bevy::{picking::Pickable, prelude::*, ui::IgnoreScroll};
-
-use crate::anim::FadeSystems;
 
 /// How deep the glow reaches into the area from its edge, in dp, though
 /// never past the area's middle.
@@ -157,15 +156,6 @@ fn lit(dp: f32) -> f32 {
     1.0 - (-dp.max(0.0) / PULL_SCALE).exp()
 }
 
-/// The glows' system: in `Update`, each area's edges light and fade, and
-/// their glows are painted, made and taken away. Something that pulls an
-/// area, or a fling it absorbs, runs before it, for the glow to show that
-/// frame; and it runs before the fades
-/// ([`FadeSystems`]), which dim a glow in a fading area as they dim the rest
-/// of it.
-#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
-pub struct OverscrollSystems;
-
 pub(crate) struct OverscrollPlugin;
 
 impl Plugin for OverscrollPlugin {
@@ -174,8 +164,12 @@ impl Plugin for OverscrollPlugin {
             .register_type::<OverscrollGlow>()
             .register_type::<Overscroll>()
             .register_type::<EdgeGlow>()
-            .configure_sets(Update, OverscrollSystems.before(FadeSystems))
-            .add_systems(Update, glow_edges.in_set(OverscrollSystems));
+            // It makes and takes away nodes, in the colour a kit lights in
+            // `Looks`: after `Behaviour`, where a fling or a carousel's pan
+            // pulls an edge, so a glow shows in the frame its edge lights;
+            // before layout, which lays it out in that frame; and before
+            // the fades dim it with its area in `FinalPaint`.
+            .add_systems(PostUpdate, glow_edges.in_set(UiPhase::Structure));
     }
 }
 
@@ -396,6 +390,43 @@ mod tests {
         assert!(o.glow(Edge::Right) < lit_now);
         o.advance(FADE_SECONDS);
         assert_eq!(o.glow(Edge::Right), 0.0);
+    }
+
+    /// An edge pulled before a frame glows in that frame, laid out along
+    /// the edge.
+    ///
+    /// Wrong answer: making the glow after this frame's layout, so it is
+    /// laid out only in the next frame. Ruled out by: the glow's laid-out
+    /// box, read in the frame of the pull.
+    #[test]
+    fn a_pulled_edge_glows_laid_out_in_that_frame() {
+        let mut app = ui_testkit::layout_app(400, 800, crate::HeadlessUiPlugin);
+        let area = app
+            .world_mut()
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(10),
+                    top: px(20),
+                    width: px(300),
+                    height: px(200),
+                    ..default()
+                },
+                Overscroll::default(),
+                // An area with nothing in it is not lit.
+                children![Node::default()],
+            ))
+            .id();
+        ui_testkit::frames(&mut app, 2);
+        app.world_mut()
+            .get_mut::<Overscroll>(area)
+            .unwrap()
+            .set(Edge::Top, 80.0);
+        app.update();
+        let glow = ui_testkit::one::<EdgeGlow>(&mut app);
+        let at = ui_testkit::rect(&app, glow);
+        assert_eq!(at.min, Vec2::new(10.0, 20.0));
+        assert_eq!(at.size(), Vec2::new(300.0, GLOW_DEPTH));
     }
 
     /// The light is brightest at the middle of its edge, and is out where

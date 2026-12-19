@@ -2,8 +2,6 @@
 //! screen, what it is drawn over and clipped by, which camera draws it,
 //! and when it goes.
 
-mod support;
-
 use bevy::{
     camera::{NormalizedRenderTarget, RenderTarget, RenderTargetInfo},
     ecs::schedule::ScheduleBuildSettings,
@@ -15,19 +13,20 @@ use bevy::{
     ui::{CalculatedClip, ComputedUiTargetCamera, ContentSize, UiGlobalTransform, UiStack},
     window::PrimaryWindow,
 };
+use headless_ui::schedule::UiPhase;
 use neon_ui::{
     NeonUiPlugin,
     anim::{AfterFade, FadeOut},
     containers::MODAL_Z,
     headless::DROPDOWN_Z,
-    overscroll::{Edge, EdgeGlow, Overscroll, OverscrollGlow, OverscrollSystems},
+    overscroll::{Edge, EdgeGlow, Overscroll, OverscrollGlow},
 };
 
 /// An app at scale 2 with an area 200 × 120 dp at (30, 50), held 80 dp past
 /// `edge`, and its glow laid out: a glow shows in the frame its edge
 /// lights.
 fn pulled(edge: Edge) -> (App, Entity) {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
     let area = spawn_area(&mut app, edge, area_node(200.0, 120.0));
     app.update();
     (app, area)
@@ -164,8 +163,8 @@ fn drawn_by(app: &mut App) -> Vec<Option<Entity>> {
 /// another window; and giving it the area's camera only as it is made.
 #[test]
 fn a_glow_is_drawn_by_its_areas_camera() {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
-    let default = support::one::<Camera>(&mut app);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
+    let default = ui_testkit::one::<Camera>(&mut app);
     let other = other_camera(&mut app);
     let area = spawn_pulled(&mut app, Edge::Top);
     app.world_mut()
@@ -228,7 +227,7 @@ fn an_area_takes_its_glow_with_it() {
 
 /// The one glow.
 fn glow(app: &mut App) -> Entity {
-    support::one::<EdgeGlow>(app)
+    ui_testkit::one::<EdgeGlow>(app)
 }
 
 /// Where `entity` is in the order the UI is drawn in, back to front.
@@ -248,7 +247,7 @@ fn drawn_at(app: &App, entity: Entity) -> usize {
 #[test]
 fn a_glow_is_drawn_over_the_layer_its_area_is_in() {
     for z in [MODAL_Z, DROPDOWN_Z] {
-        let mut app = support::layout_app(400, 300, NeonUiPlugin);
+        let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
         let layer = app
             .world_mut()
             .spawn((Node::default(), GlobalZIndex(z)))
@@ -280,7 +279,7 @@ fn a_glow_is_drawn_over_the_layer_its_area_is_in() {
 /// the parent.
 #[test]
 fn a_glow_is_clipped_with_its_area() {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
     let parent = app
         .world_mut()
         .spawn(Node {
@@ -338,7 +337,7 @@ fn a_glow_stays_on_its_edge_as_its_area_scrolls() {
             Rect::new(396.0, 100.0, 460.0, 340.0),
         ),
     ] {
-        let mut app = support::layout_app(400, 300, NeonUiPlugin);
+        let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
         let node = Node {
             flex_direction: direction,
             overflow,
@@ -383,7 +382,7 @@ fn a_glow_lights_the_inside_of_its_areas_border() {
         (Edge::Right, Rect::new(388.0, 108.0, 452.0, 332.0)),
         (Edge::Bottom, Rect::new(68.0, 268.0, 452.0, 332.0)),
     ] {
-        let mut app = support::layout_app(400, 300, NeonUiPlugin);
+        let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
         let node = Node {
             border: UiRect::all(px(4)),
             padding: UiRect::all(px(6)),
@@ -439,14 +438,14 @@ fn despawn_doomed(mut doomed: ResMut<Doomed>, mut commands: Commands) {
 /// and both are applied together after, the despawn first. No glow is
 /// left in any frame after the area has gone.
 fn doomed_app(frame: u32, area: impl FnOnce(&mut App) -> Entity) -> (App, Entity) {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
-    app.edit_schedule(Update, |schedule| {
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
+    app.edit_schedule(PostUpdate, |schedule| {
         schedule.set_build_settings(ScheduleBuildSettings {
             auto_insert_apply_deferred: false,
             ..default()
         });
     })
-    .add_systems(Update, despawn_doomed.before(OverscrollSystems));
+    .add_systems(PostUpdate, despawn_doomed.before(UiPhase::Structure));
     let area = area(&mut app);
     app.insert_resource(Doomed {
         area,
@@ -580,7 +579,7 @@ fn a_glow_shines_as_lit_as_its_edge() {
 /// nor for as long as the glow fades.
 #[test]
 fn a_glow_lets_the_pointer_through() {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
     let area = spawn_pulled(&mut app, Edge::Top);
     let row = Node {
         width: percent(100),
@@ -590,8 +589,8 @@ fn a_glow_lets_the_pointer_through() {
     let row = app.world_mut().spawn((row, ChildOf(area))).id();
     app.update();
 
-    let window = support::one::<PrimaryWindow>(&mut app);
-    let camera = support::one::<Camera>(&mut app);
+    let window = ui_testkit::one::<PrimaryWindow>(&mut app);
+    let camera = ui_testkit::one::<Camera>(&mut app);
     let target = app.world().get::<RenderTarget>(camera).unwrap();
     let target: NormalizedRenderTarget = target.normalize(Some(window)).unwrap();
     // 10 dp into the area: on the row, and on the glow over it.
@@ -685,7 +684,7 @@ fn a_glow_out_of_an_area_goes() {
 /// node with children is laid out by them, glow or not.
 #[test]
 fn an_area_with_nothing_in_it_is_not_lit() {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
     let node = Node {
         position_type: PositionType::Absolute,
         left: px(30),

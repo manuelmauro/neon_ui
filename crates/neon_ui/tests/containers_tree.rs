@@ -1,6 +1,6 @@
 //! The kit's containers under Bevy's real UI layout, in a 400 × 300 dp
-//! window, as `insta` snapshots: a modal over a screen, and settings
-//! with their controls, narrow and wide.
+//! window: a modal over a screen, and settings with their controls, narrow
+//! and wide, as `insta` snapshots; and a modal too tall for the window.
 
 mod support;
 
@@ -13,12 +13,14 @@ use neon_ui::{
     NeonUiPlugin,
     containers::{self, NeonCallout, NeonHeader, NeonModal, NeonSetting},
     controls::{Choice, ChoiceOption, NeonChoice, NeonTextButton},
+    scroll::NeonScroll,
     theme,
 };
 use support::Line;
+use ui_testkit::{frames, one, rect};
 
 fn app() -> App {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
     support::load_fonts(&mut app);
     app
 }
@@ -116,9 +118,34 @@ fn settings_narrow_and_wide() {
             app.update();
         }
         support::options_hold_their_labels(&mut app);
-        let setting = support::one::<NeonSetting>(&mut app);
+        let setting = ui_testkit::one::<NeonSetting>(&mut app);
         out.push_str(if wide { "\nwide:\n" } else { "narrow:\n" });
         out.push_str(&support::tree(&app, setting, &describe));
     }
     insta::assert_snapshot!(out);
+}
+
+/// A modal's panel stays inside the window however tall its contents, so a
+/// scroll in it scrolls.
+///
+/// Wrong answer: a panel as tall as its contents, centred, which runs out
+/// of the window at the top and the bottom.
+#[test]
+fn a_modal_taller_than_the_window_scrolls() {
+    let mut app = app();
+    let contents = bsn_list! {
+        @NeonScroll
+        Node { flex_grow: 1., min_height: px(0) }
+        Children [ Node { height: px(1000), flex_shrink: 0. } ]
+    };
+    app.world_mut().commands().spawn_scene(bsn! {
+        @NeonModal { @contents: contents, @width: px(300) }
+    });
+    frames(&mut app, 3);
+    let panel = one::<ModalDialog>(&mut app);
+    let scroll = one::<NeonScroll>(&mut app);
+    // The backdrop's padding, then the panel's border (thicker on top) and
+    // padding.
+    assert_eq!(rect(&app, panel), Rect::new(50.0, 16.0, 350.0, 284.0));
+    assert_eq!(rect(&app, scroll), Rect::new(67.0, 34.0, 333.0, 267.0));
 }
