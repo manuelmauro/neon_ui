@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: Popups are roots under their owner
-description: A popup layer stays a UI root of its own, tied to its owner by PopupOf, and what headless_ui applies to all under a node (a fade, a focus-within ring) follows PopupOf as it follows ChildOf.
+description: A popup layer stays a UI root of its own, tied to its owner by PopupOf, and what headless_ui applies to all under a node (a fade, a focus-within ring) follows PopupOf as it follows ChildOf. A root popup's UiTargetCamera is the kit's, kept to its owner's camera over any the game writes, as a child is drawn by its parent's.
 tags: [architecture, popups, fade]
 generated:
   by: arkouda/0.8.0
@@ -109,7 +109,25 @@ popups.
   painted parts, a dropdown's options), which a popup is not.
 - **What every popup gets from the popup module**: a root popup is drawn
   by its owner's UI camera, followed as it changes, and despawned with its
-  owner (`linked_spawn`). Bevy's visibility doesn't reach it from its
+  owner (`linked_spawn`).
+- **A root popup's camera is the kit's.** `follow_owners_cameras` keeps a
+  root popup's `UiTargetCamera` to the camera worked out for its owner
+  (`ComputedUiTargetCamera`), and overwrites one the game puts on it; it
+  is not held back as a game's write is under
+  `hold-back-what-others-write`. A popup is drawn for its owner, as a
+  child is for its parent: placed over the owner, on the owner's screen,
+  so another camera would draw it where the owner isn't. Bevy 0.20.1
+  itself reads `UiTargetCamera` only on a root
+  (`propagate_ui_target_cameras`, bevy_ui `update.rs`: each root's
+  `UiTargetCamera`, or the default UI camera, is propagated to all under
+  it, and a node with a parent is never made a source), so a child's
+  own camera is never its own either. A popup is a root only so that its
+  owner's layout, clip, stacking and input don't reach it; its camera
+  follows the owner as a child's would. A game that wants a layer drawn
+  by another camera spawns a root of its own, not a popup, or draws the
+  owner with that camera. A popup given a parent has its camera from
+  that parent, and the kit leaves its `UiTargetCamera` alone, as Bevy
+  ignores it. Bevy's visibility doesn't reach it from its
   owner: what spawns one closes or hides it while its owner is hidden, as
   a dropdown closes.
 - **A widget's own popups are marked.** `Popups` lists every popup of a
@@ -137,5 +155,8 @@ and takes no input, as an overscroll glow, is a child of what it decorates.
 - Bevy's own subtree effects don't follow `PopupOf` to a root popup:
   visibility and a `Display::None` ancestor. The popup module follows the
   owner's camera; closing or hiding on a hidden owner is each widget's.
+- A game's `UiTargetCamera` on a root popup is overwritten by the next
+  `PostUpdate`; one on a popup with a parent is left, and ignored by
+  Bevy, as on any child.
 - The fade walks one more relationship as it goes up from each faded
   node: a lookup on each root it reaches.

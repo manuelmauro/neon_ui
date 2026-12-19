@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: Hold back what others write
-description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, the HiddenFromScreenReaders mark and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
+description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled; a focus ring''s Outline, at the value the FocusRing resource gives; the ActivateOnPress, held off, and TapToActivate, held on, of a control inside a scroll), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, the HiddenFromScreenReaders mark and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value read from the world, which the owner of what it is read from moves held nodes to as that changes) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, the kit''s own writes over a held value (another hold_back''s, a fade''s dimming, which holds the node back first) are marked as its own, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
 tags: [architecture, input, focus]
 generated:
   by: arkouda/0.8.0
@@ -76,6 +76,28 @@ held by the fade (`anim/held.rs`) and by `Decoration`, each by a rule of
 its own, each knowing of the other by name: a third holder would have
 had to be taught to both.
 
+The focus rings were a seventh. `update_focus_rings` put the ring's
+`Outline` on each lit indicator and took the `Outline` off every other,
+so a game's own outline on any interactive widget was lost as soon as
+focus moved anywhere, and one written while the ring showed was
+overwritten. The ring isn't a constant: it is what the `FocusRing`
+resource says, which a kit restyles with its palette. And the fade dims
+it: a fade's colour writes (`anim/colours.rs`) mark the `Outline`
+changed, since Bevy 0.20.1's UI extraction redraws a node only for a
+change (`extract_uinode_changes`, bevy_ui_render), so a hold that knows
+a write by its change tick would take the fade's dimming for the game's
+outline. Bevy's layout reads the outline too (`ui_layout_system`, the
+`ComputedNode`'s outline width and offset).
+
+A scroll was an eighth. A control given `ActivateOnPress` inside a
+`Scroll` must activate on a tap there, or a drag couldn't start on it,
+so `tap_inside_scrolls` took its `ActivateOnPress` off and put a
+`TapToActivate` on, once, as it was given one inside a scroll. Moved
+out of the scroll, the control never had either back: it tapped for
+good, with a tap the game never gave it. Moved into one, it kept
+activating on press, since only a control given `ActivateOnPress` was
+looked at, and every frame looked.
+
 A first cut kept a record per holder for the keys and for a value, and
 a shared record only for the lock. That needed three traits, three
 record types and three ways to register, each with its own lifecycle; it allowed one holder of a
@@ -96,27 +118,52 @@ as a public holder taken off by hand left the node locked for good.
     seen by an `Insert` observer, or a removal, seen by a `Remove`
     observer and put back at the next command flush;
   - **at a value** (`Pickable` at `IGNORE`, `EntityCursor` at "not
-    allowed"): a write is a change, seen by change tick when
-    `hold_back::<T>` runs, which its reader schedules before it reads
-    the component (the fade's in `Last` before it dims, the cursor's in
-    `PreUpdate` before picking), or a removal, seen by a `Remove`
-    observer and put back at the next command flush.
+    allowed", a ring's `Outline` at the ring): a write is a change, seen
+    by change tick when it is next held back, which its reader
+    schedules before it reads the component (`hold_back::<T>`: the
+    fade's in `Last` before it dims, the cursor's in `PreUpdate` before
+    picking, the ring's in `UiPhase::FinalPaint` before it is drawn; the
+    ring's in `UiPhase::BeforeLayout` just before layout, which follows
+    `FocusRing` too; and the fade's of each ring it dims), or a removal,
+    seen by a `Remove` observer and put back at the next command flush.
+- The value is read from the world (`HeldAs::At(fn(&World) -> T)`) as
+  the first holder takes a node over (`Held<T>`'s `Record::take_over`),
+  and kept in the node's record, which `hold_back` holds the node at: a
+  constant (`|_| Pickable::IGNORE`), or what a resource says, as a ring
+  is held at what `FocusRing` says. The resource's owner follows it:
+  as it changes, it moves every record and node held to the value it
+  now gives (`Held::hold_at`, which `focus::hold_rings_back` calls),
+  writing only where that differs. Only a component held at a value
+  names where the value comes from; one held off or on has nothing to
+  name, and nothing is made for it.
+- Every write of the kit's to a held node is marked as its own in the
+  record, by its tick, so that no reader of the record takes it for
+  another's: those made from a command (taking a node over, holding it
+  anew after a removal), those `hold_back` makes (so that it can run
+  before each of several readers, one instance not taking another's
+  write for a game's), and those of a kit system that writes over the
+  held value as it reads it (`Held::write_over`): the fade dims a held
+  ring's colour. `write_over` holds the node back first, as `hold_back`
+  does, then has the system write, then marks the write as the kit's,
+  so a game's write made since the fade last ran, wherever it ran
+  against `UiPhase::FinalPaint`, is recorded before the fade finds it,
+  not dimmed and taken for the fade's. Nothing orders the fade against
+  the ring's other holds.
 - Since the held value is the component's, every holder of it on a
   node holds it alike, and they share one record of it there
   (`Held<T>`): what the node would have without any of them (the latest
   write by anyone else, or what it had), the tick of the kit's own last
-  write made from a command, and the set of holders, by component id.
+  write, and the set of holders, by component id.
   The first holder writes the held value and makes the record; the last
   one to let go takes the record off and puts back what it says. Any
   number of holders hold any component, each knowing nothing of the
   others, and the record can say whether the node would have it without
   one named holder (`Held::has_without`).
-- The kit's own writes to a held node made from a command (taking it
-  over, holding it anew after a removal) are known by their tick, which
-  the record keeps; each moves the world's change tick on, so that a
-  write straight after isn't taken for the kit's. Those made in
-  `hold_back` are older than its next run. The record never leaves the
-  node while it is held.
+- The kit's own writes to a held node made from a command move the
+  world's change tick on, so that a write straight after isn't taken
+  for the kit's. Each system run has its own tick, so one made by a
+  system is told from anyone else's. The record never leaves the node
+  while it is held.
 - A holder is a marker component on each node it holds (`Holder`,
   naming the components it holds: one, or a tuple), put on by `hold`
   and taken off by `let_go`. Its `on_remove` hook (`released`) lets go
@@ -202,6 +249,27 @@ as a public holder taken off by hand left the node locked for good.
   window shows a lock made between frames in the frame it is first
   seen. The pointer `interactive()` gives is only the one it starts
   with.
+- A focus ring is held by `focus::Ringed` on each lit indicator: its
+  `Outline` at the ring. `update_focus_rings` puts the holder on where a
+  ring comes, and takes it off where one goes, only as the focus, its
+  visibility or the indicators change (an indicator's marker put on
+  rings it at once, and one taken off lets go of its ring at once); a
+  ring restyled is followed by its hold.
+  The hold runs in `UiPhase::BeforeLayout`, inside Bevy's
+  `UiSystems::Layout` just before `ui_layout_system`, so that a write of
+  the game's ordered before layout, as Bevy has every write layout
+  reads, is held back before it is laid out, wherever it runs against
+  the kit's phases.
+- A control inside a scroll that would activate on press is held by
+  `scroll::TapsInScroll`: its `ActivateOnPress` off, and its
+  `TapToActivate` on. Inside a scroll is under one by `ChildOf`, which a
+  drag comes up through. It is held exactly while it is inside a scroll
+  and has `ActivateOnPress`, or would without the hold:
+  `tap_where_scrolled` applies that rule to a subtree whenever a control
+  is given `ActivateOnPress`, a node is given a parent or made a root,
+  or a `Scroll` is put on or taken off a node, at the next command
+  flush; and the walk is made only while some control would activate on
+  press. These are observers, not systems: no phase has a part in it.
 - Putting a tab of Bevy's `TabList` back on the keys marks the list's
   `SelectedTab` changed (`Holdable::put_back` of `TabIndex`): Bevy
   0.20.1's `update_tablist_derived_state` (bevy_ui_widgets, `tabs.rs`)
@@ -243,14 +311,12 @@ as a public holder taken off by hand left the node locked for good.
   committed page at once. They are entities the carousel spawns and
   owns, so there is no second writer.
 
-What this does not cover, each held by a rule of its own:
+What this does not cover, held by a rule of its own:
 
 - **Colours** the fade dims, multiplied through nested fades each frame
-  (`ColourTracks`).
-- **A value that isn't a constant.** The held value is the component's
-  `const`; a component held at a value worked out at run time (a focus
-  ring's `Outline`, from the `FocusRing` resource) would need the policy
-  to give it from the world.
+  (`ColourTracks`). They lie over what the hold holds: the fade dims a
+  held ring as it shows, and puts back what the hold left once it is
+  taken away.
 
 ## Consequences
 
@@ -297,9 +363,29 @@ What this does not cover, each held by a rule of its own:
   disabled, whatever it wrote meanwhile; one it took away then is gone
   after. One a game writes in `PreUpdate`, before picking reads it but
   after the kit holds it back, shows for that frame. A holder of a value
-  that lets go before `hold_back` runs in a frame puts back what was
-  recorded as of its last run, so each reader schedules both its
-  `hold_back` and its let go accordingly.
+  that lets go puts back what was recorded only if the component is
+  still as the kit last wrote it: one changed since is a write
+  `hold_back` hasn't seen yet, made after its last run and before the
+  let go is applied, and stays. So no reader orders its let go against
+  its `hold_back`.
+- A game's outline on an interactive widget is the widget's whenever its
+  ring doesn't show, whatever it wrote meanwhile; one it took away then
+  is gone after. One written before layout is held back before it is
+  laid out; one written after, before `UiPhase::FinalPaint`, before it
+  is drawn. One written in `Last` after `FinalPaint` is drawn in that
+  frame, in its own colour around the ring as laid out, and held back
+  in the next. A ring restyled while it shows is followed
+  at once. Each frame looks at the change tick of each lit ring's
+  outline, twice; nothing else.
+- A control that activates on press taps inside a scroll, however it
+  came there, and activates on press again once out of it, with the tap
+  it had, or none; what the game wrote to either meanwhile is its own
+  then, but for a removal of its `ActivateOnPress`, which is held off
+  the control, so the removal finds none and can't be seen: the game
+  takes it away once the control is out. Every `ChildOf` and `Scroll`
+  insert or removal runs one more observer, which queues work only
+  while a control in the world would activate on press; that work walks
+  the node's ancestors and subtree.
 - Screen readers meet only the page with the keys. During the first
   half of a slide, the page coming in is on show but not read; from half
   way, the page going away is on show but not read.

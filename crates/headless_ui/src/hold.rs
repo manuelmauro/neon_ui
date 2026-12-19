@@ -5,10 +5,12 @@
 //!
 //! One rule for all: while any holder holds a node, the component is held
 //! as the component's own policy says ([`Holdable::HELD`]): off the node,
-//! on it (a marker), or at a value. A write by anyone else meanwhile is
-//! seen and recorded, and the node is held back again; once the last
-//! holder lets go, the latest write recorded is put back, or, with none,
-//! what the node had before.
+//! on it (a marker), or at a value, which the policy reads from the
+//! world as a holder takes the node over, and which the owner of what
+//! it is read from moves every node held to as that changes
+//! ([`Held::hold_at`]). A write by anyone else meanwhile is seen and recorded, and the node is
+//! held back again; once the last holder lets go, the latest write
+//! recorded is put back, or, with none, what the node had before.
 //!
 //! The held value belongs to the component, not to a holder, so every
 //! holder of it on a node holds it alike, and they share one record of it
@@ -52,7 +54,7 @@ use bevy::{
 
 /// How a node held has a component, and so how a write by anyone else to
 /// it is seen.
-pub(crate) enum HeldAs<T> {
+pub(crate) enum HeldAs<T: Holdable> {
     /// Off the node. A write is the component's insert, seen as it is
     /// made, and taken off again at once: nothing reads it meanwhile. One
     /// taken away from a node that, held, has none can't be seen, so the
@@ -64,12 +66,17 @@ pub(crate) enum HeldAs<T> {
     /// marker, as a held node does (`insert_if_new`, or a component that
     /// requires it), makes no `Insert` and is not seen.
     On(T),
-    /// At a value. A write is a change, seen by the component's change
-    /// tick when [`hold_back`] next runs and held back then, or a removal,
-    /// seen as it is made and put back at the next command flush. A write
-    /// past change detection is not seen, as Bevy means it, nor is an
-    /// insert that inserts nothing, as for a marker.
-    At(T),
+    /// At a value, read from the world as the first holder takes a node
+    /// over, and kept in the node's record: a constant, or what a
+    /// resource says, which its owner moves every node held to as it
+    /// changes ([`Held::hold_at`]), as the focus rings follow
+    /// [`FocusRing`](crate::focus::FocusRing). A write is a change, seen
+    /// by the component's change tick when it is next held back
+    /// ([`hold_back`], [`Held::hold_back`]), or a removal, seen as it is
+    /// made and put back at the next command flush. A write past change
+    /// detection is not seen, as Bevy means it, nor is an insert that
+    /// inserts nothing, as for a marker.
+    At(fn(&World) -> T),
 }
 
 /// A component holders hold back from others' writes.
@@ -365,9 +372,14 @@ pub(crate) struct Held<T: Holdable> {
     /// What the node would have if no holder held it: the latest write by
     /// anyone else, or, with none, what it had before.
     without: Option<T>,
-    /// The world's change tick at the kit's own last write to the
-    /// component made from a command, as it takes the node over or holds
-    /// it anew: a write found at that tick is the kit's own.
+    /// What the node is held at, or on; none for a component held off.
+    at: Option<T>,
+    /// The tick of the kit's own last write to the component: made from
+    /// a command, as it takes the node over or holds it anew, or by a
+    /// system that holds it back ([`Held::hold_back`],
+    /// [`Held::hold_at`]) or writes over it as the kit's own
+    /// ([`Held::write_over`]). A write found at that tick is the kit's
+    /// own.
     ours: Option<Tick>,
     /// The holders that hold it.
     holders: Holders,
@@ -379,6 +391,80 @@ impl<T: Holdable> Held<T> {
     pub(crate) fn has_without(&self, holder: ComponentId) -> bool {
         self.without.is_some() || self.holders.any_but(holder)
     }
+
+    /// Records a write by anyone else to `found`, the node's `T`, made
+    /// since the system that gives it last ran, and holds the node back
+    /// at what it is held at: the kit's own write.
+    pub(crate) fn hold_back(&mut self, found: &mut Mut<T>)
+    where
+        T: PartialEq,
+    {
+        if self.see(found) {
+            self.hold(found);
+        }
+    }
+
+    /// Holds the node, whose `T` is `found`, at `at` from now on: for the
+    /// owner of what the held value is read from, as that changes. A
+    /// write by anyone else is recorded first.
+    pub(crate) fn hold_at(&mut self, at: T, found: &mut Mut<T>)
+    where
+        T: PartialEq,
+    {
+        self.see(found);
+        self.at = Some(at);
+        self.hold(found);
+    }
+
+    /// Records a write by anyone else to `found` made since the system
+    /// that gives it last ran, and says whether there was one.
+    fn see(&mut self, found: &Mut<T>) -> bool {
+        let written = found.is_changed() && self.ours != Some(found.last_changed());
+        if written {
+            self.without = Some(T::clone(found));
+        }
+        written
+    }
+
+    /// Writes what the node is held at over `found`, where it differs,
+    /// and marks the write as the kit's own.
+    fn hold(&mut self, found: &mut Mut<T>)
+    where
+        T: PartialEq,
+    {
+        if let Some(at) = &self.at
+            && found.set_if_neq(at.clone())
+        {
+            self.ours = Some(found.last_changed());
+        }
+    }
+
+    /// Has `write` write over what `node` is held at, as the kit's own
+    /// write: for a system of the kit that writes the held component as
+    /// it reads it, as a fade dims a ring's colour. `part` is the node's
+    /// `T` in `node`. The node is held back first ([`Held::hold_back`]),
+    /// so that a write by anyone else since the system last ran is
+    /// recorded, not written over; and the system's own write after is
+    /// marked as the kit's, so that no hold takes it for anyone else's.
+    /// `write` is given the latest write recorded, if any, which was
+    /// recorded as found and may hold the system's own earlier writes
+    /// over the held value, so that it can see them through.
+    pub(crate) fn write_over<N>(
+        &mut self,
+        node: &mut N,
+        part: impl Fn(&mut N) -> Option<Mut<'_, T>>,
+        write: impl FnOnce(&mut N, Option<&mut T>),
+    ) where
+        T: PartialEq,
+    {
+        if let Some(mut found) = part(node) {
+            self.hold_back(&mut found);
+        }
+        write(node, self.without.as_mut());
+        if let Some(found) = part(node) {
+            self.ours = Some(found.last_changed());
+        }
+    }
 }
 
 impl<T: Holdable> Record for Held<T> {
@@ -388,21 +474,35 @@ impl<T: Holdable> Record for Held<T> {
 
     fn take_over(node: &mut EntityWorldMut, holders: Holders) -> Self {
         let without = node.get::<T>().cloned();
-        let ours = match T::HELD {
-            HeldAs::Off => {
+        let at = held_value::<T>(node.world());
+        let ours = match &at {
+            None => {
                 node.remove::<T>();
                 None
             }
-            HeldAs::On(held) | HeldAs::At(held) => Some(write(node, held)),
+            Some(held) => Some(write(node, held.clone())),
         };
         Held {
             without,
+            at,
             ours,
             holders,
         }
     }
 
+    /// A component held at a value that was changed since the kit's last
+    /// write is somebody else's latest write, made after the last look at
+    /// the node (by [`hold_back`] in a frame its holder lets go, before
+    /// the let go is applied at a command flush): it stays.
     fn put_back(self, node: &mut EntityWorldMut) {
+        if let HeldAs::At(_) = T::HELD
+            && node
+                .get_ref::<T>()
+                .is_some_and(|found| self.ours != Some(found.last_changed()))
+        {
+            T::put_back(node);
+            return;
+        }
         match self.without {
             Some(without) => {
                 node.insert(without);
@@ -464,6 +564,16 @@ impl Holders {
     }
 }
 
+/// The value a node taken over is held at, or on, as `world` has it now;
+/// none for one held off.
+fn held_value<T: Holdable>(world: &World) -> Option<T> {
+    match T::HELD {
+        HeldAs::Off => None,
+        HeldAs::On(held) => Some(held),
+        HeldAs::At(value) => Some(value(world)),
+    }
+}
+
 /// Writes `held` on `node`: the tick of the write, which moves the world's
 /// change tick on past it, so that a write straight after it, before any
 /// system runs, isn't taken for the kit's.
@@ -517,9 +627,6 @@ fn taken<T: Holdable>(
 /// took it, and marks the write as the kit's own. Gone, let go of, or
 /// given `T` again since, it is left as it is.
 fn hold_anew<T: Holdable>(world: &mut World, entity: Entity) {
-    let (HeldAs::On(held) | HeldAs::At(held)) = T::HELD else {
-        return;
-    };
     let Ok(mut node) = world.get_entity_mut(entity) else {
         return;
     };
@@ -530,26 +637,27 @@ fn hold_anew<T: Holdable>(world: &mut World, entity: Entity) {
     let Some(mut record) = node.get_mut::<Held<T>>() else {
         return;
     };
+    let Some(held) = record.at.clone() else {
+        return;
+    };
     record.ours = Some(tick);
     node.insert(held);
     world.increment_change_tick();
 }
 
 /// Records each write by anyone else to a `T` held at a value, and holds
-/// the node back again. Visits only the nodes whose `T` was written since
-/// it last ran, so that a frame no one writes to costs nothing here. A
-/// holder that lets go before it runs puts back what it recorded last.
-pub(crate) fn hold_back<T: Holdable>(mut written: Query<(&mut Held<T>, &mut T), Changed<T>>) {
-    let HeldAs::At(held) = T::HELD else {
-        return;
-    };
-    for (mut record, mut found) in &mut written {
-        if record.ours == Some(found.last_changed()) {
-            continue;
-        }
-        record.without = Some(found.clone());
-        // Written here, it is older than this system's next run.
-        *found = held.clone();
+/// the node back again ([`Held::hold_back`]), before a reader of `T`
+/// reads it. Writes only to the nodes whose `T` was written since it last
+/// ran, so that a frame no one writes to costs nothing here but a look at
+/// each held node's change tick, as Bevy's `Changed` does.
+///
+/// Its own writes are marked as the kit's, so that it can run in more
+/// than one place in a frame, before each reader of `T`: one instance
+/// doesn't take another's write for anyone else's.
+pub(crate) fn hold_back<T: Holdable + PartialEq>(mut nodes: Query<(&mut Held<T>, &mut T)>) {
+    for (mut record, mut found) in &mut nodes {
+        // No one reads a record's change: only the component's is marked.
+        record.bypass_change_detection().hold_back(&mut found);
     }
 }
 
@@ -602,7 +710,7 @@ mod tests {
     struct Shade(u8);
 
     impl Holdable for Shade {
-        const HELD: HeldAs<Self> = HeldAs::At(Shade(0));
+        const HELD: HeldAs<Self> = HeldAs::At(|_| Shade(0));
     }
 
     fn app() -> App {

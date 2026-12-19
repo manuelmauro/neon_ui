@@ -7,7 +7,8 @@
 //!
 //! - nothing layout or visibility propagation reads is written after
 //!   [`UiPhase::FocusRings`], except past change detection, as
-//!   [`ImageRedraw`](crate::redraw::ImageRedraw) does; after layout, write
+//!   [`ImageRedraw`](crate::redraw::ImageRedraw) does, or to hold back
+//!   what others wrote in [`UiPhase::BeforeLayout`]; after layout, write
 //!   only what is drawn or read by the accessibility tree;
 //! - a pass that needs the last word goes at a schedule boundary;
 //! - each field has one owner, which writes it only on a real change;
@@ -20,8 +21,10 @@
 //! the kits' widgets and their headless parts take it up, so it shows in
 //! that frame. One that reads what the kits did in the frame (a look, a
 //! label, a [`ContentInk`](crate::paint::ContentInk)) goes after
-//! [`UiPhase::Looks`]. One that colours nodes in `Last` goes before
-//! [`UiPhase::FinalPaint`]. A system ordered against none of them may run
+//! [`UiPhase::Looks`]. One that writes what layout reads in `PostUpdate`,
+//! a widget's `Outline` among it, goes before Bevy's layout
+//! (`UiSystems::Layout`), as Bevy has it. One that colours nodes in `Last`
+//! goes before [`UiPhase::FinalPaint`]. A system ordered against none of them may run
 //! on either side of any phase of its schedule, from frame to frame.
 
 use bevy::{
@@ -31,8 +34,8 @@ use bevy::{
 };
 
 /// The phases of a frame the kits' systems run in, in the order they run.
-/// Layout (Bevy's [`UiSystems::Layout`]) comes between
-/// [`FocusRings`](UiPhase::FocusRings) and
+/// Layout (Bevy's `ui_layout_system`) comes between
+/// [`BeforeLayout`](UiPhase::BeforeLayout) and
 /// [`AfterLayout`](UiPhase::AfterLayout), and render extraction after
 /// [`FinalPaint`](UiPhase::FinalPaint).
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -42,9 +45,8 @@ pub enum UiPhase {
     /// and before picking copies the hovered widget's cursor to the
     /// window (`PickingSystems::Last`): lost drags and swipes are
     /// forgotten, focus under a fade or on a carousel's page off the keys
-    /// is let go, controls in a scroll are set to activate on a tap, and
-    /// the game's writes to a cursor held at "not allowed" (a widget that
-    /// looks disabled) are held back.
+    /// is let go, and the game's writes to a cursor held at "not allowed"
+    /// (a widget that looks disabled) are held back.
     Ready,
     /// In `PreUpdate`, after picking and focus dispatch: what they and the
     /// window sent is read into kit state. Drags and swipes end, flings
@@ -82,6 +84,12 @@ pub enum UiPhase {
     /// set this can be ordered against: they may see focus let go here a
     /// frame late.
     FocusRings,
+    /// In `PostUpdate`, in Bevy's [`UiSystems::Layout`] just before layout
+    /// reads the nodes (`ui_layout_system`), so after every system ordered
+    /// before layout: the last word over what layout reads that the kit
+    /// holds at a value. The game's writes to a focus ring's outline are
+    /// held back, and the rings restyled.
+    BeforeLayout,
     /// In `PostUpdate`, after layout and what Bevy works out from it
     /// (`UiSystems::PostLayout`: clipping, text, the accessibility nodes'
     /// labels and bounds), and before the accessibility tree is built:
@@ -93,12 +101,14 @@ pub enum UiPhase {
     /// under a fade, or on a carousel page off the keys) that someone
     /// showed is hidden again.
     AfterLayout,
-    /// In `Last`: the fades, which hold back a node's `Pickable`, dim its
-    /// colours and put back what no fade covers any more, after everything
-    /// `Update` and `PostUpdate` spawn, move or colour: what a fade dims is
-    /// dimmed in the frame that draws it, however late in it a node came
-    /// under the fade or was given a colour. Bevy's UI and text read those
-    /// colours only to draw them, so dimming them last costs no frame. A
+    /// In `Last`: the focus rings held back from the game's writes made
+    /// after layout, and the fades, which hold back a node's `Pickable`
+    /// and its focus ring's `Outline`, dim its colours and put back what no fade
+    /// covers any more, after everything `Update` and `PostUpdate`
+    /// spawn, move or colour: what a fade dims is dimmed in the frame
+    /// that draws it, however late in it a node came under the fade or was
+    /// given a colour. Bevy's UI and text read those colours only to draw
+    /// them, so dimming them last costs no frame. A
     /// system that reads one under a fade after `Update`, as bevy_feathers'
     /// themed icons read their `TextColor` in `PostUpdate`, gets it as it
     /// stands then: as the fade dimmed it the frame before, or undimmed if
@@ -139,6 +149,9 @@ impl Plugin for PhasesPlugin {
                     .after(MenuFocusSystem)
                     .before(InputFocusSystems::FocusChangeEvents)
                     .before(UiSystems::Layout),
+                BeforeLayout
+                    .in_set(UiSystems::Layout)
+                    .before(bevy::ui::ui_layout_system),
                 AfterLayout
                     .after(UiSystems::Layout)
                     .after(UiSystems::PostLayout)
@@ -191,6 +204,15 @@ mod tests {
         (N, app.world_mut().init_resource::<Pair<N>>())
     }
 
+    /// A game's systems that write what layout reads, ordered before
+    /// layout as Bevy has it, and against no phase.
+    #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+    struct GameBeforeLayout;
+
+    /// Systems that run after Bevy's layout itself, in its set or not.
+    #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+    struct GameAfterLayout;
+
     /// Each phase is ordered after the one before it and against each
     /// Bevy set it is placed against, in an app with the kit and Bevy's
     /// input, picking, focus, widgets and UI.
@@ -210,6 +232,11 @@ mod tests {
         use UiPhase::*;
         let mut app = ui_testkit::layout_app(400, 800, HeadlessUiPlugin);
         app.init_resource::<Ran>();
+        app.configure_sets(PostUpdate, GameBeforeLayout.before(UiSystems::Layout))
+            .configure_sets(
+                PostUpdate,
+                GameAfterLayout.after(bevy::ui::ui_layout_system),
+            );
         let (focus_events, propagate) = (
             InputFocusSystems::FocusChangeEvents,
             VisibilitySystems::VisibilityPropagate,
@@ -296,6 +323,22 @@ mod tests {
             (
                 pair::<19>(&mut app, PreUpdate, Ready, PickingSystems::Last),
                 "Ready, picking's cursor",
+            ),
+            (
+                pair::<20>(&mut app, PostUpdate, FocusRings, BeforeLayout),
+                "FocusRings, BeforeLayout",
+            ),
+            (
+                pair::<21>(&mut app, PostUpdate, GameBeforeLayout, BeforeLayout),
+                "a game's write before layout, BeforeLayout",
+            ),
+            (
+                pair::<22>(&mut app, PostUpdate, BeforeLayout, GameAfterLayout),
+                "BeforeLayout, layout",
+            ),
+            (
+                pair::<23>(&mut app, PostUpdate, BeforeLayout, AfterLayout),
+                "BeforeLayout, AfterLayout",
             ),
         ];
         app.update();

@@ -235,7 +235,7 @@ impl Holder for LooksDisabled {
 
 /// The cursor on a widget: "not allowed" while it looks disabled.
 impl Holdable for EntityCursor {
-    const HELD: HeldAs<Self> = HeldAs::At(EntityCursor::System(SystemCursorIcon::NotAllowed));
+    const HELD: HeldAs<Self> = HeldAs::At(|_| EntityCursor::System(SystemCursorIcon::NotAllowed));
 }
 
 /// Whether a control takes input: it doesn't, held locked. As the holders

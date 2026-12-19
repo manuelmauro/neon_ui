@@ -54,6 +54,24 @@ impl ColourTracks {
         self.left = left;
     }
 
+    /// Sees the fade's own dimming through in `outline`, a write to the
+    /// node's outline recorded as it was found, which the fade may have
+    /// dimmed: a colour as the fade left the outline is the one it dims
+    /// from, as the fade itself takes a colour found so ([`Shape::Fixed`]).
+    /// A ring's field written under a fade is so recorded with the ring's
+    /// own colour, not with the fade's dimming of it.
+    pub(super) fn see_through(&self, outline: &mut Outline) {
+        let track = self
+            .tracks
+            .iter()
+            .find(|t| (t.component, t.slot) == (OUTLINE, 0));
+        if let Some(track) = track
+            && dim(track.base, self.left) == outline.color
+        {
+            outline.color = track.base;
+        }
+    }
+
     /// Puts each of the node's colours back as it would be without the
     /// fade, but for those written since the fade last painted them.
     pub(super) fn put_back(&self, node: &mut PaintedItem) {
@@ -62,6 +80,9 @@ impl ColourTracks {
         node.paint(&mut brush);
     }
 }
+
+/// The number of the outline among the components [`Painted`] goes over.
+const OUTLINE: u8 = 4;
 
 /// A colour being faded: what it would be without the fade. Each colour
 /// is tracked on its own, so a write to one leaves the others as the fade
@@ -359,6 +380,11 @@ pub(super) struct Painted {
 }
 
 impl PaintedItem<'_, '_> {
+    /// The node's outline, if it has one.
+    pub(super) fn outline(&mut self) -> Option<Mut<'_, Outline>> {
+        self.outline.as_mut().map(Mut::reborrow)
+    }
+
     /// Goes over each component, always in this order, which numbers them.
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) {
@@ -366,6 +392,7 @@ impl PaintedItem<'_, '_> {
         brush.component(self.outer.as_mut());
         brush.component(self.border.as_mut());
         brush.component(self.outline.as_mut());
+        debug_assert_eq!(brush.component, OUTLINE, "the outline's number");
         brush.component(self.background_gradient.as_mut());
         brush.component(self.border_gradient.as_mut());
         brush.component(self.shadow.as_mut());

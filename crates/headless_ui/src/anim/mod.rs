@@ -6,10 +6,10 @@ mod inert;
 use bevy::{ecs::relationship::Relationship, picking::Pickable, prelude::*};
 
 use crate::a11y::HiddenFlag;
-use crate::hold::{self, HeldAs, Holdable, Holder, Keys, hold_back};
+use crate::hold::{self, Held, HeldAs, Holdable, Holder, Keys, hold_back};
 use crate::popup::{PopupOf, UiTree};
 use crate::schedule::UiPhase;
-use colours::{ColourTracks, Painted};
+use colours::{ColourTracks, Painted, PaintedItem};
 
 /// What becomes of a node once it has faded out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -180,7 +180,7 @@ impl Holder for Faded {
 
 /// How a node takes the pointer: off it, held by a fade.
 impl Holdable for Pickable {
-    const HELD: HeldAs<Self> = HeldAs::At(Pickable::IGNORE);
+    const HELD: HeldAs<Self> = HeldAs::At(|_| Pickable::IGNORE);
 }
 
 /// The animations alone, for a test that wants no more of the kit. Part of
@@ -331,30 +331,80 @@ fn tick_fades(
 
 /// Dims every node under a fade by as much as its fades have gone, and
 /// puts back the nodes no fade covers any more.
+///
+/// A ring's outline held at the ring (see [`crate::focus`]) is dimmed as
+/// it shows. The fade holds it back itself before it paints it, so that
+/// a game's write made since the fade last ran, wherever it ran, is
+/// recorded and not dimmed, and marks the dimming as the kit's own write,
+/// so that no hold takes it for the game's outline
+/// ([`Held::write_over`]). A write recorded with the ring's colour as the
+/// fade left it, one field written, has the ring's own colour.
+///
+/// Ringed nodes are gone over apart, so that every other node, nearly
+/// all of them, is painted as it was before rings were held (`fading/*`
+/// in the benches).
 fn fade(
     roots: Query<(&FadeOut, &Fading)>,
-    mut nodes: Query<(Entity, &mut Faded, Painted)>,
+    mut nodes: Query<(Entity, &mut Faded, Painted), Without<Held<Outline>>>,
+    mut rings: Query<(Entity, &mut Faded, Painted, &mut Held<Outline>)>,
     tree: UiTree,
     mut commands: Commands,
 ) {
-    for (entity, mut faded, mut painted) in &mut nodes {
-        // Every fade around the node, its own included, takes its share.
-        let left = tree
-            .up(entity)
+    // Every fade around the node, its own included, takes its share.
+    let left = |entity| {
+        tree.up(entity)
             .filter_map(|e| roots.get(e).ok())
-            .map(|(fade, fading)| fade.left(fading.elapsed))
-            .reduce(|a, b| a * b);
-        if let Some(left) = left {
-            faded.colours.fade(left, &mut painted);
-            continue;
+            .map(|(fade, fading): (&FadeOut, &Fading)| fade.left(fading.elapsed))
+            .reduce(|a, b| a * b)
+    };
+    for (entity, mut faded, mut painted) in &mut nodes {
+        paint(
+            entity,
+            left(entity),
+            &mut faded,
+            &mut painted,
+            &mut commands,
+        );
+    }
+    for (entity, mut faded, mut painted, mut ring) in &mut rings {
+        let left = left(entity);
+        // No one reads a record's change: only the outline's is marked.
+        ring.bypass_change_detection().write_over(
+            &mut painted,
+            PaintedItem::outline,
+            |painted, written| {
+                // A ring's write recorded as the fade left the ring, seen
+                // through before the fade paints the ring again.
+                if let Some(written) = written {
+                    faded.colours.see_through(written);
+                }
+                paint(entity, left, &mut faded, painted, &mut commands);
+            },
+        );
+    }
+}
+
+/// Dims a node under a fade by `left` of its colours, or, with no fade
+/// over it any more, puts back what the fade held back.
+#[inline(always)]
+fn paint(
+    entity: Entity,
+    left: Option<f32>,
+    faded: &mut Faded,
+    painted: &mut PaintedItem,
+    commands: &mut Commands,
+) {
+    match left {
+        Some(left) => faded.colours.fade(left, painted),
+        None => {
+            // The fade has been taken away: what it held back is put back.
+            faded.colours.put_back(painted);
+            commands.queue(move |world: &mut World| {
+                if let Ok(mut node) = world.get_entity_mut(entity) {
+                    hold::let_go::<Faded>(&mut node);
+                }
+            });
         }
-        // The fade has been taken away: what it held back is put back.
-        faded.colours.put_back(&mut painted);
-        commands.queue(move |world: &mut World| {
-            if let Ok(mut node) = world.get_entity_mut(entity) {
-                hold::let_go::<Faded>(&mut node);
-            }
-        });
     }
 }
 
@@ -1997,5 +2047,32 @@ mod tests {
         app.world_mut().entity_mut(root).remove::<FadeOut>();
         app.update();
         assert_eq!(tint(&app), RED, "put back");
+    }
+
+    /// An outline a game system writes in `Last` after the ring's hold
+    /// there, and before the fade, is the game's: held back while the ring
+    /// shows, dimmed or not, and the part's once the ring and the fade go.
+    ///
+    /// Wrong answer: a fade that relies on the ring's hold running just
+    /// before it, which takes such a write for the colour it fades from,
+    /// and its dimming of it for the kit's own write, so the part shows
+    /// the game's width while held, and the gold outline once the ring
+    /// goes. Ruled out by: the ring's width, held, and the blue outline
+    /// after.
+    #[test]
+    fn an_outline_written_just_before_the_fade_is_held_back_and_kept() {
+        use crate::focus::tests::*;
+        let (mut app, _, part) = fading_part();
+        assert_dimmed_ring(&app, part, "before");
+        let blue = Outline::new(px(5), px(2), BLUE);
+        app.init_resource::<Write>()
+            .add_systems(Last, write_once.after(hold_back::<Outline>).before(fade));
+        app.world_mut().resource_mut::<Write>().0 = Some((part, blue));
+        app.update();
+        assert_dimmed_ring(&app, part, "as written");
+        app.update();
+        assert_dimmed_ring(&app, part, "after");
+        ring_and_fade_go(&mut app, part);
+        assert_eq!(outline(&app, part), Some(blue));
     }
 }
