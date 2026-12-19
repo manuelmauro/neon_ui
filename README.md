@@ -11,7 +11,7 @@ Cargo workspace:
 | [`benches`](crates/benches) | Development only: what the kits cost, in time (`just bench`) and memory (`just bench-memory`), with nothing drawn. |
 | [`screens`](crates/screens) | Development only: whole screens in each kit, which the showcase shows, the tests pin and the benchmarks time. |
 | [`ui_testkit`](crates/ui_testkit) | Development only: the windowless apps and the scripted finger the kits' tests and benchmarks share. |
-| [`showcase`](crates/showcase) | Those screens, to look at: the same one in each kit (`just showcase pastel`, `just showcase neon`) and neon's gallery (`just showcase gallery`), or `just screenshot neon out.png` to capture it in headless Chrome. |
+| [`showcase`](crates/showcase) | Those screens, to look at: the same one in each kit (`just showcase pastel`, `just showcase neon`) and neon's gallery (`just showcase gallery`); `just screenshot neon out.png` to capture it in headless Chrome, or `just bench-render neon` to time it drawn for real. |
 
 The two kits are looks over the same core, so they behave alike to the
 finger, the mouse, the keyboard and the screen reader. One change to the
@@ -31,8 +31,9 @@ pastel_ui = { git = "https://github.com/manuelmauro/ui_kits", rev = "..." }
 `just ci` checks the format, lints the kits, their screens and the
 benchmarks with only the kits' own Bevy features, then with the tests
 (which turn on Bevy's `debug`, for component names) and the showcase (which
-turns on all of them), and runs the tests. It times nothing: that is
-`just bench`, by hand.
+turns on all of them), and runs the tests, the benchmarks' and the
+showcase's included. It times nothing: that is `just bench` and
+`just bench-render`, by hand.
 
 ## License
 
