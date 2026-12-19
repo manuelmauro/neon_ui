@@ -20,8 +20,12 @@ use crate::schedule::UiPhase;
 use bevy::{
     ecs::event::EventPattern,
     input::touch::{TouchInput, TouchPhase},
-    picking::events::{
-        PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll,
+    picking::{
+        PickingSystems,
+        events::{
+            PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll,
+        },
+        pointer::PointerId,
     },
     prelude::*,
     ui::{Checked, InteractionDisabled, Pressed, UiScale},
@@ -96,6 +100,9 @@ impl Scroll {
 #[derive(Component, Clone, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct ScrollDrag {
+    /// The pointer driving the drag, from its first move; or the pointer
+    /// that caught a fling (the mouse's too), until it lets go.
+    pointer: Option<PointerId>,
     /// How far the drag went, in dp, until it picks its way.
     travelled: Vec2,
     scrolling: bool,
@@ -272,6 +279,7 @@ fn drag_scroll(
     if state.sideways {
         return;
     }
+    state.pointer.get_or_insert(drag.pointer.id);
     let scale = ui_scale.0.max(f32::EPSILON);
     let delta = drag.delta / scale;
     state.track(time.elapsed_secs_f64(), -delta.y);
@@ -383,58 +391,68 @@ fn let_go_of_strays(
     }
 }
 
-/// Forgets the drags whose end never came, as the platform cancels the
-/// last finger or a new gesture begins.
+/// Forgets the drags whose end never came: those of a touch the platform
+/// cancelled, or that is gone as a new touch starts.
 ///
 /// A drag ends with a drag end or a cancel, which picking sends only to
 /// what the pointer hovers. When the platform takes a touch over (an
 /// Android edge gesture, Back or Home, cancels it), the cancel can miss
 /// the scroll: its drag would never end, and having gone sideways, it
 /// would leave every later drag to a swipe around it, so the scroll would
-/// stop scrolling and a drag would land as a tap. The platform's cancel
-/// of the last finger, or the first finger of a new gesture, proves any
-/// drag still under way is lost: it is let go, as a cancel would, keeping
-/// a fling the new touch then catches.
+/// stop scrolling and a drag would land as a tap. So as a touch is
+/// cancelled or starts, a drag whose own touch is lost (see
+/// [`touch_lost`]) is let go, as a cancel would, keeping a fling the new
+/// touch then catches.
+/// A mouse's drag, or a touch's still down, is left alone.
 pub(crate) fn forget_lost_drags(
-    mut touches: MessageReader<TouchInput>,
-    active: Option<Res<Touches>>,
+    touches: Option<Res<Touches>>,
     mut scrolls: Query<(&mut ScrollDrag, &mut Overscroll)>,
     mut commands: Commands,
 ) {
-    if !lost_touch(&mut touches, active.as_deref()) {
+    let Some(touches) = touches else {
         return;
-    }
+    };
     for (mut state, mut overscroll) in &mut scrolls {
-        let forgotten = ScrollDrag {
-            fling: state.fling,
-            ..default()
-        };
-        // Any trace of a drag counts as one under way, down to the samples
-        // of moves that cancelled out. A scroll with none is left
-        // untouched, not marked changed.
-        if *state == forgotten {
+        if !state
+            .pointer
+            .is_some_and(|pointer| touch_lost(pointer, &touches))
+        {
             continue;
         }
         overscroll.release();
         if let Some(control) = state.held.take() {
             commands.entity(control).queue_silenced(release_control);
         }
-        *state = forgotten;
+        *state = ScrollDrag {
+            fling: state.fling,
+            ..default()
+        };
     }
 }
 
-/// Whether a drag still under way is lost: a new gesture began (its
-/// first finger), or the platform cancelled the last finger down.
-pub(crate) fn lost_touch(
-    touches: &mut MessageReader<TouchInput>,
-    active: Option<&Touches>,
-) -> bool {
-    let fingers = active.map_or(0, |active| active.iter().count());
-    touches.read().any(|touch| match touch.phase {
-        TouchPhase::Started => fingers <= 1,
-        TouchPhase::Canceled => fingers == 0,
-        _ => false,
-    })
+/// Whether the drag of `pointer` is lost, as of this frame's `touches`:
+/// it is a touch's, a touch was cancelled or started this frame, and its
+/// own is not just lifted, and is either not down or down anew. The
+/// mouse's and custom pointers' drags are never lost. Only a cancel or a
+/// new gesture can reveal one lost; a touch lifted ends its drag itself,
+/// later this frame, even as another lands.
+///
+/// A touch that started this frame is not the one whose drag was kept
+/// from before: platforms reuse ids (Android gives every gesture's first
+/// finger id 0), so a lost touch whose cancel never came can start again
+/// under its own id, or be cancelled and started again in one frame.
+/// That holds only while this runs before picking sends the frame's
+/// drags. A touch both lifted and started this frame may be a new tap
+/// whose end never comes, or a finger lifted as another lands under its
+/// id; `Touches` can't tell them apart, and the end on its way wins.
+pub(crate) fn touch_lost(pointer: PointerId, touches: &Touches) -> bool {
+    let Some(id) = pointer.get_touch_id() else {
+        return false;
+    };
+    let changed = touches.any_just_canceled() || touches.any_just_pressed();
+    changed
+        && !touches.just_released(id)
+        && (touches.get_pressed(id).is_none() || touches.just_pressed(id))
 }
 
 /// A touch on a flinging scroll catches it: the scroll stops, and the
@@ -464,6 +482,7 @@ fn catch_flings(
         {
             commands.entity(control).queue_silenced(hold_control);
             state.held = Some(control);
+            state.pointer = Some(press.pointer.id);
         }
     }
 }
@@ -487,6 +506,7 @@ fn let_go_caught(
             }
             if let Some(control) = state.held.take() {
                 commands.entity(control).queue_silenced(release_control);
+                state.pointer = None;
             }
         }
     }
@@ -683,7 +703,13 @@ impl Plugin for ScrollPlugin {
             .add_systems(
                 PreUpdate,
                 (
-                    forget_lost_drags.in_set(UiPhase::Ready),
+                    // With this frame's touches, and before picking sends
+                    // this frame's drags (from its `Hover` set), which
+                    // record their pointer and must start from a forgotten
+                    // state.
+                    forget_lost_drags
+                        .in_set(UiPhase::Ready)
+                        .before(PickingSystems::ProcessInput),
                     // A touch that lands on a flinging scroll and lifts in
                     // one frame: the fling is caught, and the control it
                     // held off is let go, in that order, or the control
@@ -707,7 +733,7 @@ mod tests {
     };
 
     use bevy::{
-        picking::{cursor::EntityCursor, events::PointerClick},
+        picking::{cursor::EntityCursor, events::PointerClick, pointer::PointerId},
         window::SystemCursorIcon,
     };
 
@@ -741,6 +767,8 @@ mod tests {
             bevy::ui_widgets::ButtonPlugin,
             bevy::ui_widgets::CheckboxPlugin,
             bevy::ui_widgets::RadioGroupPlugin,
+            // Picking's sets, in its order; the tests send its events.
+            bevy::picking::PickingPlugin,
             HeadlessUiPlugin,
         ))
         .init_resource::<UiScale>()
@@ -1152,11 +1180,8 @@ mod tests {
         assert_eq!(app.world().resource::<Chosen>().0, [second]);
     }
 
-    fn touch() -> bevy::picking::events::Pointer {
-        use bevy::{
-            camera::NormalizedRenderTarget,
-            picking::pointer::{Location, PointerId},
-        };
+    fn pointer(id: PointerId) -> bevy::picking::events::Pointer {
+        use bevy::{camera::NormalizedRenderTarget, picking::pointer::Location};
         let location = Location {
             target: NormalizedRenderTarget::None {
                 width: 400,
@@ -1164,18 +1189,31 @@ mod tests {
             },
             position: Vec2::ZERO,
         };
-        bevy::picking::events::Pointer::new(PointerId::Touch(1), location)
+        bevy::picking::events::Pointer::new(id, location)
     }
 
-    fn drag_by(app: &mut App, on: Entity, delta: Vec2) {
+    /// The finger the tests drag with: touch 1.
+    fn touch() -> bevy::picking::events::Pointer {
+        pointer(PointerId::Touch(1))
+    }
+
+    fn mouse() -> bevy::picking::events::Pointer {
+        pointer(PointerId::Mouse)
+    }
+
+    fn drag_with(app: &mut App, pointer: bevy::picking::events::Pointer, on: Entity, delta: Vec2) {
         app.world_mut().trigger(PointerDrag {
             entity: on,
-            pointer: touch(),
+            pointer,
             button: bevy::picking::pointer::PointerButton::Primary,
             distance: Vec2::ZERO,
             delta,
         });
         app.update();
+    }
+
+    fn drag_by(app: &mut App, on: Entity, delta: Vec2) {
+        drag_with(app, touch(), on, delta);
     }
 
     fn drag(app: &mut App, on: Entity, dy: f32) {
@@ -1194,11 +1232,15 @@ mod tests {
     }
 
     fn end_drag_on(app: &mut App, on: Entity) {
+        end_drag_with(app, touch(), on);
+    }
+
+    fn end_drag_with(app: &mut App, pointer: bevy::picking::events::Pointer, on: Entity) {
         pick(
             app,
             PointerDragEnd {
                 entity: on,
-                pointer: touch(),
+                pointer,
                 button: bevy::picking::pointer::PointerButton::Primary,
                 distance: Vec2::ZERO,
             },
@@ -1613,6 +1655,294 @@ mod tests {
         assert!(app.world().entity(button).contains::<HeldByScroll>());
     }
 
+    /// The drags picking sends this frame, as it does: from
+    /// `pointer_events`, in [`PickingSystems::Hover`].
+    #[derive(Resource, Default)]
+    struct PickedDrags(Vec<PointerDrag>);
+
+    fn picking_app() -> App {
+        let mut app = app();
+        app.init_resource::<PickedDrags>().add_systems(
+            PreUpdate,
+            (|mut drags: ResMut<PickedDrags>, mut commands: Commands| {
+                for drag in drags.0.drain(..) {
+                    commands.trigger(drag);
+                }
+            })
+            .in_set(PickingSystems::Hover),
+        );
+        app
+    }
+
+    /// Whether `PreUpdate` orders `system` before `set`: by a path of
+    /// `before`/`after` edges, not by how the executor happens to run
+    /// systems it may run in either order.
+    fn ordered_before<M>(app: &App, system: impl IntoSystemSet<M>, set: impl SystemSet) -> bool {
+        use bevy::ecs::schedule::{NodeId, graph::Direction};
+        let graph = app
+            .world()
+            .resource::<Schedules>()
+            .get(PreUpdate)
+            .unwrap()
+            .graph();
+        let set = NodeId::Set(graph.system_sets.get_key(set.intern()).unwrap());
+        let systems = graph
+            .systems_in_set(system.into_system_set().intern())
+            .unwrap();
+        let mut to_visit: Vec<_> = systems.iter().map(|&key| NodeId::System(key)).collect();
+        assert!(!to_visit.is_empty());
+        let mut visited = bevy::platform::collections::HashSet::new();
+        while let Some(node) = to_visit.pop() {
+            if node == set {
+                return true;
+            }
+            if visited.insert(node) {
+                to_visit.extend(
+                    graph
+                        .dependency()
+                        .neighbors_directed(node, Direction::Outgoing),
+                );
+            }
+        }
+        false
+    }
+
+    /// A lost drag is forgotten before picking sends the frame's drags: a
+    /// touch that starts and moves in one frame drags from a clean slate,
+    /// for a scroll and for a swipe. Picking sends drags from its `Hover`
+    /// set, which runs before `PickingSystems::Last`.
+    ///
+    /// Wrong-answer: forgetting at any point before `PickingSystems::Last`,
+    /// after the frame's drags.
+    /// Ruled-out-by: the lost drag went sideways; the new touch's first
+    /// move of 20 dp up, in the frame it lands, scrolls those 20 dp, not
+    /// nothing (left to the lost drag's swipe, then forgotten with it);
+    /// and a new swipe of 60 dp left, after a lost one of 60 dp right,
+    /// turns the page, which it doesn't with its first 30 dp forgotten.
+    /// Either can come out right by chance, the executor free to run the
+    /// systems in either order, so the test also checks that both are
+    /// ordered before picking's `Hover` set.
+    #[test]
+    fn a_lost_drag_is_forgotten_before_the_frames_drags() {
+        let mut app = picking_app();
+        let (scroll, button) = scroll(&mut app);
+        drag_by(&mut app, button, Vec2::new(30.0, 0.0));
+        app.world_mut()
+            .resource_mut::<PickedDrags>()
+            .0
+            .push(PointerDrag {
+                entity: button,
+                pointer: pointer(PointerId::Touch(2)),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                distance: Vec2::ZERO,
+                delta: Vec2::new(0.0, -20.0),
+            });
+        start_touch(&mut app, 2);
+        assert_eq!(scrolled(&app, scroll), 20.0, "the new touch scrolls");
+        // Ordered so, not by the executor's choice in this run.
+        assert!(ordered_before(
+            &app,
+            forget_lost_drags,
+            PickingSystems::Hover
+        ));
+        assert!(ordered_before(
+            &app,
+            crate::headless::pager::forget_lost_swipes,
+            PickingSystems::Hover
+        ));
+
+        let mut app = picking_app();
+        let (_, pager, button) = paged(&mut app);
+        lose_a_swipe(&mut app, button, 60.0);
+        app.world_mut()
+            .resource_mut::<PickedDrags>()
+            .0
+            .push(PointerDrag {
+                entity: button,
+                pointer: pointer(PointerId::Touch(2)),
+                button: bevy::picking::pointer::PointerButton::Primary,
+                distance: Vec2::ZERO,
+                delta: Vec2::new(-30.0, 4.0),
+            });
+        start_touch(&mut app, 2);
+        drag_with(
+            &mut app,
+            pointer(PointerId::Touch(2)),
+            button,
+            Vec2::new(-30.0, -4.0),
+        );
+        end_drag_with(&mut app, pointer(PointerId::Touch(2)), button);
+        assert_eq!(page(&app, pager), 2, "the new swipe turns the page");
+    }
+
+    /// Sends these touches in one frame.
+    fn touches_in_a_frame(app: &mut App, touches: &[(TouchPhase, u64)]) {
+        for &(phase, id) in touches {
+            app.world_mut().write_message(TouchInput {
+                phase,
+                position: Vec2::ZERO,
+                window: Entity::PLACEHOLDER,
+                force: None,
+                id,
+            });
+        }
+        app.update();
+    }
+
+    /// A step of a test, on its app.
+    type Step = fn(&mut App);
+
+    /// The ways a touch's id comes back for a new gesture while a drag of
+    /// that id is lost: Android gives the first finger of every gesture
+    /// id 0, so a touch whose cancel never came starts again under its
+    /// own id; and a touch cancelled and started again in one frame.
+    fn reused_ids() -> [(Step, &'static str); 2] {
+        fn started_again(app: &mut App) {
+            start_touch(app, 1);
+        }
+        fn cancelled_and_started(app: &mut App) {
+            touches_in_a_frame(app, &[(TouchPhase::Canceled, 1), (TouchPhase::Started, 1)]);
+        }
+        [
+            (started_again, "started again"),
+            (cancelled_and_started, "cancelled and started in a frame"),
+        ]
+    }
+
+    /// A new gesture whose touch has the lost drag's id forgets that drag
+    /// all the same: a drag kept from before the touch started can't be
+    /// its own.
+    ///
+    /// Wrong-answer: a drag is lost only while its touch is not down, so
+    /// the new touch under the same id keeps it, and the new drag goes on
+    /// from the lost one's state.
+    /// Ruled-out-by: the lost drag went sideways; kept, the drag up after
+    /// the new touch would be left to a swipe and scroll nothing, not 20
+    /// dp; and the control a lost drag held is let go.
+    #[test]
+    fn a_new_touch_under_a_lost_drags_id_forgets_it() {
+        for (comes_back, name) in reused_ids() {
+            let mut app = app();
+            let (scroll, button) = scroll(&mut app);
+            start_touch(&mut app, 1);
+            drag_by(&mut app, button, Vec2::new(30.0, 0.0));
+            drag(&mut app, button, -20.0);
+            assert_eq!(scrolled(&app, scroll), 0.0, "{name}: stuck sideways");
+
+            comes_back(&mut app);
+            drag(&mut app, button, -10.0);
+            drag(&mut app, button, -10.0);
+            assert_eq!(scrolled(&app, scroll), 20.0, "{name}: a new drag scrolls");
+
+            let mut app = self::app();
+            let (_, button) = self::scroll(&mut app);
+            start_touch(&mut app, 1);
+            drag(&mut app, button, -20.0);
+            assert!(app.world().entity(button).contains::<HeldByScroll>());
+            comes_back(&mut app);
+            assert!(
+                !app.world().entity(button).contains::<HeldByScroll>(),
+                "{name}: let go"
+            );
+        }
+    }
+
+    /// A new gesture whose touch has the lost swipe's id forgets that
+    /// swipe all the same, and turns nothing.
+    ///
+    /// Wrong-answer: a swipe is lost only while its touch is not down.
+    /// Ruled-out-by: the button let go as the touch comes back, and the
+    /// page it went far enough to turn stays put as the new drag ends.
+    #[test]
+    fn a_new_touch_under_a_lost_swipes_id_forgets_it() {
+        for (comes_back, name) in reused_ids() {
+            let mut app = app();
+            let (_, pager, button) = paged(&mut app);
+            start_touch(&mut app, 1);
+            lose_a_swipe(&mut app, button, -60.0);
+            comes_back(&mut app);
+            assert!(
+                !app.world().entity(button).contains::<HeldByScroll>(),
+                "{name}: let go"
+            );
+            drag_by(&mut app, button, Vec2::new(-4.0, 0.0));
+            end_drag_on(&mut app, button);
+            assert_eq!(page(&app, pager), 1, "{name}: turns nothing");
+        }
+    }
+
+    /// The ways a lost drag's touch shows gone while other fingers stay
+    /// down: touch 2 is down as touch 3 lands, or touch 2 is cancelled
+    /// with touch 3 down.
+    fn gone_beside_a_finger() -> [(Step, Step, &'static str); 2] {
+        fn one_down(app: &mut App) {
+            start_touch(app, 2);
+        }
+        fn two_down(app: &mut App) {
+            start_touch(app, 2);
+            start_touch(app, 3);
+        }
+        fn lands(app: &mut App) {
+            start_touch(app, 3);
+        }
+        fn cancelled(app: &mut App) {
+            cancel_touch(app, 2);
+        }
+        [
+            (one_down, lands, "a touch lands beside one down"),
+            (two_down, cancelled, "a touch is cancelled beside one down"),
+        ]
+    }
+
+    /// A drag whose own touch is gone is lost as a touch comes, however
+    /// many other fingers are down.
+    ///
+    /// Wrong-answer: fingers are counted, so a drag is lost only as a
+    /// touch starts with no other finger down, or as the last one is
+    /// cancelled.
+    /// Ruled-out-by: touch 1's drag, with touch 2 down as touch 3 lands,
+    /// or with touch 3 down as touch 2 is cancelled, lets go of the
+    /// control it held.
+    #[test]
+    fn a_drag_whose_touch_is_gone_is_lost_beside_a_finger_down() {
+        for (before, comes, name) in gone_beside_a_finger() {
+            let mut app = app();
+            let (_, button) = scroll(&mut app);
+            before(&mut app);
+            drag(&mut app, button, -20.0);
+            assert!(app.world().entity(button).contains::<HeldByScroll>());
+            comes(&mut app);
+            assert!(
+                !app.world().entity(button).contains::<HeldByScroll>(),
+                "{name}: let go"
+            );
+        }
+    }
+
+    /// A swipe whose own touch is gone is lost as a touch comes, however
+    /// many other fingers are down.
+    ///
+    /// Wrong-answer: fingers are counted, as for a drag.
+    /// Ruled-out-by: touch 1's swipe, with touch 2 down as touch 3 lands,
+    /// or with touch 3 down as touch 2 is cancelled, lets go of the
+    /// button and turns nothing.
+    #[test]
+    fn a_swipe_whose_touch_is_gone_is_lost_beside_a_finger_down() {
+        for (before, comes, name) in gone_beside_a_finger() {
+            let mut app = app();
+            let (_, pager, button) = paged(&mut app);
+            before(&mut app);
+            lose_a_swipe(&mut app, button, -60.0);
+            comes(&mut app);
+            assert!(
+                !app.world().entity(button).contains::<HeldByScroll>(),
+                "{name}: let go"
+            );
+            end_drag_on(&mut app, button);
+            assert_eq!(page(&app, pager), 1, "{name}: turns nothing");
+        }
+    }
+
     /// A swipe whose end never came (the platform took the touch over, and
     /// its cancel missed the area) is forgotten as the next gesture starts:
     /// the button is let go, no page turns, and a drag up or down scrolls
@@ -1652,6 +1982,44 @@ mod tests {
         assert!(app.world().entity(button).contains::<HeldByScroll>());
         end_drag_on(&mut app, button);
         assert_eq!(page(&app, pager), 2, "the swipe was still under way");
+    }
+
+    /// A touch leaves a mouse's swipe on a paged list alone, whether it
+    /// starts or the platform cancels it: the swipe keeps the button held,
+    /// and turns the page as the mouse lets go.
+    ///
+    /// Wrong-answer: every swipe is forgotten as a touch starts, or as the
+    /// last finger is cancelled, whichever pointer drives it.
+    /// Ruled-out-by: a mouse swipe far enough to turn the page, then a tap,
+    /// or a cancel of the only finger down: the button still held, and the
+    /// page turned as the mouse lets go.
+    #[test]
+    fn a_touch_leaves_a_mouse_swipe_alone() {
+        fn tap(app: &mut App) {
+            start_touch(app, 2);
+            end_touch(app, 2);
+        }
+        fn cancelled(app: &mut App) {
+            cancel_touch(app, 2);
+        }
+        for (touch_comes, name) in [(tap as fn(&mut App), "a tap"), (cancelled, "a cancel")] {
+            let mut app = app();
+            let (_, pager, button) = paged(&mut app);
+            // Down before the swipe, for the cancel to be of the only
+            // finger.
+            start_touch(&mut app, 2);
+            drag_with(&mut app, mouse(), button, Vec2::new(-30.0, 4.0));
+            drag_with(&mut app, mouse(), button, Vec2::new(-30.0, -4.0));
+            assert!(app.world().entity(button).contains::<HeldByScroll>());
+
+            touch_comes(&mut app);
+            assert!(
+                app.world().entity(button).contains::<HeldByScroll>(),
+                "{name}: still held"
+            );
+            end_drag_with(&mut app, mouse(), button);
+            assert_eq!(page(&app, pager), 2, "{name}: the swipe turns the page");
+        }
     }
 
     /// A swipe whose last finger the platform cancelled, the cancel
@@ -2396,6 +2764,96 @@ mod tests {
         assert_eq!(flick(lost_to_a_cancel), fresh, "a cancel");
     }
 
+    /// A touch leaves a mouse's drag on a scroll alone, whether it starts
+    /// or the platform cancels it: only a touch's own drag can be lost to
+    /// it. The drag goes on scrolling, and the control it started on stays
+    /// held.
+    ///
+    /// Wrong-answer: every scroll's drag is forgotten as a touch starts,
+    /// or as the last finger is cancelled, whichever pointer drives it.
+    /// Ruled-out-by: a mouse drag past the slop, then a tap, or a cancel
+    /// of the only finger down, then 4 dp more of the mouse: the button is
+    /// still held, and the scroll follows those 4 dp.
+    #[test]
+    fn a_touch_leaves_a_mouse_drag_alone() {
+        fn tap(app: &mut App) {
+            start_touch(app, 2);
+            end_touch(app, 2);
+        }
+        fn cancelled(app: &mut App) {
+            cancel_touch(app, 2);
+        }
+        for (touch_comes, name) in [(tap as fn(&mut App), "a tap"), (cancelled, "a cancel")] {
+            let mut app = app();
+            let (scroll, button) = scroll(&mut app);
+            // Down before the drag, for the cancel to be of the only
+            // finger: a tap's touch starts it again, harmlessly.
+            start_touch(&mut app, 2);
+            drag_with(&mut app, mouse(), button, Vec2::new(0.0, -20.0));
+            let before = scrolled(&app, scroll);
+            assert_eq!(before, 20.0, "the mouse scrolls");
+            assert!(app.world().entity(button).contains::<HeldByScroll>());
+
+            touch_comes(&mut app);
+            assert!(
+                app.world().entity(button).contains::<HeldByScroll>(),
+                "{name}: still held"
+            );
+            drag_with(&mut app, mouse(), button, Vec2::new(0.0, -4.0));
+            assert_eq!(scrolled(&app, scroll), 24.0, "{name}: scrolls on");
+        }
+    }
+
+    /// A flick whose finger lifts as another lands, in the same frame,
+    /// flings as fast as one lifted alone: its end is on its way, so its
+    /// drag is not lost.
+    ///
+    /// Wrong-answer: a touch drag is lost once its finger is no longer
+    /// down, as a touch starts, so the flick is forgotten before its end
+    /// comes, and doesn't fling.
+    /// Ruled-out-by: the flick lifted as touch 2 lands flings at the speed
+    /// of the one lifted alone.
+    /// Wrong-answer: a touch that starts under the drag's id this frame
+    /// always loses the drag, even as that id just lifted.
+    /// Ruled-out-by: the flick lifted as a touch lands under its own id,
+    /// as Android numbers each gesture's first finger, flings all the
+    /// same. `Touches` can't tell that from a new tap whose end never
+    /// comes, and the end that may be on its way wins.
+    #[test]
+    fn a_flick_lifted_as_a_touch_lands_flings() {
+        let flick = |lands: Option<u64>| {
+            let mut app = app();
+            let (scroll, button) = scroll(&mut app);
+            paced(&mut app);
+            start_touch(&mut app, 1);
+            for _ in 0..3 {
+                drag(&mut app, button, -20.0);
+            }
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Ended,
+                position: Vec2::ZERO,
+                window: Entity::PLACEHOLDER,
+                force: None,
+                id: 1,
+            });
+            if let Some(id) = lands {
+                app.world_mut().write_message(TouchInput {
+                    phase: TouchPhase::Started,
+                    position: Vec2::ZERO,
+                    window: Entity::PLACEHOLDER,
+                    force: None,
+                    id,
+                });
+            }
+            end_drag_on(&mut app, button);
+            fling_speed(&app, scroll)
+        };
+        let alone = flick(None);
+        assert!(alone > 1000.0, "a flick: {alone}");
+        assert_eq!(flick(Some(2)), alone, "another touch lands");
+        assert_eq!(flick(Some(1)), alone, "a touch lands under its id");
+    }
+
     /// A new touch leaves a scroll with no drag to forget untouched: it
     /// writes neither its drag nor its overscroll, so neither reads as
     /// changed.
@@ -2404,23 +2862,44 @@ mod tests {
     /// was dragged or not, which is the same state but marked changed.
     /// Ruled-out-by: the ticks a resting scroll's drag and overscroll were
     /// last changed at stay where they were, while a drag moves the drag's.
+    /// Wrong-answer: letting go of a caught fling keeps the touch that
+    /// caught it, so the next touch finds it lost and resets the scroll.
+    /// Ruled-out-by: the same ticks staying put after a fling is caught
+    /// and let go.
     #[test]
     fn a_new_touch_leaves_a_resting_scroll_unchanged() {
         let mut app = app();
         let (scroll, button) = scroll(&mut app);
         app.update();
-        let ticks = |app: &App| {
+        let ticks = |app: &App, scroll: Entity| {
             let scroll = app.world().entity(scroll);
             (
                 scroll.get_ref::<ScrollDrag>().unwrap().last_changed(),
                 scroll.get_ref::<Overscroll>().unwrap().last_changed(),
             )
         };
-        let resting = ticks(&app);
+        let resting = ticks(&app, scroll);
         start_touch(&mut app, 2);
-        assert_eq!(ticks(&app), resting);
+        assert_eq!(ticks(&app, scroll), resting);
         drag(&mut app, button, 3.0);
-        assert_ne!(ticks(&app).0, resting.0, "a drag writes the drag");
+        assert_ne!(ticks(&app, scroll).0, resting.0, "a drag writes the drag");
+
+        // A fling caught and let go leaves the scroll resting too: the
+        // touch that caught it is gone with it.
+        let mut app = self::app();
+        let (scroll, button) = self::scroll(&mut app);
+        paced(&mut app);
+        for _ in 0..3 {
+            drag(&mut app, button, -20.0);
+        }
+        end_drag_on(&mut app, button);
+        press(&mut app, button);
+        release(&mut app, button);
+        assert!(!app.world().entity(button).contains::<HeldByScroll>());
+        app.update();
+        let resting = ticks(&app, scroll);
+        start_touch(&mut app, 2);
+        assert_eq!(ticks(&app, scroll), resting, "caught and let go");
     }
 
     /// A drag lost while the scroll flings (one left dragging on as another

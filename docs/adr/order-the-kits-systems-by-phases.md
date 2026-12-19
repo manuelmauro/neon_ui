@@ -127,7 +127,10 @@ fit:
   `PickingSystems::Hover` and key observers in `Dispatch`, and the kit's
   observers read its state there. A drag whose end never came must be
   forgotten before the new gesture's events reach the scroll and swipe
-  observers (#24). Focus on a node moved under a fade, or onto a page off
+  observers (#24). The two systems that forget them are also placed
+  before `PickingSystems::ProcessInput`, which the rest of `Ready` need
+  not be: a drag records the pointer that drives it, and a new touch's
+  first drag must start from a forgotten state (#53). Focus on a node moved under a fade, or onto a page off
   the keys, late in the previous frame must be let go before Enter
   reaches it (#41, #47). A control put in a scroll is set to activate
   on a tap by observers as it comes there, not by a system (see

@@ -2,7 +2,10 @@
 //! swipe on a [`PageSwipe`] area.
 
 use bevy::{
-    picking::events::{PointerCancel, PointerDrag, PointerDragEnd},
+    picking::{
+        events::{PointerCancel, PointerDrag, PointerDragEnd},
+        pointer::PointerId,
+    },
     prelude::*,
     ui::{InteractionDisabled, UiScale},
     ui_widgets::Activate,
@@ -203,6 +206,8 @@ impl Default for SwipeThreshold {
 #[reflect(Component, Clone, Default)]
 #[require(Overscroll)]
 pub struct PageSwipe {
+    /// The pointer driving the drag, from its first move.
+    pointer: Option<PointerId>,
     /// How far the current drag has gone, in dp.
     travelled: Vec2,
     /// Whether the drag is this area's swipe (`Some(true)`), not its own
@@ -375,6 +380,7 @@ pub(super) fn swipe_pages(
     let Ok((mut swipe, mut overscroll)) = swipes.get_mut(area) else {
         return;
     };
+    swipe.pointer.get_or_insert(drag.pointer.id);
     swipe.track(
         drag.delta / ui_scale.0.max(f32::EPSILON),
         time.elapsed_secs(),
@@ -413,22 +419,25 @@ pub(super) fn swipe_pages(
     }
 }
 
-/// Forgets the swipes whose drag never ended, as the platform cancels the
-/// last finger or a new gesture begins:
-/// the cancel of a touch the platform took over can miss the area (see
+/// Forgets the swipes whose drag never ended, its touch lost (see
+/// [`touch_lost`](crate::scroll::touch_lost)): the cancel of a touch the
+/// platform took over can miss the area (see
 /// [`forget_lost_drags`](crate::scroll::forget_lost_drags)), and a swipe
-/// left mid-way would keep later drags as its own. It turns nothing.
-pub(super) fn forget_lost_swipes(
-    mut touches: MessageReader<bevy::input::touch::TouchInput>,
-    active: Option<Res<Touches>>,
+/// left mid-way would keep later drags as its own. It turns nothing. A
+/// mouse's swipe, or a touch's still down, is left alone.
+pub(crate) fn forget_lost_swipes(
+    touches: Option<Res<Touches>>,
     mut swipes: Query<(&mut PageSwipe, &mut Overscroll)>,
     mut commands: Commands,
 ) {
-    if !crate::scroll::lost_touch(&mut touches, active.as_deref()) {
+    let Some(touches) = touches else {
         return;
-    }
+    };
     for (mut swipe, mut overscroll) in &mut swipes {
-        if *swipe == PageSwipe::default() {
+        if !swipe
+            .pointer
+            .is_some_and(|pointer| crate::scroll::touch_lost(pointer, &touches))
+        {
             continue;
         }
         overscroll.release();
