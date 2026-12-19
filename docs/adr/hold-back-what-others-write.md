@@ -297,7 +297,7 @@ after the node comes so (below):
 | `dropdown::LockedDropdown` | `InteractionDisabled` | the `Dropdown`'s `disabled` is set; a neon dropdown keeps its own in step both ways |
 | `interaction::LooksDisabled` | `EntityCursor`, at "not allowed" | the widget is interactive and looks disabled: locked, unless only the kit's refusals lock it (a drag area's hold, another button's), and then only while it would be locked without them (`looks_disabled`, which the look uses too) |
 | `focus::Ringed` | `Outline`, at the ring | the indicator's ring shows |
-| `scroll::TapsInDragArea` | `ActivateOnPress`, off; `TapToActivate`, on | the control is inside a drag area, a `Scroll` or a `PageSwipe` (under one by `ChildOf`), and has `ActivateOnPress`, or would without the hold |
+| `grip::TapsInDragArea` | `ActivateOnPress`, off; `TapToActivate`, on | the control is inside a drag area, a `Scroll` or a `PageSwipe` (under one by `ChildOf`), and has `ActivateOnPress`, or would without the hold |
 | `anim::Faded` | `Pickable`, at `IGNORE`; the keys; the hidden flag; the colours, dimmed | the node is under a fade |
 | `carousel::OnParkedPage` | the keys; the hidden flag | the node, or anything it is under, is a page off the keys (`Parked`) |
 | `a11y::HiddenFromScreenReaders` (public) | the hidden flag | it is on the node |

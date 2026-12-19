@@ -6,7 +6,8 @@
 //! press it. The kit's controls activate on a tap anyway (see
 //! [`TapToActivate`]); one given `ActivateOnPress` taps instead while it is
 //! inside a scroll or a swipe area, as a drag couldn't start on it, and
-//! activates on press again once out of every one ([`TapsInDragArea`]).
+//! activates on press again once out of every one
+//! ([`TapsInDragArea`](crate::grip::TapsInDragArea)).
 //! Once a drag passes [`DRAG_SLOP`] the scroll
 //! takes the gesture, and the control under the finger lets go without
 //! activating; a drag that goes sideways is left to a swipe around the
@@ -29,17 +30,13 @@
 
 use crate::schedule::UiPhase;
 use bevy::{
-    ecs::event::EventPattern,
-    input::touch::{TouchInput, TouchPhase},
     picking::{
         PickingSystems,
         events::{PointerDrag, PointerScroll},
     },
     prelude::*,
-    ui::{Checked, InteractionDisabled, Pressed, UiScale},
-    ui_widgets::{
-        Activate, ActivateOnPress, Checkbox, RadioButton, RadioGroup, ScrollArea, ValueChange,
-    },
+    ui::UiScale,
+    ui_widgets::ScrollArea,
 };
 
 use crate::{
@@ -47,9 +44,6 @@ use crate::{
         DRAG_SLOP, DragArea, End, Finger, Fingers, FingersDown, Grip, Lift, Lifts, Off, WithAreas,
         add_grip, claim, claim_all_inside, path, touch_lost,
     },
-    headless::PageSwipe,
-    hold::{self, HeldAs, Holdable},
-    interaction::TouchPress,
     overscroll::{Edge, Overscroll},
 };
 
@@ -183,56 +177,13 @@ fn scroll_range(node: &ComputedNode) -> f32 {
 /// the control shows as pressed only while the pointer is on it. As both
 /// Android and iOS do it, and every kit control does, unless it is given
 /// `ActivateOnPress`: for controls whose moment matters, such as a game's
-/// answer, outside a [`Scroll`] or [`PageSwipe`] area (one given it in an
-/// area taps while it is there: see [`TapsInDragArea`]).
+/// answer, outside a [`Scroll`] or
+/// [`PageSwipe`](crate::headless::PageSwipe) area (one given it in an area
+/// taps while it is there: see
+/// [`TapsInDragArea`](crate::grip::TapsInDragArea)).
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct TapToActivate;
-
-/// A control inside a drag area (a [`Scroll`], or a [`PageSwipe`] area, a
-/// carousel's among them) that would activate on press: held to activate
-/// on a tap instead, so that a drag can start on it, by the rule of
-/// [`crate::hold`], for exactly as long as it is inside one. Its
-/// `ActivateOnPress` and its `TapToActivate`, and what the game writes to
-/// them meanwhile, are its own once it is out of every one. Its
-/// `ActivateOnPress` is held off the control, so taking it away meanwhile
-/// does nothing that can be seen, and it is back once out: a control that
-/// should stop activating on press has it taken away once it is out.
-#[derive(Debug, Default)]
-pub(crate) struct TapsInDragArea;
-
-hold::holder!(TapsInDragArea, (ActivateOnPress, TapToActivate), kit);
-
-/// Whether a control activates on press: it doesn't, held in a scroll.
-impl Holdable for ActivateOnPress {
-    const HELD: HeldAs<Self> = HeldAs::Off;
-}
-
-/// Whether a control activates on a tap: it does, held in a scroll.
-impl Holdable for TapToActivate {
-    const HELD: HeldAs<Self> = HeldAs::On(TapToActivate);
-}
-
-/// Tapped controls that may have missed their click: still pressed, by a
-/// touch, and not held off by a scroll.
-type PressedTaps<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static TouchPress,
-        Has<Checkbox>,
-        Has<RadioButton>,
-        Has<Checked>,
-    ),
-    (
-        With<TapToActivate>,
-        With<Pressed>,
-        Without<InteractionDisabled>,
-        // Activated already, on its press.
-        Without<ActivateOnPress>,
-    ),
->;
 
 /// Scrolls by the drag once it passes [`DRAG_SLOP`], and holds off the
 /// control the drag started on. Inside an area that has the gesture, a
@@ -471,146 +422,12 @@ fn fling_step(speed: f32, seconds: f32) -> (f32, f32) {
     (moved, if after.abs() < STOP { 0.0 } else { after })
 }
 
-/// Whether `node` is a drag area: a [`Scroll`], or a [`PageSwipe`] area.
-fn is_drag_area(node: EntityRef) -> bool {
-    node.contains::<Scroll>() || node.contains::<PageSwipe>()
-}
-
-/// Has every control at or under `root` that would activate on press tap
-/// instead while it is inside a drag area, and let go of each that is not
-/// ([`TapsInDragArea`]). Inside an area is under one by `ChildOf`, which
-/// the drag that must start on it comes up through.
-fn tap_in_drag_areas(world: &mut World, root: Entity) {
-    if world.get_entity(root).is_err() {
-        return;
-    }
-    let above = std::iter::successors(world.get::<ChildOf>(root), |c| world.get::<ChildOf>(c.0));
-    let in_area = above
-        .map(ChildOf::parent)
-        .any(|e| is_drag_area(world.entity(e)));
-    let mut stack = vec![(root, in_area)];
-    let mut turned = Vec::new();
-    while let Some((entity, in_area)) = stack.pop() {
-        let node = world.entity(entity);
-        let taps = node.contains::<TapsInDragArea>();
-        if (taps || node.contains::<ActivateOnPress>()) && taps != in_area {
-            turned.push((entity, in_area));
-        }
-        let below = in_area || is_drag_area(node);
-        if let Some(children) = node.get::<Children>() {
-            stack.extend(children.iter().map(|child| (child, below)));
-        }
-    }
-    // Holding one may run a game's observers, which may despawn another.
-    for (entity, in_area) in turned {
-        if let Ok(node) = world.get_entity_mut(entity) {
-            hold::holding::<TapsInDragArea>(in_area)(node);
-        }
-    }
-}
-
-/// Has a control given `ActivateOnPress` tap instead if it is inside a
-/// drag area, at the next command flush. One held already is held by the
-/// hold, which takes it off again.
-fn tap_on_press_in_drag_area(
-    insert: On<Insert<ActivateOnPress>>,
-    held: Query<(), With<TapsInDragArea>>,
-    mut commands: Commands,
-) {
-    let entity = insert.entity;
-    if !held.contains(entity) {
-        commands.queue(move |world: &mut World| tap_in_drag_areas(world, entity));
-    }
-}
-
-/// Has the controls at or under a node whose place among the drag areas
-/// may have changed tap while inside one, and activate on press once out
-/// of every one, at the next command flush: a node given a parent or made
-/// a root, or made a drag area or no longer one (`E` is an `Insert` or a
-/// `Remove` of [`ChildOf`], [`Scroll`] or [`PageSwipe`]). Only while some control would
-/// activate on press: otherwise there is nothing to walk.
-fn tap_where_moved<E>(moved: On<E>, on_press: OnPress, mut commands: Commands)
-where
-    E: EventPattern<Event: EntityEvent>,
-{
-    if !on_press.is_empty() {
-        let entity = moved.event().event_target();
-        commands.queue(move |world: &mut World| tap_in_drag_areas(world, entity));
-    }
-}
-
-/// Controls that would activate on press, held to a tap or not.
-type OnPress<'w, 's> = Query<'w, 's, (), Or<(With<ActivateOnPress>, With<TapsInDragArea>)>>;
-
-/// Activates tapped controls whose tap picking missed.
-///
-/// Picking sends `Release` (and so `Click`) to what the pointer hovered
-/// the frame before. A tap that starts and ends within one frame has no
-/// frame before, so the control never hears its click. A control that
-/// should activate on a tap and is still pressed when its touch ends, and
-/// not held by a scroll, missed it: activate it here. This runs before the
-/// kit's release of quick taps clears the press (see `SkinPlugin`).
-pub(crate) fn activate_missed_taps(
-    mut touches: MessageReader<TouchInput>,
-    pressed: PressedTaps,
-    parents: Query<&ChildOf>,
-    groups: Query<(), With<RadioGroup>>,
-    mut commands: Commands,
-) {
-    for touch in touches.read() {
-        if !matches!(touch.phase, TouchPhase::Ended) {
-            continue;
-        }
-        for (entity, press, checkbox, radio, checked) in &pressed {
-            if press.0 != touch.id {
-                continue;
-            }
-            if radio {
-                // As Bevy's radio button does on a click: it reports being
-                // checked, and its group which one is.
-                if checked {
-                    continue;
-                }
-                commands.trigger(ValueChange {
-                    source: entity,
-                    value: true,
-                    is_final: true,
-                });
-                if let Some(group) = parents.iter_ancestors(entity).find(|&e| groups.contains(e)) {
-                    commands.trigger(ValueChange {
-                        source: group,
-                        value: entity,
-                        is_final: true,
-                    });
-                }
-            } else if checkbox {
-                commands.trigger(ValueChange {
-                    source: entity,
-                    value: !checked,
-                    is_final: true,
-                });
-            } else {
-                commands.trigger(Activate { entity });
-            }
-        }
-    }
-}
-
 pub(crate) struct ScrollPlugin;
 
 impl Plugin for ScrollPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Scroll>()
             .register_type::<ScrollDrag>()
-            .register_type::<TapToActivate>()
-            .add_message::<TouchInput>()
-            .add_observer(tap_on_press_in_drag_area)
-            .add_observer(tap_where_moved::<Insert<ChildOf>>)
-            .add_observer(tap_where_moved::<Remove<ChildOf>>)
-            .add_observer(tap_where_moved::<Insert<Scroll>>)
-            .add_observer(tap_where_moved::<Remove<Scroll>>)
-            .add_observer(tap_where_moved::<Insert<PageSwipe>>)
-            .add_observer(tap_where_moved::<Remove<PageSwipe>>)
             .add_systems(
                 PreUpdate,
                 (
@@ -627,7 +444,6 @@ impl Plugin for ScrollPlugin {
             )
             .add_systems(Update, fling.in_set(UiPhase::Behaviour));
         add_grip(app);
-        hold::watch::<TapsInDragArea>(app);
     }
 }
 
@@ -638,20 +454,24 @@ mod tests {
     };
 
     use bevy::{
+        input::touch::{TouchInput, TouchPhase},
         picking::{
             cursor::EntityCursor,
             events::{PointerCancel, PointerClick, PointerDragEnd, PointerPress, PointerRelease},
             pointer::{PointerButton, PointerId},
         },
-        ui_widgets::Button,
+        ui::{Checked, InteractionDisabled, Pressed},
+        ui_widgets::{
+            Activate, ActivateOnPress, Button, Checkbox, RadioButton, RadioGroup, ValueChange,
+        },
         window::SystemCursorIcon,
     };
 
     use super::*;
     use crate::{
         HeadlessUiPlugin,
-        grip::{HeldByDragArea, let_go_of_strays},
-        interaction::interactive,
+        grip::{HeldByDragArea, TapsInDragArea, let_go_of_strays},
+        interaction::{TouchPress, interactive},
     };
     use ui_testkit::{lifted, pointer_of, pressing};
 
@@ -4880,9 +4700,18 @@ mod tests {
         /// nothing, so a tap picking misses (see `activate_missed_taps`)
         /// does nothing.
         /// Ruled-out-by: the quick tap activating it once more.
+        /// Wrong-answer: the tap rule, or the rescue of a tap picking
+        /// misses, comes with the scrolls' plugin only, so under the
+        /// headless widgets' plugin alone the control fires as the finger
+        /// lands, or its quick tap does nothing.
+        /// Ruled-out-by: the same, with the headless widgets alone.
         #[test]
         fn a_control_on_press_in_a_swipe_area_activates_on_a_tap() {
-            let mut app = app();
+            a_control_on_press_in_a_swipe_area_activates_on_a_tap_in(app());
+            a_control_on_press_in_a_swipe_area_activates_on_a_tap_in(headless_only_app());
+        }
+
+        fn a_control_on_press_in_a_swipe_area_activates_on_a_tap_in(mut app: App) {
             app.world_mut().commands().spawn_scene(bsn! {
                 PageSwipe
                 Pager { pages: 3 }

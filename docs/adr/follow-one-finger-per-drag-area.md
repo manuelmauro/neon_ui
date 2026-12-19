@@ -186,7 +186,10 @@ Rejected:
   `ActivateOnPress` would activate as the finger lands, before any area
   can hold it, so inside any drag area (a scroll, a swipe, a carousel's)
   the kit holds it to a tap, for as long as it is there
-  (`scroll::TapsInDragArea`, in `hold-back-what-others-write`).
+  (`grip::TapsInDragArea`, in `hold-back-what-others-write`), with the
+  rescue of a tap picking misses (`activate_missed_taps`). Both are the
+  grip's, in the plugin every drag area brings, so a swipe area under
+  the headless widgets alone holds its press controls to a tap too.
 - The hold is `HeldByDragArea`, one stateless holder of
   `InteractionDisabled` (see `hold-back-what-others-write`), counted once
   per node however many areas claim it. The claims live in the grips; an
