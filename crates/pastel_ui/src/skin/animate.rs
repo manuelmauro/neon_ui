@@ -119,10 +119,7 @@ pub(super) fn print_patterns(
         .pattern
         .map_or(Tint::color(Color::NONE), |p| p.ink);
     let layer = commands
-        .spawn_scene(pattern_layer(
-            PatternFill { ink, ..fill },
-            skin.border_radius(),
-        ))
+        .spawn_scene(pattern_layer(PatternFill { ink, ..fill }))
         .id();
     commands
         .entity(insert.entity)
