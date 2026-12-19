@@ -85,9 +85,7 @@ impl VisualState {
     }
 }
 
-/// When the kits' looks follow interaction, in `Update`, before fades
-/// ([`FadeSystems`](crate::anim::FadeSystems)) so a fade multiplies the
-/// colours a look just set.
+/// When the kits' looks follow interaction, in `Update`.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InteractionSystems {
     /// Settles quick taps and works out every [`VisualState`].

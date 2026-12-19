@@ -140,12 +140,12 @@ fn reprint(look: &Look, image: &mut ImageRedrawItem, layer: &mut Mut<PatternLaye
 /// it, yet or any more, gets one, first among its children so it lies
 /// under them, in the ink of the look it shows.
 ///
-/// Run after the looks are eased, before the fades, so a layer is printed
-/// in the ink just eased to and fades with a fading node from its first
-/// frame; and again before the UI is laid out, so a widget is drawn as its
-/// skin says in the frame the skin is put on or changed, however late, and
+/// Run before the UI is laid out, after the looks are eased: a layer is
+/// printed in the ink just eased to, and a widget is drawn as its skin
+/// says in the frame the skin is put on or changed, however late, and
 /// however it was: a skin changed in place is no insert, and no observer
-/// of one sees it.
+/// of one sees it. The fades come later still, so a layer printed under a
+/// fading node fades with it from its first frame.
 pub(super) fn dress_skins(
     mut widgets: Query<DressQuery, Undressed>,
     mut layers: Layers,

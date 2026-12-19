@@ -93,8 +93,7 @@ impl Plugin for HeadlessUiPlugin {
                     InteractionSystems::Looks,
                     InteractionSystems::Newcomers,
                 )
-                    .chain()
-                    .before(anim::FadeSystems),
+                    .chain(),
             )
             .add_systems(
                 Update,

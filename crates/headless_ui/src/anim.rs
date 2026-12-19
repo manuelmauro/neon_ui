@@ -10,7 +10,9 @@ pub enum AfterFade {
     /// It stays, transparent.
     #[default]
     Stay,
-    /// It is despawned, with everything under it.
+    /// It is despawned, with everything under it, in the frame the fade
+    /// ends and before the UI is laid out, so what lies beside it closes
+    /// up in that frame.
     Despawn,
 }
 
@@ -125,8 +127,16 @@ impl<T: Clone + PartialEq> Track<T> {
     }
 }
 
-/// The fade systems. Systems that colour nodes, such as the kit's skins,
-/// run before them, so that the fade has the last word every frame.
+/// The fade systems that adopt and dim, in [`Last`]: after everything
+/// `Update` and `PostUpdate` spawn, move or colour, so that the colours a
+/// fade dims are dimmed in the frame that draws them, however late in it
+/// a node came under a fade or was given a colour. Bevy's UI and text read
+/// those colours only to draw them, so dimming them last costs no frame.
+/// A system that reads one under a fade after `Update`, as bevy_feathers'
+/// themed icons read their `TextColor` in `PostUpdate`, gets it as it
+/// stands then: as the fade dimmed it the frame before, or undimmed if it
+/// was written since. A system of your own that colours nodes in `Last`
+/// runs before them.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FadeSystems;
 
@@ -145,7 +155,8 @@ impl Plugin for AnimPlugin {
         app.register_type::<FadeOut>()
             .add_observer(start_fade)
             .add_observer(stop_fade)
-            .add_systems(Update, (adopt_newcomers, fade).chain().in_set(FadeSystems));
+            .add_systems(Update, tick_fades)
+            .add_systems(Last, (adopt_newcomers, fade).chain().in_set(FadeSystems));
     }
 
     fn is_unique(&self) -> bool {
@@ -217,25 +228,40 @@ type Painted<'a> = (
     Option<ImageRedraw>,
 );
 
-fn fade(
+/// Moves the fades' clocks on, and despawns the nodes whose fade is over
+/// and asked for it. In `Update`, before the UI is laid out, so what lies
+/// beside such a node closes up in the frame its fade ends, which is the
+/// frame it would have been drawn clear.
+fn tick_fades(
     time: Res<Time>,
     mut roots: Query<(Entity, &FadeOut, &mut Fading)>,
-    mut painted: Query<Painted>,
-    parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
-    for (_, fade, mut fading) in &mut roots {
+    for (root, fade, mut fading) in &mut roots {
         // A fade that is over leaves its clock alone.
         if fade.progress(fading.elapsed) < 1.0 {
             fading.elapsed += time.delta_secs();
         }
+        if fade.progress(fading.elapsed) >= 1.0 && fade.then == AfterFade::Despawn {
+            commands.entity(root).try_despawn();
+        }
     }
+}
+
+/// Dims every node under a fade by as much as its fades have gone, and
+/// puts back the nodes no fade covers any more.
+fn fade(
+    roots: Query<(&FadeOut, &Fading)>,
+    mut painted: Query<Painted>,
+    parents: Query<&ChildOf>,
+    mut commands: Commands,
+) {
     for (entity, mut faded, background, gradient, border, text, shadow, image) in &mut painted {
         // Every fade around the node, its own included, takes its share.
         let left = std::iter::once(entity)
             .chain(parents.iter_ancestors(entity))
             .filter_map(|e| roots.get(e).ok())
-            .map(|(_, fade, fading)| fade.left(fading.elapsed))
+            .map(|(fade, fading)| fade.left(fading.elapsed))
             .reduce(|a, b| a * b);
         let Some(left) = left else {
             // The fade has been taken away: put the node back.
@@ -324,11 +350,6 @@ fn fade(
             && let Some(c) = Track::fade(&mut faded.image, &to.color, dim)
         {
             to.tint(c);
-        }
-    }
-    for (root, fade, fading) in &roots {
-        if fade.progress(fading.elapsed) >= 1.0 && fade.then == AfterFade::Despawn {
-            commands.entity(root).try_despawn();
         }
     }
 }
@@ -705,6 +726,161 @@ mod tests {
         app.update();
         assert_eq!(alpha(&app, moved), 1.0);
         assert_eq!(app.world().get::<Pickable>(moved), None);
+    }
+
+    /// A white node 0.3 s into a fade of 1 s: a test app's first frame
+    /// moves the clock on by nothing, each after by 0.1 s. The frame `app`
+    /// runs next takes it to 0.4 s, where its alpha is 0.648.
+    fn fading_white_node(app: &mut App) -> Entity {
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut::new(1.0, AfterFade::Stay));
+        for _ in 0..4 {
+            app.update();
+        }
+        root
+    }
+
+    /// What is spawned under a fading node late in a frame, in
+    /// `PostUpdate`, after `Update`, is as faint as the node in that very
+    /// frame, and takes no pointer.
+    ///
+    /// Wrong answer: adopting newcomers at a point in the frame before the
+    /// last system that spawns them, which draws them unfaded for a frame.
+    /// Ruled out by: the newcomer's alpha checked in the frame it arrives,
+    /// against the fading node's, not merely below one.
+    #[test]
+    fn what_comes_under_a_fade_late_in_a_frame_fades_in_that_frame() {
+        let mut app = app();
+        let root = fading_white_node(&mut app);
+        app.add_systems(
+            PostUpdate,
+            move |mut commands: Commands, mut once: Local<bool>| {
+                if !std::mem::replace(&mut *once, true) {
+                    commands.spawn((
+                        Node::default(),
+                        BackgroundColor(Color::WHITE),
+                        ChildOf(root),
+                        Late,
+                    ));
+                }
+            },
+        );
+        app.update();
+        let late = single::<Late>(&mut app);
+        let faint = alpha(&app, root);
+        assert!(faint > 0.0 && faint < 1.0, "fading: {faint}");
+        assert_eq!(alpha(&app, late), faint, "as faint as its fade");
+        assert_eq!(app.world().get::<Pickable>(late), Some(&Pickable::IGNORE));
+    }
+
+    /// A node moved under a fading node late in a frame, in `PostUpdate`,
+    /// is as faint as the node in that frame, and takes no pointer.
+    ///
+    /// Wrong answer: looking for nodes moved under a fade before the last
+    /// system that moves them. Ruled out by: the move made after `Update`.
+    #[test]
+    fn a_node_moved_under_a_fade_late_in_a_frame_fades_in_that_frame() {
+        let mut app = app();
+        let root = fading_white_node(&mut app);
+        let moved = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .id();
+        app.add_systems(
+            PostUpdate,
+            move |mut commands: Commands, mut once: Local<bool>| {
+                if !std::mem::replace(&mut *once, true) {
+                    commands.entity(moved).insert(ChildOf(root));
+                }
+            },
+        );
+        app.update();
+        let faint = alpha(&app, root);
+        assert!(faint < 1.0, "fading: {faint}");
+        assert_eq!(alpha(&app, moved), faint);
+        assert_eq!(app.world().get::<Pickable>(moved), Some(&Pickable::IGNORE));
+    }
+
+    /// A colour written under a fade late in a frame, as a kit's look or a
+    /// glow may write one after `Update`, is drawn as faint as the fade
+    /// makes it, in that frame.
+    ///
+    /// Wrong answer: fading before the last system that colours a node,
+    /// which leaves that colour drawn at full strength. Ruled out by: the
+    /// colour written in `PostUpdate`, every frame, and checked each time.
+    #[test]
+    fn a_colour_written_under_a_fade_late_in_a_frame_is_faded() {
+        let mut app = app();
+        let root = fading_white_node(&mut app);
+        let child = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                ChildOf(root),
+            ))
+            .id();
+        app.update();
+        app.add_systems(
+            PostUpdate,
+            move |mut colours: Query<&mut BackgroundColor>| {
+                colours.get_mut(child).unwrap().0 = Color::WHITE;
+            },
+        );
+        for _ in 0..2 {
+            app.update();
+            let faint = alpha(&app, root);
+            assert!(faint < 1.0, "still fading: {faint}");
+            assert_eq!(alpha(&app, child), faint);
+        }
+    }
+
+    /// What lies beside a node despawned by its fade closes up in the frame
+    /// the fade ends, as if the node had been despawned in `Update`.
+    ///
+    /// Wrong answer: despawning where the fade dims, in `Last`, after the
+    /// UI is laid out, which leaves the gap for a frame more. Ruled out by:
+    /// the node below it checked in that very frame, at the top.
+    #[test]
+    fn what_a_faded_node_leaves_closes_up_in_the_frame_it_ends() {
+        let mut app = ui_testkit::layout_app(400, 800, AnimPlugin);
+        let column = Node {
+            flex_direction: FlexDirection::Column,
+            ..default()
+        };
+        let tall = Node {
+            height: Val::Px(100.0),
+            ..default()
+        };
+        let column = app.world_mut().spawn(column).id();
+        let going = app
+            .world_mut()
+            .spawn((tall.clone(), BackgroundColor(Color::WHITE), ChildOf(column)))
+            .id();
+        let below = app.world_mut().spawn((tall, ChildOf(column))).id();
+        ui_testkit::frames(&mut app, 2);
+        assert_eq!(ui_testkit::rect(&app, below).min.y, 100.0);
+        app.world_mut()
+            .entity_mut(going)
+            .insert(FadeOut::new(0.0, AfterFade::Despawn));
+        app.update();
+        assert!(app.world().get_entity(going).is_err(), "gone");
+        assert_eq!(ui_testkit::rect(&app, below).min.y, 0.0, "closed up");
+    }
+
+    #[derive(Component)]
+    struct Late;
+
+    fn single<C: Component>(app: &mut App) -> Entity {
+        app.world_mut()
+            .query_filtered::<Entity, With<C>>()
+            .single(app.world())
+            .unwrap()
     }
 
     /// A fade of no number of seconds is over at once, like one of none,

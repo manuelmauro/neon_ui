@@ -263,13 +263,24 @@ fn image_colours(app: &mut App) -> BTreeMap<Entity, Color> {
 }
 
 /// Runs a frame, and returns the images it gave another colour. Asserts
-/// those are the ones it marks to be drawn again, and that it lays nothing
-/// out.
+/// those are the ones it marks to be drawn again, and that neither it nor
+/// the frame after lays anything out, so it runs that frame too, checked
+/// the same way: the fades colour in `Last`, after layout, so what they
+/// write is laid out, if at all, in the next frame.
 ///
 /// Bevy's renderer draws an image again when its `ImageNode` or its
 /// `ImageNodeSize` is marked as changed. Its layout takes one for resized
 /// when its `ImageNode` is, through its `ContentSize`.
 fn recoloured_without_layout(app: &mut App) -> Vec<Entity> {
+    let recoloured = recoloured_in_a_frame_without_layout(app);
+    recoloured_in_a_frame_without_layout(app);
+    recoloured
+}
+
+/// Runs a frame, and returns the images it gave another colour. Asserts
+/// those are the ones it marks to be drawn again, and that it lays nothing
+/// out.
+fn recoloured_in_a_frame_without_layout(app: &mut App) -> Vec<Entity> {
     let before = image_colours(app);
     let written = written_in_a_frame(app);
     let after = image_colours(app);

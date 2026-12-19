@@ -104,9 +104,7 @@ impl Plugin for SkinPlugin {
             .register_type::<SkinState>()
             .add_systems(
                 Update,
-                (animate::animate_skins, animate::dress_skins)
-                    .chain()
-                    .in_set(InteractionSystems::Looks),
+                animate::animate_skins.in_set(InteractionSystems::Looks),
             )
             .add_systems(PostUpdate, animate::dress_skins.before(UiSystems::Prepare));
     }
