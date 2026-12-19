@@ -23,7 +23,7 @@
 use bevy::prelude::*;
 
 use crate::theme::{self, Palette, Tint, tinted};
-use headless_ui::children::ReplaceChildrenExt;
+use headless_ui::{children::ReplaceChildrenExt, schedule::UiPhase};
 
 pub mod geometry;
 mod model;
@@ -42,7 +42,7 @@ impl Plugin for ChartPlugin {
         app.register_type::<NeonChart>()
             .register_type::<DrawnSize>()
             .register_type::<NeonLegend>()
-            .add_systems(Update, redraw_charts);
+            .add_systems(Update, redraw_charts.in_set(UiPhase::Behaviour));
     }
 }
 

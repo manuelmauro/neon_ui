@@ -5,7 +5,7 @@ expression: "support::table(&COLUMNS, &rows, 1)"
 frame | input    | layer  | popup                     | scroll | focus
     1 | tap      | shown  | hidden @ 0,0 109x526      |      0 | option 1
     2 |          | shown  | hidden @ 20,8 200x168     |      0 | option 1
-    3 |          | shown  | shown @ 20,8 200x168      |      0 | option 1
+    3 |          | shown  | hidden @ 20,8 200x168     |      0 | option 1
     4 |          | shown  | shown @ 20,8 200x168      |      0 | option 1
     5 |          | shown  | shown @ 20,8 200x168      |      0 | option 1
     6 |          | shown  | shown @ 20,8 200x168      |      0 | option 1

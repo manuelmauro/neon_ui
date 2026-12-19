@@ -1,8 +1,6 @@
 //! The overscroll glow under Bevy's real UI layout: where it lands on the
 //! screen, which camera draws it, and when it goes.
 
-mod support;
-
 use bevy::{
     camera::{RenderTarget, RenderTargetInfo},
     prelude::*,
@@ -16,7 +14,7 @@ use neon_ui::{
 /// An app at scale 2 with an area 200 × 120 dp at (30, 50), held 80 dp past
 /// `edge`, and its glow laid out.
 fn pulled(edge: Edge) -> (App, Entity) {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
     let area = spawn_pulled(&mut app, edge);
     frames(&mut app);
     (app, area)
@@ -37,8 +35,8 @@ fn spawn_pulled(app: &mut App, edge: Edge) -> Entity {
     app.world_mut().spawn((node, overscroll)).id()
 }
 
-/// Runs the frames a glow takes to show: it is spawned, or moved, once its
-/// area is laid out, and laid out itself a frame later.
+/// Runs the frames a glow takes to show: it is placed, or moved, from its
+/// area's last layout, so it is laid out in the frame after the area's.
 fn frames(app: &mut App) {
     for _ in 0..2 {
         app.update();
@@ -108,8 +106,8 @@ fn drawn_by(app: &mut App) -> Vec<Option<Entity>> {
 /// camera only as it is spawned.
 #[test]
 fn a_glow_is_drawn_by_its_areas_camera() {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
-    let default = support::one::<Camera>(&mut app);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
+    let default = ui_testkit::one::<Camera>(&mut app);
     let other = other_camera(&mut app);
     let area = spawn_pulled(&mut app, Edge::Top);
     app.world_mut()
@@ -136,7 +134,9 @@ fn a_glow_is_drawn_by_its_areas_camera() {
 /// An area no camera draws has no glow either, though a drag still holds
 /// it: here the one camera turns to a target off the screen, and is the
 /// default for no UI then. The glow is back as soon as the area is drawn
-/// again, by the camera that draws it now.
+/// again, by the camera that draws it now. The glow is placed before
+/// layout from the camera its area was last drawn by, so each of these
+/// shows the frame after the area's camera changes, as a move does.
 ///
 /// Wrong answers: leaving the glow to the camera the area had, which would
 /// draw it alone on the new target; and, once it has gone, never lighting
@@ -144,14 +144,14 @@ fn a_glow_is_drawn_by_its_areas_camera() {
 #[test]
 fn a_glow_shows_only_while_a_camera_draws_its_area() {
     let (mut app, area) = pulled(Edge::Top);
-    let default = support::one::<Camera>(&mut app);
+    let default = ui_testkit::one::<Camera>(&mut app);
     assert_eq!(drawn_by(&mut app), [Some(default)]);
 
     let off_screen = RenderTarget::None {
         size: UVec2::new(800, 600),
     };
     app.world_mut().entity_mut(default).insert(off_screen);
-    app.update();
+    frames(&mut app);
     let world = app.world();
     let area_camera = world.get::<ComputedUiTargetCamera>(area).unwrap().get();
     assert_eq!(area_camera, None, "nothing draws the area");

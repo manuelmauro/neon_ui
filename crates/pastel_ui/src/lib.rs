@@ -35,7 +35,7 @@ use bevy::{
     prelude::*,
 };
 pub use headless_ui::{
-    ResponsivePlugin, anim, export_android_safe_area, focus, headless, layout, overscroll,
+    ResponsivePlugin, anim, export_android_safe_area, focus, headless, layout, overscroll, popup,
     safe_area,
 };
 

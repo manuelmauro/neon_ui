@@ -287,8 +287,12 @@ pub(super) fn light_shared_parts(
     mut ring: ResMut<headless_ui::focus::FocusRing>,
     mut glow: ResMut<headless_ui::overscroll::OverscrollGlow>,
 ) {
-    ring.color = palette.pointer;
-    glow.0 = palette.chrome;
+    // Only on a real change: a ring restyled is written to every ring
+    // that shows.
+    if ring.color != palette.pointer {
+        ring.color = palette.pointer;
+    }
+    glow.set_if_neq(headless_ui::overscroll::OverscrollGlow(palette.chrome));
 }
 
 #[cfg(test)]

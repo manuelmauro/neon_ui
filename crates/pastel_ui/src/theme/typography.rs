@@ -32,6 +32,9 @@ pub const FONT_HAND: &str = "embedded://pastel_ui/fonts/DancingScript.ttf";
 /// Flourished face embedded by [`crate::PastelUiPlugin`]: the default
 /// [`Fonts::flourish`].
 pub const FONT_FLOURISH: &str = "embedded://pastel_ui/fonts/GreatVibes-Regular.ttf";
+/// Every face the default [`Fonts`] names, for a loading screen to load
+/// before the first screen with text.
+pub const FACES: [&str; 3] = [FONT_BODY, FONT_HAND, FONT_FLOURISH];
 
 /// The faces the kit writes in. Insert your own before spawning to change
 /// them; each is an asset path.
@@ -187,3 +190,20 @@ fn styled_text(
 
 /// The smallest size the kit sets handwriting in.
 pub const HAND_MIN: FontSize = FONT_LG;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A face the default fonts gained and the list did not would show no
+    /// text for a frame in a game that loads the list first.
+    #[test]
+    fn the_listed_faces_are_the_default_fonts() {
+        let Fonts {
+            body,
+            hand,
+            flourish,
+        } = Fonts::default();
+        assert_eq!(FACES.map(Cow::Borrowed), [body, hand, flourish]);
+    }
+}
