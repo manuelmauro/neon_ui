@@ -162,7 +162,7 @@ fn placed(app: &mut App, carousel: Entity, index: usize) -> (f32, bool) {
 }
 
 /// Whether page `index` takes input: its button in the tab order (with
-/// its tab index), the page unshielded.
+/// its tab index), and no shield shown over the page.
 fn takes_input(app: &mut App, carousel: Entity, index: usize) -> bool {
     let entity = page_entity(app, carousel, index);
     let tabbed = {
@@ -170,13 +170,14 @@ fn takes_input(app: &mut App, carousel: Entity, index: usize) -> bool {
         app.world().get::<TabIndex>(button) == Some(&TabIndex(0))
     };
     let world = app.world_mut();
-    let shield = world
+    let shields: Vec<Visibility> = world
         .query_filtered::<(&ChildOf, &Visibility), With<CarouselShield>>()
         .iter(world)
-        .find(|(parent, _)| parent.parent() == entity)
+        .filter(|(parent, _)| parent.parent() == entity)
         .map(|(_, visibility)| *visibility)
-        .unwrap();
-    tabbed && shield == Visibility::Hidden
+        .collect();
+    assert!(!shields.is_empty(), "page {index} has a shield");
+    tabbed && shields.iter().all(|&shield| shield == Visibility::Hidden)
 }
 
 /// How many shields page `index` of `carousel` has.
@@ -515,7 +516,9 @@ fn a_page_taken_back_early_never_takes_the_focus() {
 }
 
 /// Spawned on a page, a carousel rests there: nothing slides in. A page
-/// built again is in its place as it comes, never a frame out of it.
+/// built again is in its place as it comes, never a frame out of it, and
+/// off the keys; its shield comes with the frame's `Structure`, before
+/// the page is laid out, so before any pointer can reach it.
 #[test]
 fn pages_are_in_place_as_they_come() {
     let mut app = app();
@@ -533,6 +536,10 @@ fn pages_are_in_place_as_they_come() {
     world.spawn((Button, Node::default(), TabIndex(0), ChildOf(built)));
     world.flush();
     assert_eq!(placed(&mut app, carousel, 1), (-1.0, false));
+    let on_it = button(&mut app, carousel, 1);
+    assert_ne!(app.world().get::<TabIndex>(on_it), Some(&TabIndex(0)));
+    app.update();
+    assert_eq!(shields(&mut app, carousel, 1), 1);
     assert!(!takes_input(&mut app, carousel, 1));
     let group = app.world().get::<TabGroup>(built).unwrap();
     assert_eq!((group.order, group.modal), (4, false), "its own");
@@ -769,12 +776,12 @@ fn a_finger_left_on_a_carousel_carries_the_pan_on() {
 ///
 /// Wrong answers: the copied pages' keys as the copy's records kept them
 /// with no holder to let go, so the copy's page with the keys has none
-/// (ruled out by its button's tab index); and the copy's turn reaching
+/// (ruled out by its button's tab index); the copy's turn reaching
 /// the carousel it was copied from (ruled out by its page 0 on the keys
-/// and page 1 off them after); and a copied page given a shield besides
-/// the one copied with it, as the carousel places the page before its
-/// children are copied (ruled out by one shield on each page), of which
-/// only one is kept up.
+/// and page 1 off them after); and a copied page given a shield of its
+/// own besides the one copied with it, as Bevy copies a page before its
+/// children, of which only one follows the pan (ruled out by one shield
+/// on each page, and by the copy's page 1 unshielded once turned to).
 #[test]
 fn a_carousel_copied_whole_is_a_carousel_as_spawned() {
     let mut app = app();
