@@ -9,7 +9,6 @@ mod support;
 
 use bevy::{
     input_focus::{FocusCause, InputFocus},
-    picking::Pickable,
     prelude::*,
 };
 use neon_ui::{
@@ -334,7 +333,7 @@ fn pages_column(app: &mut App, carousel: Entity) -> Vec<String> {
             };
             let shielded = kids.iter().any(|kid| {
                 world.get::<CarouselShield>(kid).is_some()
-                    && world.get::<Pickable>(kid) != Some(&Pickable::IGNORE)
+                    && world.get::<Visibility>(kid) != Some(&Visibility::Hidden)
             });
             let focus = kids.iter().any(|kid| Some(kid) == focused);
             let state = format!(

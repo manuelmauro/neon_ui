@@ -15,7 +15,7 @@
 
 use bevy::prelude::*;
 
-use headless_ui::interaction::{InteractionSystems, VisualState};
+use headless_ui::{interaction::VisualState, schedule::UiPhase};
 
 mod animate;
 mod look;
@@ -92,10 +92,7 @@ impl Plugin for SkinPlugin {
             .register_type::<SkinEasing>()
             .register_type::<Skin>()
             .register_type::<SkinState>()
-            .add_systems(
-                Update,
-                animate::animate_skins.in_set(InteractionSystems::Looks),
-            );
+            .add_systems(Update, animate::animate_skins.in_set(UiPhase::Looks));
     }
 }
 

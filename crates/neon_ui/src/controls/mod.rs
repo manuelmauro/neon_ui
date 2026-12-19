@@ -59,11 +59,11 @@ impl Plugin for ControlsPlugin {
             .register_type::<NeonChoice>()
             .add_observer(choice::restyle_chosen)
             .add_observer(choice::restyle_unchosen)
-            .add_systems(Update, (pager::label_pagers, stepper::label_steppers));
+            .add_systems(
+                Update,
+                (pager::label_pagers, stepper::label_steppers)
+                    .in_set(headless_ui::schedule::UiPhase::Behaviour),
+            );
         dropdown::plugin(app);
-        app.configure_sets(
-            Update,
-            dropdown::DropdownLabelling.before(headless_ui::a11y::NamingSystems),
-        );
     }
 }

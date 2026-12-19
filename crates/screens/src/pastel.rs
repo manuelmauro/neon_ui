@@ -120,8 +120,8 @@ fn pattern_card() -> impl Scene {
             bsn! {
                 Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(4) }
                 Children [
-                    @patterned(fill, BorderRadius::all(px(14)))
-                    Node { width: px(64), height: px(64) }
+                    @patterned(fill)
+                    Node { width: px(64), height: px(64), border_radius: BorderRadius::all(px(14)) }
                     @{background}
                     --
                     @theme::text(label, theme::FONT_XS, Tint::TEXT_MUTED)

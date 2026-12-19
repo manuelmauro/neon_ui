@@ -11,6 +11,7 @@ use bevy::{
 use headless_ui::{
     headless::DropdownPopup,
     overscroll::{Edge, Overscroll},
+    safe_area::SafeAreaRoot,
     scroll::Scroll,
 };
 use ui_testkit::{all, changes_in_a_frame, one, rect};
@@ -211,5 +212,25 @@ fn a_moment_happens_in_its_frame_each_time() {
             );
             assert_eq!(written(&mut moment, writes), first, "{name}");
         }
+    }
+}
+
+/// A screen being resized is laid out anew every frame, at the width it
+/// was given, narrower and wider by turns.
+#[test]
+fn a_resizing_screen_is_laid_out_at_its_new_width() {
+    for kit in Kit::ALL {
+        let mut resizing = Steady::resizing(kit);
+        let screen = one::<SafeAreaRoot>(&mut resizing.app);
+        let mut widths = Vec::new();
+        for _ in 0..4 {
+            let changes = resizing.frame(changes_in_a_frame);
+            assert!(changes.contains_key("ComputedNode"), "{kit:?}");
+            widths.push(rect(&resizing.app, screen).width());
+        }
+        assert!(
+            widths[0] != widths[1] && widths[0] == widths[2] && widths[1] == widths[3],
+            "{kit:?}: {widths:?}"
+        );
     }
 }

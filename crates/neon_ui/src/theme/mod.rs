@@ -43,8 +43,10 @@ impl Plugin for ThemePlugin {
             .register_type::<Palette>()
             .register_type::<Fonts>()
             .add_systems(
-                PreUpdate,
-                palette::light_shared_parts.run_if(resource_changed::<Palette>),
+                Update,
+                palette::light_shared_parts
+                    .run_if(resource_changed::<Palette>)
+                    .in_set(headless_ui::schedule::UiPhase::Looks),
             );
     }
 }
