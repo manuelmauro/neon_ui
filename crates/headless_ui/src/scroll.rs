@@ -4410,7 +4410,7 @@ mod tests {
             }
         }
 
-        /// A drag area copied mid-drag starts with no drag: the drag is
+        /// A drag area copied mid-drag is a drag area at rest: the drag is
         /// the original's, as are the fingers on it. A copy of a swipe
         /// turns no page, and a copy of a scroll flings nowhere, as the
         /// finger lifts; neither copy's edge stays pulled.
@@ -4420,6 +4420,10 @@ mod tests {
         /// Ruled-out-by: the copied swipe left on page 0 as the original
         /// turns to 1; the copied scroll left where it was copied as the
         /// original flings on; and each copy's edges unpulled.
+        /// Wrong-answer: the copy left without the area's drag state, so
+        /// no drag on it ever swipes or scrolls it.
+        /// Ruled-out-by: each copy's `PageSwipe` or `ScrollDrag` there, at
+        /// rest.
         #[test]
         fn a_drag_area_copied_mid_drag_starts_with_none() {
             let mut app = app();
@@ -4432,6 +4436,8 @@ mod tests {
             }
             let copy = app.world_mut().entity_mut(area).clone_and_spawn();
             app.update();
+            let state = app.world().get::<PageSwipe>(copy);
+            assert_eq!(state, Some(&PageSwipe::default()), "a swipe area at rest");
             fingers.frame(&mut app, &[(f1, Up)]);
             assert_eq!(page(&app, area), 1, "the original turns");
             assert_eq!(page(&app, copy), 0, "the copied swipe turns nothing");
@@ -4447,6 +4453,8 @@ mod tests {
             }
             let copy = app.world_mut().entity_mut(scroll).clone_and_spawn();
             app.update();
+            let state = app.world().get::<ScrollDrag>(copy);
+            assert!(state == Some(&ScrollDrag::default()), "a scroll at rest");
             let at = scrolled(&app, copy);
             fingers.frame(&mut app, &[(f1, Up)]);
             for _ in 0..5 {
