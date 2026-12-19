@@ -34,9 +34,8 @@ use bevy::{
         PickingSystems,
         events::{
             PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll, PointerState,
-            pointer_events,
         },
-        hover::{HoverMap, PreviousHoverMap, generate_hovermap},
+        hover::{HoverMap, PreviousHoverMap},
         pointer::{PointerAction, PointerId, PointerInput},
     },
     prelude::*,
@@ -892,12 +891,7 @@ impl Plugin for ScrollPlugin {
             .add_message::<PointerInput>()
             // With this frame's hover maps, before picking sends this
             // frame's pointer events from them.
-            .add_systems(
-                PreUpdate,
-                refuse_other_buttons
-                    .after(generate_hovermap)
-                    .before(pointer_events),
-            )
+            .add_systems(PreUpdate, refuse_other_buttons.in_set(UiPhase::Hovered))
             .add_observer(tap_on_press_in_scroll)
             .add_observer(tap_where_moved::<Insert<ChildOf>>)
             .add_observer(tap_where_moved::<Remove<ChildOf>>)

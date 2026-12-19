@@ -48,6 +48,13 @@ pub enum UiPhase {
     /// is let go, and the game's writes to a cursor held at "not allowed"
     /// (a widget that looks disabled) are held back.
     Ready,
+    /// In `PreUpdate`, between picking's hover maps and the pointer events
+    /// it sends from them (both in `PickingSystems::Hover`): what each
+    /// pointer is about to press or lift on is known, and no observer has
+    /// heard of it yet. A control another button than a pointer's primary
+    /// is about to press or lift on is held off for the frame, so the
+    /// event does nothing to it.
+    Hovered,
     /// In `PreUpdate`, after picking and focus dispatch: what they and the
     /// window sent is read into kit state. Drags and swipes end, flings
     /// are caught, the window's size class is followed.
@@ -132,6 +139,9 @@ impl Plugin for PhasesPlugin {
                     .before(PickingSystems::Hover)
                     .before(PickingSystems::Last)
                     .before(InputFocusSystems::Dispatch),
+                Hovered
+                    .after(bevy::picking::hover::generate_hovermap)
+                    .before(bevy::picking::events::pointer_events),
                 Input
                     .after(PickingSystems::Last)
                     .after(InputFocusSystems::Dispatch),
@@ -340,6 +350,14 @@ mod tests {
                 pair::<23>(&mut app, PostUpdate, BeforeLayout, AfterLayout),
                 "BeforeLayout, AfterLayout",
             ),
+            (
+                pair::<24>(&mut app, PreUpdate, Ready, Hovered),
+                "Ready, Hovered",
+            ),
+            (
+                pair::<25>(&mut app, PreUpdate, Hovered, Input),
+                "Hovered, Input",
+            ),
         ];
         app.update();
         for (label, schedule) in app.world().resource::<Schedules>().iter() {
@@ -358,5 +376,61 @@ mod tests {
             };
             assert!(at(false) < at(true), "{name}: run the other way round");
         }
+    }
+
+    /// Whether `PreUpdate`'s graph orders `from` before `to`: by a path of
+    /// `before`/`after` edges, not by how the executor happens to run
+    /// systems it may run in either order.
+    fn ordered(app: &App, from: impl SystemSet, to: impl SystemSet) -> bool {
+        use bevy::ecs::schedule::{NodeId, graph::Direction};
+        let graph = app
+            .world()
+            .resource::<Schedules>()
+            .get(PreUpdate)
+            .unwrap()
+            .graph();
+        let node = |set: bevy::ecs::schedule::InternedSystemSet| {
+            NodeId::Set(graph.system_sets.get_key(set).unwrap())
+        };
+        let to = node(to.intern());
+        let mut to_visit = vec![node(from.intern())];
+        let mut visited = bevy::platform::collections::HashSet::new();
+        while let Some(at) = to_visit.pop() {
+            if at == to {
+                return true;
+            }
+            if visited.insert(at) {
+                to_visit.extend(
+                    graph
+                        .dependency()
+                        .neighbors_directed(at, Direction::Outgoing),
+                );
+            }
+        }
+        false
+    }
+
+    /// `Hovered` runs between picking's hover maps and the pointer events
+    /// it sends from them: what a pointer is about to press or lift on is
+    /// known, and nothing has heard of it yet.
+    ///
+    /// Wrong answer: `Hovered` in picking's `Hover` set, or merely after
+    /// `Ready`, which the executor may run on either side of the maps or
+    /// the events. Ruled out by: the graph's edges from the maps to the
+    /// phase and from the phase to the events. Picking's systems are
+    /// sets of their own type, which no probe can be put in, so the graph
+    /// is read rather than a pair of probes.
+    #[test]
+    fn hovered_is_between_the_hover_maps_and_the_pointer_events() {
+        use bevy::picking::{events::pointer_events, hover::generate_hovermap};
+        let mut app = ui_testkit::layout_app(400, 800, HeadlessUiPlugin);
+        app.update();
+        let maps = generate_hovermap.into_system_set();
+        let events = pointer_events.into_system_set();
+        assert!(ordered(&app, maps, UiPhase::Hovered), "the maps, Hovered");
+        assert!(
+            ordered(&app, UiPhase::Hovered, events),
+            "Hovered, the events"
+        );
     }
 }

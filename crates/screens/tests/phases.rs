@@ -9,8 +9,9 @@ use bevy::{
 };
 use headless_ui::schedule::UiPhase;
 
-const PHASES: [UiPhase; 11] = [
+const PHASES: [UiPhase; 12] = [
     UiPhase::Ready,
+    UiPhase::Hovered,
     UiPhase::Input,
     UiPhase::Parts,
     UiPhase::VisualStates,
@@ -27,7 +28,7 @@ const PHASES: [UiPhase; 11] = [
 fn schedule_of(phase: UiPhase) -> InternedScheduleLabel {
     use UiPhase::*;
     match phase {
-        Ready | Input => PreUpdate.intern(),
+        Ready | Hovered | Input => PreUpdate.intern(),
         Parts | VisualStates | Behaviour | Looks => Update.intern(),
         Structure | FocusRings | BeforeLayout | AfterLayout => PostUpdate.intern(),
         FinalPaint => Last.intern(),

@@ -79,6 +79,7 @@ The phases, in the order they run:
 | Phase | Schedule, and its place there | What runs in it |
 |---|---|---|
 | `Ready` | `PreUpdate`, after `InputSystems`, before `PickingSystems::Hover`, `PickingSystems::Last` and `InputFocusSystems::Dispatch` | kit state is made ready for this frame's input before Bevy fires its observers and copies the hovered widget's cursor to the window: lost drags and swipes are forgotten, focus under a fade or on a carousel's page off the keys is let go, the game's writes to a cursor held at "not allowed" are held back |
+| `Hovered` | `PreUpdate`, after picking's `generate_hovermap` and before its `pointer_events` (both in `PickingSystems::Hover`) | what each pointer is about to press or lift on is known, and no observer has heard of it: a control another button than the primary is about to press or lift on is held off for the frame |
 | `Input` | `PreUpdate`, after `PickingSystems::Last` and `InputFocusSystems::Dispatch` | what picking and the window sent is read into kit state: drags end, flings are caught, the window's size class is followed |
 | `Parts` | `Update` | kit widgets and their headless parts agree, and the parts' checks and locks (`Checked`, `InteractionDisabled`) follow what the parts say |
 | `VisualStates` | `Update` | quick taps settle, and every `VisualState` is worked out |
@@ -115,7 +116,7 @@ The rules every phase keeps:
   widget's `Outline` among it, goes before `UiSystems::Layout`, as Bevy
   has it. One that colours nodes in `Last` goes before `FinalPaint`.
 
-Four phases were added to the design first agreed (Input, State,
+Five phases were added to the design first agreed (Input, State,
 Behaviour, Looks, Structure, Placement, the fades), and three systems
 refiled. Each change is there because a placement the tests pin didn't
 fit:
@@ -138,6 +139,15 @@ fit:
   (#49); `Ready` is placed before `Last` itself, not only through
   picking's own chain, for apps that add the cursor without it.
   None of these can run after picking, as the rest of `Input` must.
+- **`Hovered` between `Ready` and `Input`.** A right or middle click
+  must do nothing to a kit control (#56), but Bevy's widgets take a
+  press and a click of any button and read only whether the control is
+  disabled. The kit has to hold the control off after picking knows what
+  the pointer presses or lifts on (its hover maps) and before it sends
+  the events, which `Ready`, before all of picking's `Hover` set, is too
+  early for, and `Input`, after it, too late. The phase is ordered
+  against picking's two systems themselves, not put in picking's
+  `Hover` set, so it doesn't take on that set's run condition.
 - **`Parts` before `VisualStates`.** The visual state follows `Checked` and
   `InteractionDisabled`, which the parts' checks and locks write. When
   they ran after the looks, a new choice drew its chosen chip unchosen for
