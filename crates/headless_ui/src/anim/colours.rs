@@ -22,6 +22,31 @@ use crate::{
     redraw::{ImageRedraw, ImageRedrawItem},
 };
 
+/// Hands `$apply`, a macro, every component whose colours Bevy's UI draws,
+/// in the order [`Painted`] goes over them, which numbers them
+/// ([`Colours::NUMBER`]): the one list of them a fade's upkeep goes by.
+macro_rules! each_colour {
+    ($apply:ident) => {
+        $apply!(
+            BackgroundColor,
+            OuterColor,
+            BorderColor,
+            Outline,
+            BackgroundGradient,
+            BorderGradient,
+            BoxShadow,
+            ImageNode,
+            TextColor,
+            TextShadow,
+            TextBackgroundColor,
+            StrikethroughColor,
+            UnderlineColor,
+            TextCursorStyle,
+            InlineImage
+        )
+    };
+}
+
 /// Each colour a node under a fade draws, as it would be without the fade,
 /// and how much of its alpha the fades left it when they last painted it:
 /// a node's record of its colours, held by a fade ([`Faded`](super::Faded)).
@@ -131,23 +156,7 @@ impl Kind for ColourTracks {
                     .add_observer(stand_off::<$colours>);
             )*};
         }
-        stand_ins!(
-            BackgroundColor,
-            OuterColor,
-            BorderColor,
-            Outline,
-            BackgroundGradient,
-            BorderGradient,
-            BoxShadow,
-            ImageNode,
-            TextColor,
-            TextShadow,
-            TextBackgroundColor,
-            StrikethroughColor,
-            UnderlineColor,
-            TextCursorStyle,
-            InlineImage
-        );
+        each_colour!(stand_ins);
     }
 
     /// No colour yet: the fade lists them as it first paints the node.
@@ -285,23 +294,7 @@ impl ColourTracks {
                 recolour_written::<$colours>(world, node, landed, r);
             )*};
         }
-        recolour!(
-            BackgroundColor,
-            OuterColor,
-            BorderColor,
-            Outline,
-            BackgroundGradient,
-            BorderGradient,
-            BoxShadow,
-            ImageNode,
-            TextColor,
-            TextShadow,
-            TextBackgroundColor,
-            StrikethroughColor,
-            UnderlineColor,
-            TextCursorStyle,
-            InlineImage
-        );
+        each_colour!(recolour);
         let written = |t: &&Track| wrote & (1 << t.component) != 0;
         let mut tracks: Vec<Track> = copy.of.tracks.iter().filter(written).copied().collect();
         if copy.held {
@@ -380,23 +373,7 @@ fn stand_for_colours(node: &mut EntityWorldMut) -> Result<(), Gone> {
             }
         )*};
     }
-    stand!(
-        BackgroundColor,
-        OuterColor,
-        BorderColor,
-        Outline,
-        BackgroundGradient,
-        BorderGradient,
-        BoxShadow,
-        ImageNode,
-        TextColor,
-        TextShadow,
-        TextBackgroundColor,
-        StrikethroughColor,
-        UnderlineColor,
-        TextCursorStyle,
-        InlineImage
-    );
+    each_colour!(stand);
     Ok(())
 }
 
@@ -410,23 +387,7 @@ fn unstand_colours(node: &mut EntityWorldMut) -> Result<(), Gone> {
             }
         )*};
     }
-    unstand!(
-        BackgroundColor,
-        OuterColor,
-        BorderColor,
-        Outline,
-        BackgroundGradient,
-        BorderGradient,
-        BoxShadow,
-        ImageNode,
-        TextColor,
-        TextShadow,
-        TextBackgroundColor,
-        StrikethroughColor,
-        UnderlineColor,
-        TextCursorStyle,
-        InlineImage
-    );
+    each_colour!(unstand);
     Ok(())
 }
 
@@ -537,13 +498,13 @@ fn changed_since<T: Component>(node: &EntityWorldMut, ours: Tick, now: Tick) -> 
 
 /// The numbers of the components [`Painted`] goes over that are a colour
 /// and nothing else ([`Shape::Colour`]), and of the outline.
-const BACKGROUND: u8 = 1;
-const OUTER: u8 = 2;
-const OUTLINE: u8 = 4;
-const TEXT: u8 = 9;
-const TEXT_BACKGROUND: u8 = 11;
-const STRIKETHROUGH: u8 = 12;
-const UNDERLINE: u8 = 13;
+const BACKGROUND: u8 = BackgroundColor::NUMBER;
+const OUTER: u8 = OuterColor::NUMBER;
+const OUTLINE: u8 = Outline::NUMBER;
+const TEXT: u8 = TextColor::NUMBER;
+const TEXT_BACKGROUND: u8 = TextBackgroundColor::NUMBER;
+const STRIKETHROUGH: u8 = StrikethroughColor::NUMBER;
+const UNDERLINE: u8 = UnderlineColor::NUMBER;
 const COLOURS: [u8; 6] = [
     BACKGROUND,
     OUTER,
@@ -873,20 +834,33 @@ impl PaintedItem<'_, '_> {
     /// Goes over each component, always in this order, which numbers them.
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) {
+        /// Checks that the component just painted has the number its
+        /// [`Colours`] gives it, which a copy's colours are told by.
+        macro_rules! numbered {
+            ($colours:ty) => {
+                debug_assert_eq!(brush.component, <$colours>::NUMBER, stringify!($colours));
+            };
+        }
         brush.component(self.background.as_mut());
-        debug_assert_eq!(brush.component, BACKGROUND, "the background's number");
+        numbered!(BackgroundColor);
         brush.component(self.outer.as_mut());
-        debug_assert_eq!(brush.component, OUTER, "the outer colour's number");
+        numbered!(OuterColor);
         brush.component(self.border.as_mut());
+        numbered!(BorderColor);
         brush.component(self.outline.as_mut());
-        debug_assert_eq!(brush.component, OUTLINE, "the outline's number");
+        numbered!(Outline);
         brush.component(self.background_gradient.as_mut());
+        numbered!(BackgroundGradient);
         brush.component(self.border_gradient.as_mut());
+        numbered!(BorderGradient);
         brush.component(self.shadow.as_mut());
+        numbered!(BoxShadow);
         brush.component(self.image.as_mut());
+        numbered!(ImageNode);
         brush.component(self.text.as_mut());
-        debug_assert_eq!(brush.component, TEXT, "the text's number");
+        numbered!(TextColor);
         brush.component(self.text_shadow.as_mut());
+        numbered!(TextShadow);
         if brush.component(self.text_background.as_mut()) {
             // Bevy 0.20 draws a text again for a change to its
             // `TextColor`, but for one to its `TextBackgroundColor` only
@@ -898,19 +872,21 @@ impl PaintedItem<'_, '_> {
                 text.set_changed();
             }
         }
-        debug_assert_eq!(brush.component, TEXT_BACKGROUND, "its number");
+        numbered!(TextBackgroundColor);
         brush.component(self.strikethrough.as_mut());
-        debug_assert_eq!(brush.component, STRIKETHROUGH, "its number");
+        numbered!(StrikethroughColor);
         brush.component(self.underline.as_mut());
-        debug_assert_eq!(brush.component, UNDERLINE, "its number");
+        numbered!(UnderlineColor);
         brush.component(self.cursor.as_mut());
+        numbered!(TextCursorStyle);
         brush.component(self.inline_image.as_mut());
+        numbered!(InlineImage);
     }
 }
 
 impl Colours for BackgroundColor {
     const SHAPE: Shape = Shape::Colour;
-    const NUMBER: u8 = BACKGROUND;
+    const NUMBER: u8 = 1;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
@@ -919,7 +895,7 @@ impl Colours for BackgroundColor {
 
 impl Colours for OuterColor {
     const SHAPE: Shape = Shape::Colour;
-    const NUMBER: u8 = OUTER;
+    const NUMBER: u8 = 2;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
@@ -940,7 +916,7 @@ impl Colours for BorderColor {
 
 impl Colours for Outline {
     const SHAPE: Shape = Shape::Fixed;
-    const NUMBER: u8 = OUTLINE;
+    const NUMBER: u8 = 4;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
@@ -989,7 +965,7 @@ impl Colours for BoxShadow {
 
 impl Colours for TextColor {
     const SHAPE: Shape = Shape::Colour;
-    const NUMBER: u8 = TEXT;
+    const NUMBER: u8 = 9;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
@@ -1007,7 +983,7 @@ impl Colours for TextShadow {
 
 impl Colours for TextBackgroundColor {
     const SHAPE: Shape = Shape::Colour;
-    const NUMBER: u8 = TEXT_BACKGROUND;
+    const NUMBER: u8 = 11;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
@@ -1016,7 +992,7 @@ impl Colours for TextBackgroundColor {
 
 impl Colours for StrikethroughColor {
     const SHAPE: Shape = Shape::Colour;
-    const NUMBER: u8 = STRIKETHROUGH;
+    const NUMBER: u8 = 12;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
@@ -1025,7 +1001,7 @@ impl Colours for StrikethroughColor {
 
 impl Colours for UnderlineColor {
     const SHAPE: Shape = Shape::Colour;
-    const NUMBER: u8 = UNDERLINE;
+    const NUMBER: u8 = 13;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
