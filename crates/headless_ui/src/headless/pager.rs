@@ -8,9 +8,11 @@ use bevy::{
     ui_widgets::Activate,
 };
 
+use super::PartsMoved;
 use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
     grip::{End, Finger, Fingers, FingersDown, Grip, Lift, Off, Taken, path, taken_around},
+    hold,
     overscroll::{Edge, Overscroll},
     scroll::{DRAG_SLOP, ScrollDrag, claim, claim_all_inside},
 };
@@ -49,10 +51,14 @@ impl Pager {
 }
 
 /// Which way a [`Pager`]'s step turns the page. A step that has nowhere to
-/// turn (back on the first page, on on the last) is disabled
-/// (`InteractionDisabled`), and enabled again once it has.
+/// turn (back on the first page, on on the last) is locked
+/// (`InteractionDisabled`), and let go of once it has, held so by the rule
+/// of [`crate::hold`]: a lock the game puts on a step, or takes off, is
+/// the step's once nothing in the kit holds it locked. Given anew by an
+/// insert, not changed in place, so its lock follows it as it is given.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
+#[component(immutable)]
 pub enum PagerStep {
     #[default]
     Previous,
@@ -78,32 +84,46 @@ fn turn(entity: Entity, step: PagerStep, pagers: &mut Query<&mut Pager>, command
     }
 }
 
-/// Disables each step of a new or changed pager that has nowhere to turn,
-/// and enables the others, as a stepper's keys at the ends of its range;
-/// and a step spawned into a pager (a page built again) as it comes.
+/// A pager's step with nowhere to turn: held locked.
+#[derive(Debug, Default)]
+pub(crate) struct NowhereToTurn;
+
+hold::holder!(NowhereToTurn, InteractionDisabled, kit);
+
+/// Locks each pager's step that has nowhere to turn, and lets go of
+/// every other: a step is held exactly while the pager it turns (the
+/// nearest around it) has nowhere to turn it to. In a frame a pager
+/// turned, or a part or what is around one came, went or moved
+/// ([`PartsMoved`]), so a step moved under a pager, or out from under it,
+/// or one that stops being a step, is locked or let go of as it is, as a
+/// stepper's keys are. A frame with none of these costs nothing here.
 pub(super) fn disable_pager_steps(
-    steps: Query<(Entity, Ref<PagerStep>, Has<InteractionDisabled>)>,
+    moved: Res<PartsMoved>,
+    turned: Query<(), Changed<Pager>>,
+    steps: Query<(Entity, &PagerStep, Has<NowhereToTurn>)>,
+    strays: Query<Entity, (With<NowhereToTurn>, Without<PagerStep>)>,
     parents: Query<&ChildOf>,
-    pagers: Query<Ref<Pager>>,
+    pagers: Query<&Pager>,
     mut commands: Commands,
 ) {
-    for (entity, step, disabled) in &steps {
-        // The pager the step turns: the nearest around it.
-        let Some(pager) = parents
+    if !moved.is_changed() && turned.is_empty() {
+        return;
+    }
+    for (entity, &step, held) in &steps {
+        let nowhere = parents
             .iter_ancestors(entity)
             .find_map(|ancestor| pagers.get(ancestor).ok())
-        else {
-            continue;
-        };
-        if !pager.is_changed() && !step.is_added() {
-            continue;
+            .is_some_and(|pager| pager.turned(step) == pager.page);
+        if nowhere != held {
+            commands
+                .entity(entity)
+                .queue_silenced(hold::holding::<NowhereToTurn>(nowhere));
         }
-        let nowhere = pager.turned(*step) == pager.page;
-        if nowhere && !disabled {
-            commands.entity(entity).try_insert(InteractionDisabled);
-        } else if !nowhere && disabled {
-            commands.entity(entity).try_remove::<InteractionDisabled>();
-        }
+    }
+    for entity in &strays {
+        commands
+            .entity(entity)
+            .queue_silenced(hold::holding::<NowhereToTurn>(false));
     }
 }
 
@@ -487,7 +507,7 @@ pub(crate) fn forget_lost_swipes(
             .filter(|&f| lost(f))
             .collect();
         for finger in gone {
-            let next = || down.next_inside(area, |f| lost(f) || taken.elsewhere(area, f));
+            let next = || down.next_inside(area, &taken, lost);
             let lift = Lift {
                 finger,
                 end: End::Cancelled,
@@ -568,7 +588,7 @@ pub(crate) fn end_swipes(
     for (area, mut swipe, mut overscroll, threshold) in &mut swipes {
         // Only an area a lift concerns is written.
         for lift in fingers.off(&swipe.grip, &lifts) {
-            let next = || fingers.down.next_inside(area, |f| taken.elsewhere(area, f));
+            let next = || fingers.down.next_inside(area, &taken, |_| false);
             if let Some(swiped) = lift_off((&mut swipe, &mut overscroll), lift, next) {
                 ended.push((area, swiped, lift.end == End::Lifted, threshold.copied()));
             }

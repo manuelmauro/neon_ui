@@ -6,7 +6,8 @@ use bevy::{
     ui_widgets::{Activate, ValueChange},
 };
 
-use super::ancestor_with;
+use super::{PartsMoved, ancestor_with};
+use crate::hold::{self};
 
 /// A whole number kept within `min..=max`, such as a level, stepped by the
 /// [`StepperKey`] buttons among its descendants.
@@ -14,8 +15,11 @@ use super::ancestor_with;
 /// Like Bevy's headless widgets it is controlled: a key triggers a
 /// `ValueChange<i64>` on the stepper with the value one step over, kept
 /// within the range, and an observer sets `value` (or refuses the change).
-/// [`stepper_self_update`] is one that always accepts. A key is disabled
-/// (with [`InteractionDisabled`]) at its end of the range.
+/// [`stepper_self_update`] is one that always accepts. A key is locked
+/// (with [`InteractionDisabled`]) while it is at its end of the range,
+/// held so by the rule of [`crate::hold`]: a lock the game puts on a key,
+/// or takes off, meanwhile or at any time, is the key's once nothing in
+/// the kit holds it locked (a scroll's hold may, mid-drag).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct Stepper {
@@ -54,9 +58,11 @@ impl Stepper {
     }
 }
 
-/// Which way a [`Stepper`]'s key steps.
+/// Which way a [`Stepper`]'s key steps. Given anew by an insert, not
+/// changed in place, so its lock follows it as it is given.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
+#[component(immutable)]
 pub enum StepperKey {
     #[default]
     Down,
@@ -94,25 +100,45 @@ pub(super) fn step_stepper(
     }
 }
 
-/// Disables each new or changed stepper's keys at their end of the range,
-/// and enables the others.
+/// A stepper's key at its end of the range: held locked.
+#[derive(Debug, Default)]
+pub(crate) struct AtItsEnd;
+
+hold::holder!(AtItsEnd, InteractionDisabled, kit);
+
+/// Locks each stepper's key at its end of the range, and lets go of
+/// every other: a key is held exactly while it is a key of the stepper
+/// it steps (the nearest around it, as [`step_stepper`] finds it), and
+/// that stepper is at the key's end. In a frame a stepper changed, or a
+/// part or what is around one came, went or moved ([`PartsMoved`]), so a
+/// key moved under a stepper, or out from under it, or one that stops
+/// being a key, is locked or let go of as it is; that costs a walk up
+/// from each key. A frame with none of these costs nothing here.
 pub(super) fn disable_stepper_keys(
-    steppers: Query<(Entity, &Stepper), Changed<Stepper>>,
-    children: Query<&Children>,
-    keys: Query<&StepperKey>,
+    moved: Res<PartsMoved>,
+    stepped: Query<(), Changed<Stepper>>,
+    keys: Query<(Entity, &StepperKey, Has<AtItsEnd>)>,
+    strays: Query<Entity, (With<AtItsEnd>, Without<StepperKey>)>,
+    parents: Query<&ChildOf>,
+    steppers: Query<&Stepper>,
     mut commands: Commands,
 ) {
-    for (entity, stepper) in &steppers {
-        for part in children.iter_descendants(entity) {
-            let Ok(&key) = keys.get(part) else {
-                continue;
-            };
-            if stepper.at_end(key) {
-                commands.entity(part).try_insert(InteractionDisabled);
-            } else {
-                commands.entity(part).try_remove::<InteractionDisabled>();
-            }
+    if !moved.is_changed() && stepped.is_empty() {
+        return;
+    }
+    for (entity, &key, held) in &keys {
+        let at_end = ancestor_with(entity, &parents, &steppers)
+            .is_some_and(|(_, stepper)| stepper.at_end(key));
+        if at_end != held {
+            commands
+                .entity(entity)
+                .queue_silenced(hold::holding::<AtItsEnd>(at_end));
         }
+    }
+    for entity in &strays {
+        commands
+            .entity(entity)
+            .queue_silenced(hold::holding::<AtItsEnd>(false));
     }
 }
 

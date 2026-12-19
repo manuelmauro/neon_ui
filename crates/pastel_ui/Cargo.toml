@@ -13,3 +13,7 @@ bevy.workspace = true
 # The texture types of the pattern and calligraphy images the kit draws at
 # start-up, as Bevy's images use them: the version Bevy uses.
 wgpu-types = { version = "30", default-features = false }
+
+[dev-dependencies]
+accesskit.workspace = true
+ui_testkit.workspace = true

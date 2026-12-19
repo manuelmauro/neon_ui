@@ -2,21 +2,17 @@
 //! pages are plain nodes with plain Bevy buttons, and its width is set by
 //! hand where layout would set it.
 
-use std::time::Duration;
-
 use bevy::{
-    camera::NormalizedRenderTarget,
-    input::InputPlugin,
-    input_focus::{InputFocus, InputFocusPlugin, tab_navigation::TabGroup},
+    input_focus::{
+        InputFocus,
+        tab_navigation::{TabGroup, TabIndex},
+    },
     picking::{
-        Pickable,
         backend::HitData,
-        events::{Pointer, PointerCancel, PointerDrag, PointerDragEnd, PointerState},
-        pointer::{Location, PointerButton, PointerId},
+        events::{Pointer, PointerDrag, PointerDragEnd, PointerState},
+        pointer::{PointerButton, PointerId},
     },
     prelude::*,
-    time::TimeUpdateStrategy,
-    ui::UiScale,
     ui_widgets::{Activate, Button},
 };
 use neon_ui::{
@@ -25,8 +21,9 @@ use neon_ui::{
         PageChanged, PageSwipe, Pager, PagerStep, ReducedMotion,
     },
     overscroll::{Edge, Overscroll},
-    scroll::DRAG_SLOP,
+    scroll::{DRAG_SLOP, HeldByScroll},
 };
+use ui_testkit::{cancel, end_drag, frames, headless_app, pointer};
 
 /// The carousel's width in the tests, in dp.
 const WIDTH: f32 = 400.0;
@@ -36,22 +33,14 @@ const WIDTH: f32 = 400.0;
 struct Committed(Vec<usize>);
 
 fn app() -> App {
-    let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        InputPlugin,
-        InputFocusPlugin,
-        bevy::ui_widgets::ButtonPlugin,
-        HeadlessPlugin,
-    ))
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
-        1.0 / 60.0,
-    )))
-    .init_resource::<UiScale>()
-    .init_resource::<Committed>()
-    .add_observer(
-        |changed: On<PageChanged>, mut committed: ResMut<Committed>| committed.0.push(changed.page),
-    );
+    let mut app = headless_app();
+    app.add_plugins((bevy::ui_widgets::ButtonPlugin, HeadlessPlugin))
+        .init_resource::<Committed>()
+        .add_observer(
+            |changed: On<PageChanged>, mut committed: ResMut<Committed>| {
+                committed.0.push(changed.page)
+            },
+        );
     app
 }
 
@@ -81,7 +70,7 @@ fn carousel(app: &mut App, page: usize, pages: usize) -> Entity {
                 ChildOf(carousel),
             ))
             .id();
-        let mut button = world.spawn((Button, Node::default(), ChildOf(page)));
+        let mut button = world.spawn((Button, Node::default(), TabIndex(0), ChildOf(page)));
         if index < 2 {
             button.insert(CarouselFocus);
         }
@@ -91,26 +80,8 @@ fn carousel(app: &mut App, page: usize, pages: usize) -> Entity {
     carousel
 }
 
-fn pointer() -> Pointer {
-    let location = Location {
-        target: NormalizedRenderTarget::None {
-            width: 400,
-            height: 800,
-        },
-        position: Vec2::ZERO,
-    };
-    Pointer::new(PointerId::Touch(1), location)
-}
-
 fn move_by(app: &mut App, on: Entity, dx: f32) {
-    touching(app, 1, on);
-    app.world_mut().trigger(PointerDrag {
-        entity: on,
-        pointer: pointer(),
-        button: PointerButton::Primary,
-        distance: Vec2::ZERO,
-        delta: Vec2::new(dx, 0.0),
-    });
+    ui_testkit::drag(app, on, Vec2::new(dx, 0.0));
     app.update();
 }
 
@@ -136,22 +107,8 @@ fn drag(app: &mut App, on: Entity, dx: f32) {
 }
 
 fn lift(app: &mut App, on: Entity) {
-    let end = PointerDragEnd {
-        entity: on,
-        pointer: pointer(),
-        button: PointerButton::Primary,
-        distance: Vec2::ZERO,
-    };
-    up(app, 1);
-    app.world_mut().trigger(end.clone());
-    app.world_mut().write_message(end);
+    end_drag(app, on);
     app.update();
-}
-
-fn frames(app: &mut App, count: usize) {
-    for _ in 0..count {
-        app.update();
-    }
 }
 
 fn pan(app: &App, carousel: Entity) -> f32 {
@@ -204,20 +161,33 @@ fn placed(app: &mut App, carousel: Entity, index: usize) -> (f32, bool) {
     (offset, shows)
 }
 
-/// Whether page `index` takes input: in the tab order, unshielded.
+/// Whether page `index` takes input: its button in the tab order (with
+/// its tab index), the page unshielded.
 fn takes_input(app: &mut App, carousel: Entity, index: usize) -> bool {
     let entity = page_entity(app, carousel, index);
+    let tabbed = {
+        let button = button(app, carousel, index);
+        app.world().get::<TabIndex>(button) == Some(&TabIndex(0))
+    };
     let world = app.world_mut();
-    let tabbed = world
-        .get::<TabGroup>(entity)
-        .is_some_and(|group| !group.modal);
     let shield = world
-        .query_filtered::<(&ChildOf, &Pickable), With<CarouselShield>>()
+        .query_filtered::<(&ChildOf, &Visibility), With<CarouselShield>>()
         .iter(world)
         .find(|(parent, _)| parent.parent() == entity)
-        .map(|(_, pickable)| *pickable)
+        .map(|(_, visibility)| *visibility)
         .unwrap();
-    tabbed && shield == Pickable::IGNORE
+    tabbed && shield == Visibility::Hidden
+}
+
+/// How many shields page `index` of `carousel` has.
+fn shields(app: &mut App, carousel: Entity, index: usize) -> usize {
+    let page = page_entity(app, carousel, index);
+    let world = app.world_mut();
+    world
+        .query_filtered::<&ChildOf, With<CarouselShield>>()
+        .iter(world)
+        .filter(|parent| parent.parent() == page)
+        .count()
 }
 
 fn focused(app: &App) -> Option<Entity> {
@@ -242,6 +212,29 @@ fn the_pages_follow_the_finger() {
     assert!((pan(&app, carousel) - 0.1).abs() < 1e-5, "back with it");
     assert_eq!(page(&app, carousel), 0);
     assert!(committed(&app).is_empty());
+}
+
+/// A swipe holds off the button it starts on until the finger lifts, in
+/// an app with the headless widgets alone, without the scrolls' plugin:
+/// the button is let go as the swipe ends, and taps again.
+///
+/// Wrong-answer: only the scrolls' plugin lets go of what a swipe held.
+/// Ruled-out-by: the button's hold and lock gone once the finger lifts.
+#[test]
+fn a_swipe_lets_go_of_its_button_without_the_scrolls_plugin() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let on = button(&mut app, carousel, 0);
+    drag(&mut app, on, -100.0);
+    let held = |app: &App| app.world().entity(on).contains::<HeldByScroll>();
+    assert!(held(&app), "held while it swipes");
+    lift(&mut app, on);
+    assert!(!held(&app), "let go");
+    assert!(
+        !app.world()
+            .entity(on)
+            .contains::<bevy::ui::InteractionDisabled>()
+    );
 }
 
 /// Let go half way, the carousel commits to the next page, tells the game
@@ -379,17 +372,7 @@ fn past_the_ends_it_resists_and_lights_the_edge() {
     assert!(committed(&app).is_empty());
 
     drag(&mut app, on, -300.0);
-    up(&mut app, 1);
-    app.world_mut().trigger(PointerCancel {
-        entity: on,
-        pointer: pointer(),
-        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-    });
-    app.world_mut().write_message(PointerCancel {
-        entity: on,
-        pointer: pointer(),
-        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-    });
+    cancel(&mut app, on);
     frames(&mut app, 60);
     assert_eq!(
         (page(&app, carousel), pan(&app, carousel)),
@@ -400,7 +383,9 @@ fn past_the_ends_it_resists_and_lights_the_edge() {
 
 /// Only the committed page takes input: the others are hidden off the
 /// carousel, and while they slide, shielded and out of the tab order;
-/// committed, a page has its tab group back.
+/// committed, a page's button is back in it once the pan is half way to
+/// it, where the focus goes too. The carousel leaves the pages' own tab
+/// groups alone.
 #[test]
 fn only_the_committed_page_takes_input() {
     let mut app = app();
@@ -413,7 +398,9 @@ fn only_the_committed_page_takes_input() {
     assert!(!takes_input(&mut app, carousel, 1), "but taking nothing");
     lift(&mut app, on);
     app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
-    frames(&mut app, 2);
+    while pan(&app, carousel) <= 0.5 {
+        app.update();
+    }
     assert!(takes_input(&mut app, carousel, 1));
     assert!(!takes_input(&mut app, carousel, 0));
     assert!(placed(&mut app, carousel, 0).1, "while it slides out");
@@ -423,6 +410,46 @@ fn only_the_committed_page_takes_input() {
         1,
         "its own"
     );
+}
+
+/// A button on a page off the keys, copied with Bevy's entity cloning,
+/// has a copy as the game gave it the button: one copied onto the page is
+/// off the keys with the button, and on them, with the tab index the game
+/// gave it, as the page is given them; one copied with no parent, on no
+/// page, is on them at once. The button itself is held as before.
+///
+/// Wrong answers: a copy of what the button has while its page is off the
+/// keys, no tab index, which no holder gives back, so that the copy is out
+/// of the tab order for good (ruled out by both copies' tab index 0, once
+/// on no page off the keys); and a copy held by the page's holder copied
+/// with it, which nothing lets go of on a node on no page (ruled out by
+/// the root copy's tab index at once).
+#[test]
+fn a_copy_of_a_button_on_a_page_off_the_keys_has_them_as_the_game_gave_them() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let parked = button(&mut app, carousel, 1);
+    assert_eq!(app.world().get::<TabIndex>(parked), None, "off the keys");
+    let world = app.world_mut();
+    let beside = world.entity_mut(parked).clone_and_spawn();
+    let alone = world
+        .entity_mut(parked)
+        .clone_and_spawn_with_opt_out(|builder| {
+            builder.deny::<ChildOf>();
+        });
+    app.update();
+    let tab = |app: &App, entity| app.world().get::<TabIndex>(entity).copied();
+    assert_eq!(
+        tab(&app, alone),
+        Some(TabIndex(0)),
+        "on no page: on the keys"
+    );
+    assert_eq!(tab(&app, beside), None, "on the page: off the keys");
+    assert_eq!(tab(&app, parked), None, "the button: off the keys");
+    turn_half_way(&mut app, carousel, 1);
+    assert_eq!(tab(&app, beside), Some(TabIndex(0)), "the copy on the page");
+    assert_eq!(tab(&app, parked), Some(TabIndex(0)), "the button");
+    assert_eq!(tab(&app, alone), Some(TabIndex(0)), "the copy on no page");
 }
 
 /// Turns `carousel` to `page` from code, and runs frames until its pan is
@@ -501,12 +528,14 @@ fn pages_are_in_place_as_they_come() {
     let world = app.world_mut();
     world.entity_mut(old).despawn();
     let built = world
-        .spawn((CarouselPage(1), TabGroup::default(), ChildOf(carousel)))
+        .spawn((CarouselPage(1), TabGroup::new(4), ChildOf(carousel)))
         .id();
+    world.spawn((Button, Node::default(), TabIndex(0), ChildOf(built)));
     world.flush();
     assert_eq!(placed(&mut app, carousel, 1), (-1.0, false));
     assert!(!takes_input(&mut app, carousel, 1));
-    assert!(app.world().get::<TabGroup>(built).unwrap().modal);
+    let group = app.world().get::<TabGroup>(built).unwrap();
+    assert_eq!((group.order, group.modal), (4, false), "its own");
 }
 
 /// With motion reduced, nothing follows the finger; a short swipe commits
@@ -731,4 +760,55 @@ fn a_finger_left_on_a_carousel_carries_the_pan_on() {
     up(&mut app, 2);
     lift_with(&mut app, 2, on);
     assert_eq!(committed(&app), [1]);
+}
+
+/// A carousel copied whole, its pages and buttons with it (Bevy's linked
+/// cloning), is a carousel as the game spawned it: the copy's page with
+/// the keys has them, its other pages none, and turning the copy hands
+/// them on in the copy alone. The carousel copied is left as it was.
+///
+/// Wrong answers: the copied pages' keys as the copy's records kept them
+/// with no holder to let go, so the copy's page with the keys has none
+/// (ruled out by its button's tab index); and the copy's turn reaching
+/// the carousel it was copied from (ruled out by its page 0 on the keys
+/// and page 1 off them after); and a copied page given a shield besides
+/// the one copied with it, as the carousel places the page before its
+/// children are copied (ruled out by one shield on each page), of which
+/// only one is kept up.
+#[test]
+fn a_carousel_copied_whole_is_a_carousel_as_spawned() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let copy = app
+        .world_mut()
+        .entity_mut(carousel)
+        .clone_and_spawn_with_opt_out(|builder| {
+            builder.linked_cloning(true);
+        });
+    lay_out(&mut app, copy, WIDTH);
+    app.update();
+    for index in 0..3 {
+        for of in [copy, carousel] {
+            assert_eq!(shields(&mut app, of, index), 1, "page {index} of {of}");
+        }
+        let on = index == 0;
+        assert_eq!(takes_input(&mut app, copy, index), on, "copy, page {index}");
+        assert_eq!(takes_input(&mut app, carousel, index), on, "page {index}");
+    }
+    turn_half_way(&mut app, copy, 1);
+    for _ in 0..30 {
+        app.update();
+    }
+    for index in 0..3 {
+        assert_eq!(
+            takes_input(&mut app, copy, index),
+            index == 1,
+            "copy, page {index}"
+        );
+        assert_eq!(
+            takes_input(&mut app, carousel, index),
+            index == 0,
+            "page {index}"
+        );
+    }
 }

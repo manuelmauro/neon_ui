@@ -9,12 +9,48 @@
 //! On Android the activity measures the insets and reports them through a
 //! JNI function, which the game exports with [`export_android_safe_area!`].
 
-use bevy::prelude::*;
+use bevy::{input_focus::tab_navigation::TabGroup, prelude::*};
 
 /// A full-screen UI root that should stay inside the safe area.
+///
+/// Only phones have one, so only there is its [`Node`] changed, to be pinned
+/// by its edges. Elsewhere it keeps the layout it was given, and a root
+/// `percent(100)` tall in the flow grows with its content past the window,
+/// where nothing in it scrolls: lay it out as [`screen_root`] does.
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct SafeAreaRoot;
+
+/// The root of a full-screen UI: a column with its own keyboard tab order.
+/// Patch in the alignment and padding, and despawn it with the screen's
+/// state.
+///
+/// It covers its parent, padding included, or the window as a UI root (on
+/// a phone, the safe area), and takes no room in the parent's layout.
+///
+/// It is never larger than that, so put content that may not fit in a
+/// [`Scroll`](crate::scroll::Scroll) with `flex_grow: 1.` and
+/// `min_height: px(0)`. Content that is too tall without one runs out of
+/// the screen: at the bottom, or at both ends if it is centred.
+pub fn screen_root() -> impl Scene {
+    bsn! {
+        SafeAreaRoot
+        TabGroup
+        Node {
+            // Pinned by its edges, as `fit_roots` pins it on phones. In the
+            // flow, 100% would be the window's size at least, since Bevy lays
+            // roots out in a grid whose tracks grow with them. Absolute and
+            // 100% large, a parent's padding or a margin would push it out of
+            // the window.
+            position_type: PositionType::Absolute,
+            left: px(0),
+            right: px(0),
+            top: px(0),
+            bottom: px(0),
+            flex_direction: FlexDirection::Column,
+        }
+    }
+}
 
 pub(crate) struct SafeAreaPlugin;
 
@@ -26,9 +62,10 @@ impl Plugin for SafeAreaPlugin {
             .init_resource::<AppliedInsets>()
             .add_systems(
                 PostUpdate,
+                // The roots are fitted to the insets just measured.
                 (platform::measure, fit_roots)
                     .chain()
-                    .before(bevy::ui::UiSystems::Layout),
+                    .in_set(crate::schedule::UiPhase::Structure),
             );
     }
 }
@@ -203,7 +240,10 @@ mod tests {
         window::{PrimaryWindow, WindowResolution},
     };
 
+    use ui_testkit::{frames, layout_app, one, rect};
+
     use super::*;
+    use crate::{HeadlessUiPlugin, scroll::Scroll};
 
     /// An app running only [`fit_roots`], on a window at `scale_factor`.
     fn app(scale_factor: f32, ui_scale: f32, safe_area: [f32; 4]) -> App {
@@ -275,5 +315,75 @@ mod tests {
         app.update();
 
         assert_eq!(insets(&app, root), [Val::Auto; 4]);
+    }
+
+    /// Spawns a screen inside `parent` (as a UI root without one), a margin
+    /// of `margin` dp around it, and in it a scroll over content larger than
+    /// the window both ways. Returns where the screen and the scroll are.
+    fn screen_rects(parent: Option<Node>, margin: f32) -> (Rect, Rect) {
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        let screen = app
+            .world_mut()
+            .spawn_scene(bsn! {
+                @screen_root()
+                Node { margin: UiRect::all(px(margin)) }
+                Children [
+                    @Scroll
+                    Node { flex_grow: 1., min_height: px(0) }
+                    Children [ Node { width: px(1000), height: px(1000), flex_shrink: 0. } ]
+                ]
+            })
+            .unwrap()
+            .id();
+        if let Some(parent) = parent {
+            let parent = app.world_mut().spawn(parent).id();
+            app.world_mut().entity_mut(screen).insert(ChildOf(parent));
+        }
+        frames(&mut app, 3);
+        let scroll = one::<Scroll>(&mut app);
+        let node = app.world().get::<ComputedNode>(scroll).unwrap();
+        assert_eq!(node.content_size.y * node.inverse_scale_factor, 1000.0);
+        (rect(&app, screen), rect(&app, scroll))
+    }
+
+    /// A screen is the window's size however large its content, so what
+    /// overflows scrolls: on a desktop too, where no safe area pins the root.
+    ///
+    /// Wrong answer: a root `percent(100)` large in the flow. Bevy lays
+    /// roots out in a grid whose tracks grow with them, so that is the
+    /// window's size at least, and the scroll in it never overflows. The wide
+    /// content rules out one held to the window's height alone.
+    #[test]
+    fn a_screen_larger_than_the_window_scrolls() {
+        let window = Rect::new(0.0, 0.0, 400.0, 800.0);
+        assert_eq!(screen_rects(None, 0.0), (window, window));
+    }
+
+    /// A screen covers its parent whole, padding included, as it does on
+    /// phones, where [`fit_roots`] pins it.
+    ///
+    /// Wrong answers: a screen in the flow, which the padding pushes in, and
+    /// an absolute one `percent(100)` large with no insets, which starts
+    /// where the flow would put it and runs 20 dp past the window.
+    #[test]
+    fn a_screen_covers_a_padded_parent() {
+        let parent = Node {
+            width: percent(100),
+            height: percent(100),
+            padding: UiRect::all(px(20)),
+            ..default()
+        };
+        let window = Rect::new(0.0, 0.0, 400.0, 800.0);
+        assert_eq!(screen_rects(Some(parent), 0.0), (window, window));
+    }
+
+    /// A margin patched on a screen comes off its size.
+    ///
+    /// Wrong answer: a screen `percent(100)` large, which the margin pushes
+    /// out of the window.
+    #[test]
+    fn a_margin_insets_a_screen() {
+        let inset = Rect::new(20.0, 20.0, 380.0, 780.0);
+        assert_eq!(screen_rects(None, 20.0), (inset, inset));
     }
 }

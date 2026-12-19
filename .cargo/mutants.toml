@@ -1,14 +1,20 @@
 # Mutation testing (`just mutants`, `just mutants-diff`): a mutant a test
 # does not kill is a behaviour no test pins.
 #
-# `cargo test` runs the unit tests and every integration target in
-# `tests/`, so no extra test arguments are
-# needed. The kit builds headless, with only its own Bevy features, so every
-# mutant builds and runs as the suite does.
+# `cargo test` runs a package's unit tests and every integration target in its
+# `tests/`, so no extra test arguments are needed. The kits build headless,
+# so every mutant builds and runs as the suite does.
 
-# The suite runs in well under a second; a mutant that spins (an easing loop
-# that never settles) is cut off rather than waited on.
-minimum_test_timeout = 20
+# By default only the mutated package's own tests run. The kits' tests also
+# pin the core they share, and the whole screens in `screens` pin all three,
+# so every mutant is run against all of them.
+test_package = ["headless_ui", "neon_ui", "pastel_ui", "screens"]
+
+# A mutant that spins (an easing loop that never settles) is cut off rather
+# than waited on. The suite itself runs in seconds, but a mutant of the core
+# relinks every test binary, and their first launches took it past 20 s on
+# macOS: a floor that low reports a mutant no test kills as a timeout.
+minimum_test_timeout = 90
 
 # Mutants no host test can kill, each for a stated reason:
 # - The phone-only parts of the safe area (Android JNI, iOS UIKit through
