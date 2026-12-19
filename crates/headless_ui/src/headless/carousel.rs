@@ -821,10 +821,11 @@ type Pages<'w, 's> = Query<
 /// shield then, it would have two once its own was copied after it. By
 /// `Structure` every copy made earlier in the frame is whole, and its
 /// shield is among its children; and since `Structure` runs before
-/// layout, a page has its shield before it is laid out, and so before
-/// any pointer can reach it. A page spawned after `Structure` and before
-/// layout, against the phases' rule that a game changes a kit widget
-/// before `Parts`, can take one frame's taps unshielded.
+/// layout and Bevy's UI stack, a page has its shield before it is laid
+/// out or picked, and so before any pointer can reach it. A page spawned
+/// in `PostUpdate` after `Structure`, against the phases' rule that a
+/// game spawns a kit's widgets and their parts there before `Structure`,
+/// can take one frame's taps unshielded.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shields {
     Made,

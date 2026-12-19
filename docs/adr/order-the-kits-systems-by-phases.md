@@ -111,9 +111,12 @@ The rules every phase keeps:
   before `Parts`, where the kits' widgets and parts take it up. One that
   reads what the kits did in the frame (a look, a label, a `ContentInk`)
   goes after `Looks`: `Looks` is the kits' last phase in `Update`, not
-  the schedule's. One that writes what layout reads in `PostUpdate`, a
-  widget's `Outline` among it, goes before `UiSystems::Layout`, as Bevy
-  has it. One that colours nodes in `Last` goes before `FinalPaint`.
+  the schedule's. One that spawns, despawns or moves a kit's widgets or
+  their parts in `PostUpdate` (a carousel's pages, a skinned widget) goes
+  before `Structure`, where the kits take up the tree: a page spawned
+  after it is given its shield, and a skin dressed, a frame late. One
+  that writes what layout reads in `PostUpdate`, a widget's `Outline`
+  among it, goes before `UiSystems::Layout`, as Bevy has it. One that colours nodes in `Last` goes before `FinalPaint`.
 
 Four phases were added to the design first agreed (Input, State,
 Behaviour, Looks, Structure, Placement, the fades), and three systems

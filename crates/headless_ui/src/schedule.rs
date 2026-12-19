@@ -21,9 +21,12 @@
 //! the kits' widgets and their headless parts take it up, so it shows in
 //! that frame. One that reads what the kits did in the frame (a look, a
 //! label, a [`ContentInk`](crate::paint::ContentInk)) goes after
-//! [`UiPhase::Looks`]. One that writes what layout reads in `PostUpdate`,
-//! a widget's `Outline` among it, goes before Bevy's layout
-//! (`UiSystems::Layout`), as Bevy has it. One that colours nodes in `Last`
+//! [`UiPhase::Looks`]. One that spawns, despawns or moves a kit's widgets
+//! or their parts in `PostUpdate` (a carousel's pages, a skinned widget)
+//! goes before [`UiPhase::Structure`], where the kits take up the tree.
+//! One that writes what layout reads in `PostUpdate`, a widget's
+//! `Outline` among it, goes before Bevy's layout (`UiSystems::Layout`), as
+//! Bevy has it. One that colours nodes in `Last`
 //! goes before [`UiPhase::FinalPaint`]. A system ordered against none of them may run
 //! on either side of any phase of its schedule, from frame to frame.
 
