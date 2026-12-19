@@ -773,7 +773,7 @@ fn land_over<K: Kind>(world: &mut World, copy: Entity) -> Result<(), Gone> {
     else {
         return Ok(());
     };
-    if moving && copied.offered {
+    if moving {
         took_off::<K>(world, node)?;
     }
     let Ok(mut node) = world.get_entity_mut(copy) else {
@@ -1657,6 +1657,14 @@ impl<K: Kind, P: Component> Stand<K, P> {
             return Ok(());
         }
         there(node)
+    }
+
+    /// Puts the stand-in on `node` if `wanted` and the node has `P`, or
+    /// takes it off if not: for a part the hold leaves on the node, whose
+    /// stand-in goes with it.
+    pub(crate) fn beside(node: &mut EntityWorldMut, wanted: bool) -> Result<(), Gone> {
+        let has = node.contains::<P>();
+        Self::put(node, wanted && has)
     }
 
     /// Registers the stand-in before any clone is built, so that a deny of
@@ -4070,6 +4078,131 @@ mod tests {
                 let want = if game { given } else { other(kind) };
                 assert_eq!(has(&app, kind, target), want, "{kind:?} game {game}");
             }
+        }
+    }
+
+    /// A held node whose record a game takes off with what it holds on or
+    /// at a value, in one removal, under the holders it leaves, is held
+    /// again as it settles: locked, or at the held shade of 0, then as the
+    /// game left it, with none, once let go of.
+    ///
+    /// Wrong answer: the record put back holding, and the node left
+    /// without what it holds (ruled out by the lock, or the 0, while held).
+    #[test]
+    fn a_record_taken_off_with_what_it_holds_on_holds_it_again() {
+        for kind in [Kind::On, Kind::At] {
+            let mut app = app();
+            let node = spawn_with(&mut app, kind, game_has(kind));
+            holding_by(&mut app, kind, node, true);
+            app.update();
+            let held = has(&app, kind, node);
+            assert!(held.is_some(), "{kind:?}: held");
+            let mut entity = app.world_mut().entity_mut(node);
+            match kind {
+                Kind::On => entity.remove::<(Held<InteractionDisabled>, InteractionDisabled)>(),
+                _ => entity.remove::<(Held<Shade>, Shade)>(),
+            };
+            app.world_mut().flush();
+            app.update();
+            assert_eq!(has(&app, kind, node), held, "{kind:?}: held again");
+            holding_by(&mut app, kind, node, false);
+            app.update();
+            assert_eq!(has(&app, kind, node), None, "{kind:?}: as the game left it");
+        }
+    }
+
+    /// A held node moved by a clone that denies what is held on or at a
+    /// value alone (`without_required_by_components`), which leaves it on
+    /// the node, keeps it as the game set it: a lock, a shade of 5, once
+    /// let go of, and the copy none.
+    ///
+    /// Wrong answer: the move's taking of the stand-in, which the deny
+    /// leaves to the clone, taken for its taking of the part (ruled out by
+    /// the node's lock or 5).
+    #[test]
+    fn a_move_that_leaves_what_is_held_on_leaves_it_on_the_node() {
+        for kind in [Kind::On, Kind::At] {
+            let mut app = app();
+            let node = spawn_with(&mut app, kind, game_has(kind));
+            holding_copied(&mut app, kind, node, true);
+            app.update();
+            let copy = app
+                .world_mut()
+                .entity_mut(node)
+                .clone_and_spawn_with_opt_out(|builder| {
+                    builder
+                        .without_required_by_components(|builder| {
+                            builder.deny::<(InteractionDisabled, Shade)>();
+                        })
+                        .move_components(true);
+                });
+            app.world_mut().flush();
+            app.update();
+            for entity in [node, copy] {
+                holding_copied(&mut app, kind, entity, false);
+            }
+            app.update();
+            assert_eq!(has(&app, kind, node), game_has(kind), "{kind:?}: the node");
+            assert_eq!(has(&app, kind, copy), None, "{kind:?}: the copy");
+        }
+    }
+
+    /// A node no hold knows of that loses its tab index loses its
+    /// stand-in with it, so a held node copied over it with
+    /// `InsertMode::Keep`, which it lacks, gives it the copied node's 5
+    /// once let go of.
+    ///
+    /// Wrong answer: the stand-in left behind, which Keep then keeps as
+    /// the node's own (ruled out by the 5).
+    #[test]
+    fn a_free_node_that_loses_its_part_loses_its_stand_in() {
+        let mut app = app();
+        let node = spawn_with(&mut app, Kind::Off, game_has(Kind::Off));
+        holding_by(&mut app, Kind::Off, node, true);
+        let other = spawn_with(&mut app, Kind::Off, Some(7));
+        app.update();
+        app.world_mut()
+            .entity_mut(other)
+            .remove::<(TabIndex, AutoDirectionalNavigation)>();
+        app.world_mut().flush();
+        app.update();
+        How::Keep.clone::<()>(app.world_mut(), node, other);
+        app.world_mut().flush();
+        app.update();
+        assert_eq!(has(&app, Kind::Off, other), game_has(Kind::Off));
+    }
+
+    /// A node held at a value whose game gave it none, written in place
+    /// while held, would have it once let go of: its stand-in goes on, so
+    /// a clone of it with `InsertMode::Keep` onto a held node the game
+    /// gave none gives that one the written 9, whether the kit's hold back
+    /// saw the write in a frame first or the clone's look sees it.
+    ///
+    /// Wrong answer: the stand-in left off, so that Keep tells nothing of
+    /// the game's shade (ruled out by the 9).
+    #[test]
+    fn a_value_written_while_held_is_one_a_keep_clone_gives() {
+        for framed in [false, true] {
+            let mut app = app();
+            let node = spawn_with(&mut app, Kind::At, None);
+            holding_by(&mut app, Kind::At, node, true);
+            let other = spawn_with(&mut app, Kind::At, None);
+            holding_nth(&mut app, Kind::At, 1, other, true);
+            app.update();
+            app.world_mut().get_mut::<Shade>(node).unwrap().0 = 9;
+            if framed {
+                app.update();
+            } else {
+                let away = app.world_mut().spawn_empty().id();
+                How::Replace.clone::<()>(app.world_mut(), node, away);
+                app.world_mut().flush();
+            }
+            How::Keep.clone::<()>(app.world_mut(), node, other);
+            app.world_mut().flush();
+            app.update();
+            holding_nth(&mut app, Kind::At, 1, other, false);
+            app.update();
+            assert_eq!(has(&app, Kind::At, other), Some(9), "framed {framed}");
         }
     }
 }

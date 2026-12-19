@@ -142,7 +142,7 @@ impl Kind for HiddenFlag {
     /// copy lands over that record ([`hold::land_over`]).
     fn stand(node: &mut EntityWorldMut) -> Result<(), Gone> {
         let held = node.get::<HeldHidden>().is_some_and(Record::holding);
-        Stand::<Self, AccessibilityNode>::put(node, held)
+        Stand::<Self, AccessibilityNode>::beside(node, held)
     }
 
     /// The flag came with the copy's accessibility node, if the clone
@@ -975,5 +975,44 @@ mod tests {
         holding(&mut app, other, 1, false);
         app.update();
         assert!(!hidden(&app, other), "shown, as the marked node's");
+    }
+
+    /// A held node whose record an opt-out move took, its accessibility
+    /// node denied alone (`without_required_by_components`), which leaves
+    /// it and takes its stand-in, is held again by the holders the move left, its
+    /// stand-in back: so a clone that keeps what the node it lands on has
+    /// (Bevy's `InsertMode::Keep`), onto a held node with no accessibility
+    /// node, gives it the flag as the game had it, shown once let go of.
+    ///
+    /// Wrong answer: the stand-in left off the node held again, so that
+    /// the clone tells the kit nothing and its hidden flag is taken for
+    /// the game's (ruled out by shown).
+    #[test]
+    fn a_node_whose_record_a_move_took_is_copied_as_the_game_had_it() {
+        use bevy::ecs::{bundle::InsertMode, entity::EntityCloner};
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        let node = app.world_mut().spawn((Node::default(), button())).id();
+        holding(&mut app, node, 0, true);
+        let away = app.world_mut().spawn(Node::default()).id();
+        EntityCloner::build_opt_out(app.world_mut())
+            .without_required_by_components(|builder| {
+                builder.deny::<AccessibilityNode>();
+            })
+            .move_components(true)
+            .clone_entity(node, away);
+        app.world_mut().flush();
+        app.update();
+        assert!(hidden(&app, node), "held still");
+        let other = app.world_mut().spawn(Node::default()).id();
+        holding(&mut app, other, 1, true);
+        app.update();
+        EntityCloner::build_opt_out(app.world_mut())
+            .insert_mode(InsertMode::Keep)
+            .clone_entity(node, other);
+        app.world_mut().flush();
+        app.update();
+        holding(&mut app, other, 1, false);
+        app.update();
+        assert!(!hidden(&app, other), "shown, as the game had it");
     }
 }

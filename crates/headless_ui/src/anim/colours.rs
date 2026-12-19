@@ -222,7 +222,7 @@ impl Kind for ColourTracks {
         let held = node.get::<Record<Self>>().is_some_and(Record::holding);
         macro_rules! put {
             ($($colours:ty),*) => {$(
-                Stand::<Self, $colours>::put(node, held)?;
+                Stand::<Self, $colours>::beside(node, held)?;
             )*};
         }
         each_colour!(put);
@@ -294,15 +294,20 @@ impl ColourTracks {
             copy.of.left
         };
         let mut wrote = 0u32;
-        let recolour =
-            |component: u8, slot: u32, colour: &mut Color| {
-                let was = copy.of.left;
-                if let Some(track) = copy.of.tracks.iter().find(|t| {
-                    (t.component, t.slot) == (component, slot) && dim(t.base, was) == *colour
-                }) {
-                    *colour = dim(track.base, left);
-                }
-            };
+        let recolour = |component: u8, slot: u32, colour: &mut Color| {
+            let was = copy.of.left;
+            // A colour other than the copied node's fade left it was
+            // written on the copy as it landed: the copy's own.
+            if let Some(track) = copy
+                .of
+                .tracks
+                .iter()
+                .find(|t| (t.component, t.slot) == (component, slot))
+                && dim(track.base, was) == *colour
+            {
+                *colour = dim(track.base, left);
+            }
+        };
         let landed = copy.landed;
         let r = &mut (recolour, &mut wrote);
         macro_rules! recolour {
