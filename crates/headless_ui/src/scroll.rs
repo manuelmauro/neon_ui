@@ -4508,6 +4508,33 @@ mod tests {
             let pulled = app.world().get::<Overscroll>(copy).unwrap();
             assert_eq!(pulled, &Overscroll::default(), "the copied scroll's edges");
         }
+
+        /// A game that takes a scroll's hold off a control mid-drag lets a
+        /// second finger's tap on it through: its press is kept, and its
+        /// lift activates the control once (the hold ADR: "so the release
+        /// reaches it").
+        ///
+        /// Wrong-answer: the second finger's claim holds the control
+        /// again, taking its press, though the sweep lets go of it within
+        /// the frame.
+        /// Ruled-out-by: the control pressed after the second finger
+        /// lands, and activated once as it lifts.
+        #[test]
+        fn a_second_finger_taps_a_control_the_game_let_go_mid_drag() {
+            let mut app = app();
+            let (_, a, _) = two_buttons(&mut app);
+            let (f1, f2) = (finger(1), finger(2));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f1, Down(a))]);
+            fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            app.world_mut().entity_mut(a).remove::<HeldByDragArea>();
+            app.update();
+            fingers.frame(&mut app, &[(f2, Down(a))]);
+            let pressed = app.world().entity(a).contains::<Pressed>();
+            assert!(pressed, "the second finger's press kept");
+            fingers.frame(&mut app, &[(f2, Up)]);
+            assert_eq!(activated(&app), 1, "its tap reaches it");
+        }
     }
 
     /// A scroll's hold taken off the control by anyone, not only by the
