@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: Hold back what others write
-description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled; a focus ring''s Outline, at the value the FocusRing resource gives; the ActivateOnPress, held off, and TapToActivate, held on, of a control inside a scroll), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, the HiddenFromScreenReaders mark and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value read from the world, which the owner of what it is read from moves held nodes to as that changes) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, the kit''s own writes over a held value (another hold_back''s, a fade''s dimming, which holds the node back first) are marked as its own, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
+description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled; a focus ring''s Outline, at the value the FocusRing resource gives; the ActivateOnPress, held off, and TapToActivate, held on, of a control inside a scroll), and the screen readers'' hidden flag of an AccessibilityNode (held by a fade, the HiddenFromScreenReaders mark and a carousel page off the keys), is held back through crate::hold: how a held node has a component (off, on, or at a value read from the world, which the owner of what it is read from moves held nodes to as that changes) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), which lands with the first holder and counts the holders by their own hooks, so that it counts exactly the holders on the node wherever anyone''s code runs, others'' writes are recorded and the latest put back once the last holder lets go, the kit''s own writes over a held value (another hold_back''s, a fade''s dimming, which holds the node back first) are marked as its own, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and hides it from screen readers by holding each node''s hidden flag; the keys and the screen readers go with the focus.'
 tags: [architecture, input, focus]
 generated:
   by: arkouda/0.8.0
@@ -105,6 +105,26 @@ value only, since two would each take the other's held value for a
 write; and a holder's count could drift from the holders on the node,
 as a public holder taken off by hand left the node locked for good.
 
+The shared record that replaced it still counted a holder by its own
+steps, not by the holder: the first holder put the record on, counting
+itself, held the node, and only then was put on the node; the last was
+taken off, then counted out at the next command flush. Each of those
+writes runs others' code, and between them the record and the node
+disagreed. Code that follows what is held, run there, went by the node
+and found it wrong. A button with no cursor of its own, unlocked by a
+game's observer of the "not allowed" cursor put on it as it was locked,
+had its cursor's hold let go of while the hold wasn't on the button yet;
+the hold went on after, and the unlocked button showed "not allowed" for
+good. A control moved out of its scroll as its press was taken off
+tapped for good, a dropdown that stopped being one as it was locked
+stayed locked, and a key moved off its carousel page as it went off the
+keys stayed off them, alike. A node marked `HiddenFromScreenReaders`
+again from an observer of its mark coming off was shown, marked: the
+mark put back found itself still counted, and the count went after. Put
+the holder on first and count it after, and a let go from the hold's
+own writes finds it not counted, and the record holds the node for a
+holder gone.
+
 ## Decision
 
 - `crate::hold` holds the one model for what the kit holds on a node
@@ -194,20 +214,48 @@ as a public holder taken off by hand left the node locked for good.
   and `hold_with` leaves one gone alone.
 - A holder is a marker component on each node it holds (`Holder`,
   naming the components it holds: one, or a tuple), put on by `hold`
-  and taken off by `let_go`. Its `on_remove` hook (`released`) lets go
-  of what it holds, so a holder taken off any way, by `let_go`, by the
-  game, or with a bundle, lets go, and the set of holders can't drift
-  from the holders on the node. The fade's colours are held by a rule
-  of its own (`ColourTracks`, on `Faded`), which the fade puts back
-  before it lets go.
+  and taken off by `let_go`, or by anyone, any way: by the game, with a
+  bundle, with the node.
+- The record, the holders and the held value agree wherever a game's
+  code or the kit's runs: **a node's record of a thing held counts
+  exactly the holders of it on the node**, and is on it while any is.
+  It holds by construction, not by the order of the kit's steps. Each
+  holder requires its records (`hold::register` registers them as
+  Bevy required components), so they land on the node in the same
+  insert as the holder, however it is put on. Its own hooks count it:
+  `on_add` (`hold::seized`) counts it in, `on_remove` (`hold::released`)
+  counts it out, and nothing else writes the count. Bevy 0.20.1 runs a
+  component's `on_add` hooks before any observer of its insert and its
+  `on_remove` hooks after every observer of its removal
+  (`bundle/insert.rs` `after_insert`, `bundle/remove.rs`), with no code
+  between either and the change. Code that follows what is held (the
+  cursor follows the lock, a scroll's taps follow the press, a
+  carousel's keys follow the pages, a dropdown's lock follows the
+  dropdown) can go by the holder on the node or by the record: they are
+  the same.
+- What a hook can't do, it queues, in the order the change was made,
+  at the command flush the change makes: the first holder records the
+  node in the record that landed with it (empty until then: `Stage` of
+  `hold::Holders`) and has it held (`Record::hold`, once per record;
+  what the node has then is its own still, so it is recorded again, as
+  a game's observer of the holder landing may have written it in
+  place); the last to go has the record taken off and what it says put
+  back, unless a holder has come again by then, which finds the node
+  held; and every change of holders is told of (`holders_changed`). So
+  a holder taken off from the hold's own writes lets go and the node is
+  as it was, and one put back from an observer of its going holds on. A
+  record whose last holder has gone is let go of at the next command:
+  until then it is held, and a write to it is seen as any write while
+  held is.
 - How holders share a record on a node is written once, whatever is
-  held (`hold::Record`, with `seize_record` and `release_record`): the
-  first holder puts the record on and then holds the node, another joins
-  its set of holders, and the last to let go takes the record off before
-  it puts back what it says, so that what is put back isn't seen as a
-  write. What a record keeps of the node, how it holds and puts back,
-  and how others' writes are seen are each kind's own: `Held<T>` for a
-  whole component, and one record for the one field held.
+  held (`hold::Record`, with `hold::count` and `hold::uncount`, called
+  from the hooks). What a record keeps of the node, how it holds and
+  puts back, and how others' writes are seen are each kind's own:
+  `Held<T>` for a whole component, and one record for the one field
+  held. The record is taken off before what it says is put back, so
+  that what is put back isn't seen as a write. The fade's colours are
+  held by a rule of its own (`ColourTracks`, on `Faded`), which the
+  fade puts back before it lets go.
 - That field is the screen readers' hidden flag of a node's
   `AccessibilityNode` (`a11y::HiddenFlag`), held set. Its record
   (`HeldHidden`) keeps whether the node would be hidden without any
@@ -229,15 +277,20 @@ as a public holder taken off by hand left the node locked for good.
   flag: `a11y::HiddenFromScreenReaders` is the public holder of the
   flag, which composes with the others like any holder. It replaces
   `Decoration`, which did the same thing under a name that said only
-  why: a decoration is marked by it too. A holder put on by others, a
-  public marker, holds as it is put on: its `on_add` hook
-  (`hold::seized`) seizes at the next command flush. The mark needs the
-  kit's plugin to see writes, and held without it, it panics in every
-  build, naming the plugin, rather than hide half of what it should.
-- What sees others' writes to each thing held is added once, however
-  many holders hold it (`hold::register::<H>`, idempotent per component
-  and for the flag, by one mark, `hold::first_registration`), and a hold
-  without it trips a debug assertion.
+  why: a decoration is marked by it too. It holds as it is put on, as
+  every holder does. The mark needs the kit's plugin (`HeadlessUiPlugin`
+  or `AnimPlugin`, each of which registers it) to bring its record and
+  see writes; it names the hooks itself, and put on without the plugin,
+  it lands with no record and panics in every build, naming the plugin,
+  rather than hide half of what it should.
+- `hold::register::<H>` readies a holder, once however many plugins
+  call it: its required records and its hooks, which Bevy takes only
+  before the holder is first spawned; and what sees others' writes to
+  each thing held, once however many holders hold it (by one mark per
+  holder and per thing, `hold::first_registration`). A kit holder put
+  on unregistered trips a debug assertion. The swipe holds controls by
+  `HeldByScroll`, so the headless plugin registers it as the scrolls'
+  does.
 - The kit's holders of `InteractionDisabled` are a scroll's or swipe's
   hold on the control it took the gesture from (`HeldByScroll`), a
   stepper's key at its end, a pager's step with nowhere to turn, the
@@ -267,8 +320,10 @@ as a public holder taken off by hand left the node locked for good.
   locks it, which it does only to refuse the release, and then only
   while it would be locked without that hold (`looks_disabled`, which
   the look uses too). When that ends, or the widget stops being
-  interactive, the game's latest cursor is put back. It is held and let
-  go of at the command flush after anything it goes by changes: the lock
+  interactive, the game's latest cursor is put back. It is held by
+  `LooksDisabled` on the widget, which is there exactly while the
+  cursor's record counts it, and held and let go of at the command
+  flush after anything it goes by changes: the lock
   or `Interactive` put on or taken off (`Insert` and `Remove`
   observers), or a holder of the lock joining or leaving its record
   (`Holdable::holders_changed`, since nothing else marks that). So it
@@ -356,6 +411,18 @@ What this does not cover, held by a rule of its own:
 - During the first half of a slide, the page going away keeps the keys
   and the focus, and the page coming in, though it takes taps, is off
   the keys until the pan is half way to it.
+- A holder taken off from a game's code that the hold's own writes run
+  lets go, and the node is as it was: a button unlocked from an
+  observer of its cursor held at "not allowed" shows its own cursor; a
+  control moved out of its scroll as its press is held off activates on
+  press; a dropdown that stops being one as it is locked is unlocked; a
+  key moved off its carousel page as it goes off the keys is on them.
+  One put back from an observer of its going holds on: a node marked
+  `HiddenFromScreenReaders` again as its mark comes off stays hidden.
+- Each holder's insert brings its records and runs one more hook, and
+  each removal one more; a record is let go of at the command flush
+  after its last holder goes, as before. A holder must be registered
+  before it is first spawned.
 - A game that despawns a node from an observer of what the kit writes
   there as it holds it or lets it go (a key taken off or put back, a
   lock, a value, a press taken off a control a scroll holds, or any
