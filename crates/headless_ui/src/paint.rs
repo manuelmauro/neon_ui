@@ -6,8 +6,10 @@
 //! of its skin), and paints through [`ContentPainter`] as its look eases.
 //! Text spawned into a widget later is painted as the widget is now, in
 //! [`InteractionSystems::Newcomers`](crate::interaction::InteractionSystems::Newcomers).
+//!
+//! [`tint_image`] is for any image whose colour eases, in a widget or not.
 
-use bevy::{ecs::system::SystemParam, prelude::*};
+use bevy::{ecs::system::SystemParam, prelude::*, ui::widget::ImageNodeSize};
 
 /// The colours a widget paints what is inside it with.
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
@@ -44,6 +46,27 @@ pub struct InkIcon;
 #[reflect(Component, Clone, Default)]
 pub struct InkMark;
 
+/// Gives an image another colour, to be drawn again but not laid out.
+///
+/// Bevy takes any change to an [`ImageNode`] for one of its size, and lays
+/// the screen out again: for an image whose colour eases, every frame of
+/// the ease. So the colour is written without marking the [`ImageNode`] as
+/// changed, and its [`ImageNodeSize`] is marked instead. Bevy's renderer
+/// draws an image again for a mark on either, and its layout doesn't look
+/// for one on the size. `Changed<ImageNode>` doesn't see the new colour.
+///
+/// No test here draws, so look at these again when Bevy is upgraded:
+/// `extract_uinode_changes`, `extract_ui_texture_slices` (for sliced and
+/// tiled images) and `update_image_content_size_system`.
+///
+/// An image that has the colour already is left alone.
+pub fn tint_image(image: &mut Mut<ImageNode>, size: &mut Mut<ImageNodeSize>, color: Color) {
+    if image.color != color {
+        image.bypass_change_detection().color = color;
+        size.set_changed();
+    }
+}
+
 type PaintStop = Or<(With<ContentInk>, With<OwnTextColor>)>;
 
 /// Paints the content of widgets.
@@ -51,7 +74,7 @@ type PaintStop = Or<(With<ContentInk>, With<OwnTextColor>)>;
 pub struct ContentPainter<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     colors: Query<'w, 's, &'static mut TextColor>,
-    icons: Query<'w, 's, &'static mut ImageNode, With<InkIcon>>,
+    icons: Query<'w, 's, (&'static mut ImageNode, &'static mut ImageNodeSize), With<InkIcon>>,
     marks: Query<'w, 's, &'static mut BorderColor, (With<InkMark>, Without<ContentInk>)>,
     /// Where painting stops: nested widgets paint their own content.
     stops: Query<'w, 's, (), PaintStop>,
@@ -85,8 +108,8 @@ impl ContentPainter<'_, '_> {
             if let Ok(mut text) = self.colors.get_mut(entity) {
                 text.0 = ink.text;
             }
-            if let Ok(mut icon) = self.icons.get_mut(entity) {
-                icon.color = ink.text;
+            if let Ok((mut icon, mut size)) = self.icons.get_mut(entity) {
+                tint_image(&mut icon, &mut size, ink.text);
             }
             if let Ok(mut mark) = self.marks.get_mut(entity) {
                 *mark = BorderColor::all(ink.mark);

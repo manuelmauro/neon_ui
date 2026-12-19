@@ -2,10 +2,10 @@
 //! and every frame each skinned widget eases ([`SkinEasing`]) towards the
 //! look of its [`VisualState`], its pattern, lift and tilt included.
 
-use bevy::{picking::Pickable, prelude::*};
+use bevy::{picking::Pickable, prelude::*, ui::widget::ImageNodeSize};
 use headless_ui::{
     interaction::VisualState,
-    paint::{ContentInk, ContentPainter, Ink},
+    paint::{ContentInk, ContentPainter, Ink, tint_image},
 };
 
 use super::{EDGE_WIDTH, Shade, Skin, SkinIcon};
@@ -160,7 +160,7 @@ pub(super) fn animate_skins(
     time: Res<Time>,
     mut widgets: Query<SkinQuery>,
     // Disjoint from the icons the painter tints.
-    mut layers: Query<(&mut ImageNode, &mut PatternLayer), Without<SkinIcon>>,
+    mut layers: Query<(&mut ImageNode, &mut ImageNodeSize, &mut PatternLayer), Without<SkinIcon>>,
     mut painter: ContentPainter,
     (palette, easing): (Res<Palette>, Res<SkinEasing>),
 ) {
@@ -196,9 +196,9 @@ pub(super) fn animate_skins(
         }
         *transform = shade.transform();
         if let Some(SkinPattern(layer)) = pattern
-            && let Ok((mut image, mut layer)) = layers.get_mut(*layer)
+            && let Ok((mut image, mut size, mut layer)) = layers.get_mut(*layer)
         {
-            image.color = shade.pattern;
+            tint_image(&mut image, &mut size, shade.pattern);
             // A look printed with another pattern prints with it.
             if let Some(PatternFill { pattern, scale, .. }) = look.pattern {
                 if image.image != pattern.handle() {
