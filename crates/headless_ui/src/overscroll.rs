@@ -298,6 +298,24 @@ mod tests {
         assert_eq!(o.pulled(start), 0.0);
         assert_eq!(o.scroll(90.0, 100.0, 30.0, start, end), 100.0);
         assert_eq!(o.pulled(end), 20.0, "past the bottom");
+        assert_eq!(o.scroll(100.0, 100.0, -15.0, start, end), 100.0);
+        assert_eq!(o.pulled(end), 5.0);
+        assert_eq!(o.scroll(100.0, 100.0, -15.0, start, end), 90.0);
+        assert_eq!(o.pulled(end), 0.0);
+    }
+
+    /// A list can grow while a drag holds it past an end, which is then no
+    /// longer where the scroll is: the drag scrolls on into what is new.
+    ///
+    /// Wrong answer: adding to a pull there already is, wherever the scroll.
+    #[test]
+    fn a_pulled_scroll_goes_on_into_what_is_new() {
+        for (edge, by, to) in [(Edge::Top, -30.0, 20.0), (Edge::Bottom, 30.0, 80.0)] {
+            let mut o = Overscroll::default();
+            o.set(edge, 20.0);
+            let at = o.scroll(50.0, 100.0, by, Edge::Top, Edge::Bottom);
+            assert_eq!(at, to, "{edge:?}");
+        }
     }
 
     #[test]
@@ -360,15 +378,67 @@ mod tests {
         assert_eq!(at.size(), Vec2::new(300.0, GLOW_DEPTH));
     }
 
+    /// Each glow is a box of its own along its edge, out of the flow. In an
+    /// area too short or too narrow for two whole glows, those of opposite
+    /// edges meet in the middle.
+    ///
+    /// Wrong answer: a glow as deep whatever the area, which would lie over
+    /// the one across from it, or reach out of the area.
     #[test]
     fn the_glow_lies_along_its_edge() {
         let corner = Vec2::new(10.0, 20.0);
-        let size = Vec2::new(300.0, 200.0);
-        let right = glow_node(Edge::Right, corner, size);
-        assert_eq!(right.left, px(10.0 + 300.0 - GLOW_DEPTH));
-        assert_eq!((right.width, right.height), (px(GLOW_DEPTH), px(200.0)));
-        let bottom = glow_node(Edge::Bottom, corner, size);
-        assert_eq!(bottom.top, px(20.0 + 200.0 - GLOW_DEPTH));
-        assert_eq!(bottom.width, px(300.0));
+        let roomy = Vec2::new(300.0, 200.0);
+        let short = Vec2::new(300.0, 40.0);
+        let narrow = Vec2::new(40.0, 200.0);
+        for (size, edge, left, top, width, height) in [
+            (roomy, Edge::Left, 10.0, 20.0, 32.0, 200.0),
+            (roomy, Edge::Top, 10.0, 20.0, 300.0, 32.0),
+            (roomy, Edge::Right, 278.0, 20.0, 32.0, 200.0),
+            (roomy, Edge::Bottom, 10.0, 188.0, 300.0, 32.0),
+            (short, Edge::Top, 10.0, 20.0, 300.0, 20.0),
+            (short, Edge::Bottom, 10.0, 40.0, 300.0, 20.0),
+            (narrow, Edge::Left, 10.0, 20.0, 20.0, 200.0),
+            (narrow, Edge::Right, 30.0, 20.0, 20.0, 200.0),
+        ] {
+            let along = Node {
+                position_type: PositionType::Absolute,
+                left: px(left),
+                top: px(top),
+                width: px(width),
+                height: px(height),
+                ..default()
+            };
+            assert_eq!(glow_node(edge, corner, size), along, "{edge:?} of {size}");
+        }
+    }
+
+    /// The light is brightest at the middle of its edge, and is out where
+    /// its box ends: at its depth into the area, and at the edge's ends.
+    ///
+    /// Wrong answers: a gradient centred on the box, as Bevy's is unless
+    /// told, and one whose radii are the whole box's, cut off at its ends.
+    #[test]
+    fn the_glow_shines_from_the_middle_of_its_edge() {
+        let color = Color::srgb(0.2, 0.4, 0.6);
+        // Half lit, to tell it from a glow that is always at full strength.
+        let stops = [(0.45, 0), (0.175, 40), (0.0, 100)]
+            .map(|(alpha, at)| ColorStop::new(color.with_alpha(alpha), percent(at)));
+        for (edge, width, height, position, rx, ry) in [
+            (Edge::Left, 32.0, 200.0, UiPosition::LEFT, 32.0, 100.0),
+            (Edge::Top, 300.0, 32.0, UiPosition::TOP, 150.0, 32.0),
+            (Edge::Right, 32.0, 200.0, UiPosition::RIGHT, 32.0, 100.0),
+            (Edge::Bottom, 300.0, 32.0, UiPosition::BOTTOM, 150.0, 32.0),
+        ] {
+            let light = RadialGradient::new(
+                position,
+                RadialGradientShape::Ellipse(px(rx), px(ry)),
+                stops.to_vec(),
+            );
+            assert_eq!(
+                glow_gradient(edge, color, 0.5, width, height),
+                light.into(),
+                "{edge:?}"
+            );
+        }
     }
 }
