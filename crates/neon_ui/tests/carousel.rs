@@ -186,6 +186,17 @@ fn shields(app: &mut App, carousel: Entity, index: usize) -> usize {
         .count()
 }
 
+/// The visibility of each shield over `page`, an entity.
+fn shields_over(app: &mut App, page: Entity) -> Vec<Visibility> {
+    let world = app.world_mut();
+    world
+        .query_filtered::<(&ChildOf, &Visibility), With<CarouselShield>>()
+        .iter(world)
+        .filter(|(parent, _)| parent.parent() == page)
+        .map(|(_, visibility)| *visibility)
+        .collect()
+}
+
 fn focused(app: &App) -> Option<Entity> {
     app.world().resource::<InputFocus>().get()
 }
@@ -616,6 +627,36 @@ fn an_inner_carousel_keeps_its_swipes() {
     assert!(pan(&app, outer) > 0.5, "nothing to turn: the outer pans");
     lift(&mut app, rows[0]);
     assert_eq!(page(&app, outer), 1);
+}
+
+/// A page copied alone, with its button (Bevy's linked cloning), into the
+/// carousel it is on, is a page of it as one spawned there: one shield,
+/// shown while the page isn't committed and hidden once it is.
+///
+/// Wrong answer: the copy placed as it lands, before Bevy copies its
+/// children, and given a shield of its own besides the one copied with
+/// it, of which only the first follows the pan (ruled out by counting
+/// the copy's shields, and by every shield over it hidden once its page
+/// is committed).
+#[test]
+fn a_page_copied_alone_has_one_shield() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let page = page_entity(&mut app, carousel, 1);
+    let copy = app
+        .world_mut()
+        .entity_mut(page)
+        .clone_and_spawn_with_opt_out(|builder| {
+            builder.linked_cloning(true);
+        });
+    app.update();
+    let parent = app.world().get::<ChildOf>(copy).map(ChildOf::parent);
+    assert_eq!(parent, Some(carousel), "copied onto the carousel");
+    assert_eq!(shields_over(&mut app, copy), [Visibility::Inherited]);
+    turn_half_way(&mut app, carousel, 1);
+    frames(&mut app, 30);
+    assert_eq!(shields_over(&mut app, copy), [Visibility::Hidden]);
+    assert_eq!(shields_over(&mut app, page), [Visibility::Hidden]);
 }
 
 /// A carousel copied whole, its pages and buttons with it (Bevy's linked
