@@ -4,13 +4,11 @@ mod colours;
 mod held;
 mod inert;
 
-use bevy::{
-    a11y::AccessibilitySystems, ecs::relationship::Relationship, input_focus::InputFocusSystems,
-    picking::Pickable, prelude::*, ui::UiSystems, ui_widgets::MenuFocusSystem,
-};
+use bevy::{ecs::relationship::Relationship, picking::Pickable, prelude::*};
 
 use crate::hold::{self, At, Holding, Keys, hold_back};
 use crate::popup::{PopupOf, UiTree};
+use crate::schedule::UiPhase;
 use colours::{ColourTracks, Painted};
 use held::{Hidden, hide_again, hide_new_node};
 
@@ -80,7 +78,7 @@ pub enum AfterFade {
 ///   - they take no pointer: the fade holds each at [`Pickable::IGNORE`].
 ///     A `Pickable` anyone else puts on such a node, writes or takes away
 ///     meanwhile, even `IGNORE` itself, is recorded, and the node is held
-///     off the pointer again in that frame's [`FadeSystems`] (written
+///     off the pointer again in that frame's [`UiPhase::FinalPaint`] (written
 ///     after the frame's picking, as in `Update`, it is never picked):
 ///     what was written comes back when the fade is taken away;
 ///   - they leave the tab order and directional navigation: the fade
@@ -114,7 +112,7 @@ pub enum AfterFade {
 ///   lightens the node (a second's fade half way, lengthened to two, is a
 ///   quarter of the way), a shorter one darkens it, and one lengthened
 ///   past its end, even after it ended, picks up from there.
-/// - Removing it puts the node back, in that frame's [`FadeSystems`]: its
+/// - Removing it puts the node back, in that frame's [`UiPhase::FinalPaint`]: its
 ///   colours unfaded, and on the pointer, in the tab order, on the arrows
 ///   and before screen readers as it was, or as last written while it
 ///   faded. A write made before then, as one made along with the removal,
@@ -197,20 +195,6 @@ impl Holding for Faded {
     }
 }
 
-/// The fade systems that hold a node's `Pickable` back, dim its colours,
-/// and put back what no fade covers any more, in [`Last`]: after everything
-/// `Update` and `PostUpdate` spawn, move or colour, so that the colours a
-/// fade dims are dimmed in the frame that draws them, however late in it
-/// a node came under a fade or was given a colour. Bevy's UI and text read
-/// those colours only to draw them, so dimming them last costs no frame.
-/// A system that reads one under a fade after `Update`, as bevy_feathers'
-/// themed icons read their `TextColor` in `PostUpdate`, gets it as it
-/// stands then: as the fade dimmed it the frame before, or undimmed if it
-/// was written since. A system of your own that colours nodes in `Last`
-/// runs before them.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct FadeSystems;
-
 /// The animations alone, for a test that wants no more of the kit. Part of
 /// [`HeadlessUiPlugin`](crate::HeadlessUiPlugin), and safe to add with it, before
 /// or after: added more than once, it sets the fades up once.
@@ -223,6 +207,7 @@ impl Plugin for AnimPlugin {
         if app.is_plugin_added::<AnimPlugin>() {
             return;
         }
+        crate::schedule::add_phases(app);
         hold::keys_off::<Faded>(app);
         app.add_plugins(crate::popup::PopupPlugin)
             .register_type::<FadeOut>()
@@ -232,24 +217,31 @@ impl Plugin for AnimPlugin {
             .add_observer(adopt_newcomer::<PopupOf>)
             .add_observer(adopt_orphaned_popup)
             .add_observer(hide_new_node)
+            // Before the next key, for focus put on or moved under a fade
+            // after the rings were drawn; and once a menu has put focus on
+            // what it opens, for a fade begun or focus put there earlier.
             .add_systems(
                 PreUpdate,
-                inert::let_go_of_faded_focus.before(InputFocusSystems::Dispatch),
+                inert::let_go_of_faded_focus.in_set(UiPhase::Ready),
             )
-            .add_systems(Update, tick_fades)
+            .add_systems(Update, tick_fades.in_set(UiPhase::Behaviour))
             .add_systems(
                 PostUpdate,
                 (
                     inert::let_go_of_faded_focus
-                        .after(MenuFocusSystem)
-                        .before(InputFocusSystems::FocusChangeEvents)
-                        .before(UiSystems::Content),
-                    hide_again.before(AccessibilitySystems::Update),
+                        .in_set(UiPhase::FocusRings)
+                        .in_set(crate::focus::LetGoOfFocus),
+                    hide_again.in_set(UiPhase::AfterLayout),
                 ),
             )
+            // A `Pickable` written by someone else is held back before
+            // `fade` takes a node no fade covers any more off the fade's
+            // books, so a write made along with the removal stands.
             .add_systems(
                 Last,
-                (hold_back::<Pickable>, fade).chain().in_set(FadeSystems),
+                (hold_back::<Pickable>, fade)
+                    .chain()
+                    .in_set(UiPhase::FinalPaint),
             );
     }
 

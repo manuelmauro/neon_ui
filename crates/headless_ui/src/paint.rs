@@ -5,7 +5,7 @@
 //! A kit puts [`ContentInk`] on its looked widgets (a required component
 //! of its skin), and paints through [`ContentPainter`] as its look eases.
 //! Text spawned into a widget later is painted as the widget is now, in
-//! [`InteractionSystems::Newcomers`](crate::interaction::InteractionSystems::Newcomers).
+//! [`UiPhase::Looks`](crate::schedule::UiPhase::Looks).
 //!
 //! An icon takes its colour through [`ImageRedraw`], which draws it again
 //! without laying the screen out.
@@ -27,6 +27,14 @@ pub struct Ink {
 /// The [`Ink`] a widget paints its content with, as its look is now: none
 /// until the look is first drawn. Painting stops at an entity that has
 /// one: nested widgets paint their own content.
+///
+/// Whoever writes a widget's ink paints the widget's content with it
+/// ([`ContentPainter::paint`]) in the same system, whenever it changes.
+/// The kit paints content new under a widget in the frame it comes, in
+/// [`UiPhase::Looks`](crate::schedule::UiPhase::Looks) beside the skins and
+/// in no order against them, from the ink as it finds it: a newcomer comes
+/// out in the new ink in a frame the ink changes only because the skin
+/// that changed it paints it too.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default, PartialEq)]
 pub struct ContentInk(pub Option<Ink>);

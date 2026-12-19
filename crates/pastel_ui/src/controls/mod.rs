@@ -49,7 +49,7 @@ impl Plugin for ControlsPlugin {
             .add_systems(
                 Update,
                 (pager::label_pagers, stepper::label_steppers)
-                    .before(headless_ui::a11y::NamingSystems),
+                    .in_set(headless_ui::schedule::UiPhase::Behaviour),
             );
     }
 }

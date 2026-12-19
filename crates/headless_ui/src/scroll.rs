@@ -15,13 +15,11 @@
 //! and lights the edge it runs into. A touch catches a fling: it stops
 //! the scroll, and doesn't press the control under it.
 
+use crate::schedule::UiPhase;
 use bevy::{
     input::touch::{TouchInput, TouchPhase},
-    picking::{
-        PickingSystems,
-        events::{
-            PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll,
-        },
+    picking::events::{
+        PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll,
     },
     prelude::*,
     ui::{Checked, InteractionDisabled, Pressed, UiScale},
@@ -614,20 +612,20 @@ impl Plugin for ScrollPlugin {
             .add_message::<PointerDragEnd>()
             .add_message::<PointerCancel>()
             .add_message::<TouchInput>()
-            .add_systems(PreUpdate, tap_inside_scrolls)
             .add_systems(
                 PreUpdate,
-                forget_lost_drags
-                    .after(bevy::input::InputSystems)
-                    .before(PickingSystems::Last),
+                (
+                    (tap_inside_scrolls, forget_lost_drags).in_set(UiPhase::Ready),
+                    // A touch that lands on a flinging scroll and lifts in
+                    // one frame: the fling is caught, and the control it
+                    // held off is let go, in that order, or the control
+                    // stays held.
+                    (catch_flings, let_go_caught, end_drags)
+                        .chain()
+                        .in_set(UiPhase::Input),
+                ),
             )
-            .add_systems(
-                PreUpdate,
-                (catch_flings, let_go_caught, end_drags)
-                    .chain()
-                    .after(PickingSystems::Last),
-            )
-            .add_systems(Update, fling)
+            .add_systems(Update, fling.in_set(UiPhase::Behaviour))
             .add_observer(lock_held)
             .add_observer(unlock_held);
     }

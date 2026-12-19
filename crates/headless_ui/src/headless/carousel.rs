@@ -1,13 +1,11 @@
 //! [`Carousel`]: pages side by side in a row, panned by the finger.
 
+use crate::schedule::UiPhase;
 use bevy::{
-    camera::visibility::VisibilitySystems,
     ecs::relationship::Relationship,
-    input_focus::{FocusCause, InputFocus, InputFocusSystems},
+    input_focus::{FocusCause, InputFocus},
     picking::Pickable,
     prelude::*,
-    ui::UiSystems,
-    ui_widgets::MenuFocusSystem,
 };
 
 use super::pager::{FLICK_VELOCITY, PageSwipe, Pager, pager_of};
@@ -331,12 +329,6 @@ pub struct CarouselShield;
 #[reflect(Resource, Clone, Default)]
 pub struct ReducedMotion(pub bool);
 
-/// The carousels' systems: in `Update`, the pan moves, and the focus and
-/// the keys go to a page just committed. What follows a pan runs after; what sets a
-/// carousel's page from code, to move this frame, before.
-#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
-pub struct CarouselSystems;
-
 /// A page off the keys: everything on it is ([`OffTheKeys`]).
 #[derive(Component, Clone, Copy, Debug)]
 struct Parked;
@@ -386,26 +378,21 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(adopt_moved::<PopupOf>)
         .add_observer(release_orphan)
         .add_observer(release_disowned)
-        .add_systems(
-            PreUpdate,
-            let_go_of_parked_focus.before(InputFocusSystems::Dispatch),
-        )
+        .add_systems(PreUpdate, let_go_of_parked_focus.in_set(UiPhase::Ready))
+        // The focus goes to a page the pan has just committed to.
         .add_systems(
             Update,
             (move_carousels, focus_committed)
                 .chain()
-                .in_set(CarouselSystems),
+                .in_set(UiPhase::Behaviour),
         )
         .add_systems(
             PostUpdate,
             (
-                place_pages
-                    .before(UiSystems::Layout)
-                    .before(VisibilitySystems::VisibilityPropagate),
+                place_pages.in_set(UiPhase::Structure),
                 let_go_of_parked_focus
-                    .after(place_pages)
-                    .after(MenuFocusSystem)
-                    .before(InputFocusSystems::FocusChangeEvents),
+                    .in_set(UiPhase::FocusRings)
+                    .in_set(crate::focus::LetGoOfFocus),
             ),
         );
 }
@@ -723,8 +710,9 @@ fn focus_committed(
 /// Lets go of the focus on a node off the keys, on a page that isn't
 /// committed: as its page stops being committed, and however it is put
 /// there (Bevy's `AutoFocus`, the game). In `PostUpdate`, after the pages
-/// are placed and before Bevy sends the frame's focus events, and in
-/// `PreUpdate`, before keys are sent to what has focus.
+/// are placed and before Bevy sends the frame's focus events and the
+/// rings are drawn, and in `PreUpdate`, before keys are sent to what has
+/// focus.
 fn let_go_of_parked_focus(focus: Option<ResMut<InputFocus>>, held: Query<(), With<OffTheKeys>>) {
     if let Some(mut focus) = focus
         && focus.get().is_some_and(|focused| held.contains(focused))

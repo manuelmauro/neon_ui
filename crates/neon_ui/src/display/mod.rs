@@ -38,7 +38,8 @@ impl Plugin for DisplayPlugin {
                     (meter::update_meters, bar::update_bars).chain(),
                     stat::update_stats,
                     dots::update_dots,
-                ),
+                )
+                    .in_set(headless_ui::schedule::UiPhase::Behaviour),
             );
     }
 }

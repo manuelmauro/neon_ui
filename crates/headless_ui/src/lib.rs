@@ -34,11 +34,13 @@
 //!   and the player's [`TextScale`](tokens::TextScale).
 //! - [`a11y`]: names controls to screen readers by what they say, and
 //!   keeps decoration from them.
+//! - [`schedule`]: the [`UiPhase`](schedule::UiPhase)s of a frame every
+//!   system here and in the kits runs in, which games order against.
 //! - [`color`]: compositing and WCAG contrast, for palettes and their tests.
 //!
 //! A kit adds [`HeadlessUiPlugin`] (it may be added more than once: each
 //! kit adds it, and it sets up once) and draws its looks in
-//! [`InteractionSystems::Looks`](interaction::InteractionSystems::Looks).
+//! [`UiPhase::Looks`](schedule::UiPhase::Looks).
 
 use bevy::prelude::*;
 
@@ -56,6 +58,7 @@ pub mod paint;
 pub mod popup;
 pub mod redraw;
 pub mod safe_area;
+pub mod schedule;
 pub mod scroll;
 pub mod tokens;
 
@@ -74,7 +77,9 @@ impl Plugin for HeadlessUiPlugin {
         if app.is_plugin_added::<HeadlessUiPlugin>() {
             return;
         }
-        use interaction::{InteractionSystems, VisualState};
+        use interaction::VisualState;
+        use schedule::UiPhase;
+        schedule::add_phases(app);
         app.init_resource::<tokens::TextScale>()
             .register_type::<tokens::TextScale>()
             .register_type::<VisualState>()
@@ -86,34 +91,32 @@ impl Plugin for HeadlessUiPlugin {
             .register_type::<a11y::Names>()
             .register_type::<a11y::Decoration>()
             .add_systems(
-                PreUpdate,
-                tokens::apply_text_scale.run_if(resource_changed::<tokens::TextScale>),
+                PostUpdate,
+                tokens::apply_text_scale
+                    .run_if(resource_changed::<tokens::TextScale>)
+                    .in_set(UiPhase::Structure),
             )
             .add_observer(interaction::track_touch_presses)
             .add_observer(interaction::show_disabled_cursor)
             .add_observer(interaction::show_enabled_cursor)
             .add_observer(a11y::hide_new_nodes)
-            .configure_sets(
-                Update,
-                (
-                    InteractionSystems::States,
-                    InteractionSystems::Looks,
-                    InteractionSystems::Newcomers,
-                )
-                    .chain(),
-            )
             .add_systems(
                 Update,
                 (
+                    // A tap picking missed is activated while its press
+                    // still shows; the quick taps' presses are then let go,
+                    // and the states follow both.
                     (
                         scroll::activate_missed_taps,
                         interaction::release_touch_presses,
                         interaction::update_visual_states,
                     )
                         .chain()
-                        .in_set(InteractionSystems::States),
-                    paint::paint_newcomers.in_set(InteractionSystems::Newcomers),
-                    a11y::name_controls.in_set(a11y::NamingSystems),
+                        .in_set(UiPhase::VisualStates),
+                    // Whichever runs first, a newcomer ends the frame in its
+                    // widget's ink: a skin whose ink changes paints all of
+                    // its content, as `ContentInk` asks of it.
+                    (paint::paint_newcomers, a11y::name_controls).in_set(UiPhase::Looks),
                 ),
             )
             .add_plugins((

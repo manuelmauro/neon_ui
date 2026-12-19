@@ -1,5 +1,6 @@
 //! [`Dropdown`]: one of a list of options, picked from a popup it opens.
 
+use crate::schedule::UiPhase;
 use accesskit::{NodeId, Role};
 use bevy::{
     a11y::AccessibilityNode,
@@ -8,7 +9,7 @@ use bevy::{
     input_focus::{AcquireFocus, FocusCause, FocusedInput, InputFocus, InputFocusVisible},
     picking::{Pickable, events::PointerPress},
     prelude::*,
-    ui::{InteractionDisabled, UiSystems},
+    ui::InteractionDisabled,
     ui_widgets::{Activate, ValueChange},
 };
 
@@ -213,11 +214,6 @@ impl OpenDropdowns<'_, '_> {
         closed
     }
 }
-
-/// The dropdowns' popups follow their state in this set, in `Update`: a
-/// look that changes a [`Dropdown`] each frame goes before it.
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct DropdownSystems;
 
 /// Sets a [`Dropdown`]'s selected option to the one its `ValueChange`
 /// reports: add it as an observer on a dropdown whose every pick is
@@ -982,7 +978,8 @@ type LaidOutFrames<'w, 's> = Query<
 
 /// Scrolls the option focus moved to into view in its popup, once the
 /// popup is laid out where it was placed: before that, layout has it at
-/// its whole height, and every option looks in view.
+/// its whole height, and every option looks in view. From where the last
+/// layout put the row, moved by what the popup has scrolled since.
 fn scroll_into_view(
     rows: Query<(Entity, &ComputedNode, &UiGlobalTransform, &ChildOf), With<ScrollIntoView>>,
     lists: Query<&ChildOf, With<DropdownList>>,
@@ -1006,8 +1003,12 @@ fn scroll_into_view(
         let view_bottom = frame_at.translation.y + frame_node.size().y / 2.0
             - frame_node.border.max_inset.y
             - frame_node.padding.max_inset.y;
-        let row_top = row_at.translation.y - row_node.size().y / 2.0;
-        let row_bottom = row_at.translation.y + row_node.size().y / 2.0;
+        // The row as the scroll as it stands now will lay it out: it was
+        // laid out at the scroll layout used, and something (a fling) may
+        // have scrolled since.
+        let scrolled = position.y / scale - frame_node.scroll_position.y;
+        let row_top = row_at.translation.y - row_node.size().y / 2.0 - scrolled;
+        let row_bottom = row_at.translation.y + row_node.size().y / 2.0 - scrolled;
         let by = if row_top < view_top {
             row_top - view_top
         } else if row_bottom > view_bottom {
@@ -1024,8 +1025,8 @@ fn scroll_into_view(
 
 /// The dropdowns' observers and systems: popups follow their state in
 /// `Update`, where assistive technology is told of them too, and are
-/// placed, then focused options scrolled into view,
-/// after layout.
+/// placed, then focused options scrolled into view, before layout, from
+/// where the last layout put the dropdowns and their popups.
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins(crate::popup::PopupPlugin)
         .register_type::<Dropdown>()
@@ -1041,17 +1042,21 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(open_with_arrows)
         .add_observer(pick_option)
         .add_observer(remove_popups)
+        // Assistive technology is told of the popups as they now are, with
+        // the rows just spawned.
         .add_systems(
             Update,
             (sync_popups, describe_dropdowns)
                 .chain()
-                .in_set(DropdownSystems),
+                .in_set(UiPhase::Behaviour),
         )
+        // An option is scrolled into view once its popup is laid out where
+        // it was placed.
         .add_systems(
             PostUpdate,
             (place_popups, scroll_into_view)
                 .chain()
-                .after(UiSystems::Layout),
+                .in_set(UiPhase::Structure),
         );
 }
 

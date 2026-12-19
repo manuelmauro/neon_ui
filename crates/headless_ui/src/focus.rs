@@ -2,12 +2,11 @@
 //! keyboard navigation and hidden again by the pointer. The kit sets how it
 //! looks ([`FocusRing`]); neon draws it in the pointer's colour.
 
+use crate::schedule::UiPhase;
 use bevy::{
     input_focus::{InputFocus, InputFocusVisible},
     platform::collections::HashSet,
     prelude::*,
-    ui::UiSystems,
-    ui_widgets::MenuFocusSystem,
 };
 
 use crate::popup::UiTree;
@@ -58,6 +57,13 @@ impl FocusRing {
     }
 }
 
+/// The systems in [`UiPhase::FocusRings`] that let go of focus that can't
+/// stay where it is (under a fade, on a page off the keys), which the
+/// rings follow, so no ring is drawn round focus let go in that frame.
+/// The one ordering inside a phase between systems of different modules.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct LetGoOfFocus;
+
 pub(crate) struct FocusPlugin;
 
 impl Plugin for FocusPlugin {
@@ -69,8 +75,8 @@ impl Plugin for FocusPlugin {
             .add_systems(
                 PostUpdate,
                 update_focus_rings
-                    .after(MenuFocusSystem)
-                    .in_set(UiSystems::Content),
+                    .in_set(UiPhase::FocusRings)
+                    .after(LetGoOfFocus),
             );
     }
 }
@@ -78,7 +84,12 @@ impl Plugin for FocusPlugin {
 type Indicators<'w, 's> = Query<
     'w,
     's,
-    (Entity, Has<FocusIndicator>, Has<FocusWithinIndicator>),
+    (
+        Entity,
+        Has<FocusIndicator>,
+        Has<FocusWithinIndicator>,
+        Option<&'static Outline>,
+    ),
     Or<(With<FocusIndicator>, With<FocusWithinIndicator>)>,
 >;
 
@@ -100,15 +111,20 @@ fn update_focus_rings(
         // The focused entity and its parts (a ring may go on a part, such as
         // a checkbox's box).
         let down = std::iter::once(focused).chain(children.iter_descendants(focused));
-        lit.extend(down.filter(|&e| indicators.get(e).is_ok_and(|(_, on_self, _)| on_self)));
+        lit.extend(down.filter(|&e| indicators.get(e).is_ok_and(|(_, on_self, ..)| on_self)));
         // The groups around it, round a popup's owner too.
         let up = tree.up(focused);
-        lit.extend(up.filter(|&e| indicators.get(e).is_ok_and(|(_, _, within)| within)));
+        lit.extend(up.filter(|&e| indicators.get(e).is_ok_and(|(_, _, within, _)| within)));
     }
-    for (entity, _, _) in &indicators {
+    // Each ring is put on, or taken off, only where it changes: a ring
+    // put on is laid out.
+    let outline = ring.outline();
+    for (entity, _, _, drawn) in &indicators {
         if lit.contains(&entity) {
-            commands.entity(entity).try_insert(ring.outline());
-        } else {
+            if drawn != Some(&outline) {
+                commands.entity(entity).try_insert(outline);
+            }
+        } else if drawn.is_some() {
             commands.entity(entity).try_remove::<Outline>();
         }
     }

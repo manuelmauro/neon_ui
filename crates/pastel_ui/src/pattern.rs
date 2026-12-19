@@ -21,9 +21,8 @@ use bevy::{
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     picking::Pickable,
     prelude::*,
-    ui::UiSystems,
 };
-use headless_ui::{a11y::Decoration, redraw::ImageRedraw};
+use headless_ui::{a11y::Decoration, redraw::ImageRedraw, schedule::UiPhase};
 
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
@@ -403,7 +402,7 @@ impl Plugin for PatternPlugin {
             .add_systems(Startup, make_tiles)
             .add_systems(
                 PostUpdate,
-                (round_layers, fit_layers).after(UiSystems::Layout),
+                (round_layers, fit_layers).in_set(UiPhase::AfterLayout),
             );
     }
 }

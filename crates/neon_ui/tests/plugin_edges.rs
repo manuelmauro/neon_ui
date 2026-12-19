@@ -111,6 +111,35 @@ fn focus_in_a_popup_rings_the_group_around_its_owner() {
     assert_eq!(outline(&app, option), None);
 }
 
+/// Focus moving inside a group leaves the group's ring as it is, rather
+/// than putting it on again, which would lay the group out again for
+/// nothing.
+///
+/// Wrong answer: every lit indicator's ring put on again whenever focus
+/// moves, a write with the value it had. Ruled out by: the group's ring
+/// is looked at by when it was last written, beside the controls' rings,
+/// which do move.
+#[test]
+fn focus_moving_inside_a_group_leaves_its_ring() {
+    let (mut app, group, first, _) = focus_app();
+    let inner = app.world_mut().spawn((FocusIndicator, ChildOf(group))).id();
+    focus(&mut app, first);
+    app.update();
+    let written = |app: &App| {
+        app.world()
+            .entity(group)
+            .get_ref::<Outline>()
+            .unwrap()
+            .last_changed()
+    };
+    let before = written(&app);
+    focus(&mut app, inner);
+    app.update();
+    assert!(outline(&app, inner).is_some());
+    assert_eq!(outline(&app, first), None);
+    assert_eq!(written(&app), before);
+}
+
 /// Moving focus, with nothing else changing, moves the ring.
 #[test]
 fn the_ring_follows_focus() {

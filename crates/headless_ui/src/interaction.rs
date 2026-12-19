@@ -7,7 +7,7 @@
 //! - [`VisualState`]: idle, hovered, pressed or disabled, worked out every
 //!   frame from the mouse, the fingers, the keyboard and scrolls holding a
 //!   control off. A kit eases its look towards the state's, in
-//!   [`InteractionSystems::Looks`].
+//!   [`UiPhase::Looks`](crate::schedule::UiPhase::Looks).
 //! - The fix for quick taps: a touch that starts and ends within one frame
 //!   would otherwise leave a button pressed for good.
 
@@ -83,19 +83,6 @@ impl VisualState {
             VisualState::Idle
         }
     }
-}
-
-/// When the kits' looks follow interaction, in `Update`.
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InteractionSystems {
-    /// Settles quick taps and works out every [`VisualState`].
-    States,
-    /// Where a kit eases its looks towards their states, and paints the
-    /// content of its widgets ([`ContentPainter`](crate::paint::ContentPainter)).
-    Looks,
-    /// Paints what has just come into a painted widget
-    /// ([`ContentInk`](crate::paint::ContentInk)).
-    Newcomers,
 }
 
 /// The pointer that pressed a widget, or none for a press from the keyboard

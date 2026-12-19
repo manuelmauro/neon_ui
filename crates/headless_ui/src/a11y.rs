@@ -76,11 +76,6 @@ pub enum Names {
     Value,
 }
 
-/// When controls take their names, in `Update`: a kit that rewrites a
-/// control's text in `Update` does it before.
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct NamingSystems;
-
 /// Tells assistive technology what each control says: each text marked
 /// [`Names`], as it is spawned and changed, is the label or value of the
 /// nearest control around it.

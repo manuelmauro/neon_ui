@@ -9,11 +9,8 @@
 //! the pull, the brighter, though never past full. Letting go fades the
 //! glow out.
 
-use bevy::{
-    picking::Pickable,
-    prelude::*,
-    ui::{UiGlobalTransform, UiSystems},
-};
+use crate::schedule::UiPhase;
+use bevy::{picking::Pickable, prelude::*, ui::UiGlobalTransform};
 
 /// How deep the glow reaches into the area from its edge, in dp.
 pub const GLOW_DEPTH: f32 = 32.0;
@@ -157,7 +154,7 @@ impl Plugin for OverscrollPlugin {
             .register_type::<OverscrollGlow>()
             .register_type::<Overscroll>()
             .add_observer(drop_glows)
-            .add_systems(PostUpdate, glow_edges.after(UiSystems::Layout));
+            .add_systems(PostUpdate, glow_edges.in_set(UiPhase::Structure));
     }
 }
 
@@ -166,7 +163,8 @@ impl Plugin for OverscrollPlugin {
 struct EdgeGlow;
 
 /// Lights, places and fades every area's edge glows, from the area's
-/// size and place this frame.
+/// size and place as last laid out, before this frame's layout lays the
+/// glows out.
 fn glow_edges(
     time: Res<Time>,
     color: Res<OverscrollGlow>,
@@ -325,6 +323,41 @@ mod tests {
         assert!(o.glow(Edge::Right) < lit_now);
         o.advance(FADE_SECONDS);
         assert_eq!(o.glow(Edge::Right), 0.0);
+    }
+
+    /// An edge pulled before a frame glows in that frame, laid out along
+    /// the edge where the area was last laid out.
+    ///
+    /// Wrong answer: placing the glow from this frame's layout, after it,
+    /// so the glow is laid out only in the next frame. Ruled out by: the
+    /// glow's laid-out box, read in the frame of the pull.
+    #[test]
+    fn a_pulled_edge_glows_laid_out_in_that_frame() {
+        let mut app = ui_testkit::layout_app(400, 800, crate::HeadlessUiPlugin);
+        let area = app
+            .world_mut()
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(10),
+                    top: px(20),
+                    width: px(300),
+                    height: px(200),
+                    ..default()
+                },
+                Overscroll::default(),
+            ))
+            .id();
+        ui_testkit::frames(&mut app, 2);
+        app.world_mut()
+            .get_mut::<Overscroll>(area)
+            .unwrap()
+            .set(Edge::Top, 80.0);
+        app.update();
+        let glow = ui_testkit::one::<EdgeGlow>(&mut app);
+        let at = ui_testkit::rect(&app, glow);
+        assert_eq!(at.min, Vec2::new(10.0, 20.0));
+        assert_eq!(at.size(), Vec2::new(300.0, GLOW_DEPTH));
     }
 
     #[test]
