@@ -182,9 +182,10 @@ impl Default for SwipeThreshold {
 /// An area follows one finger at a time (the decision record
 /// `follow-one-finger-per-drag-area` says how): a second finger doesn't
 /// move the swipe, and once the drag is the swipe's, the control under
-/// that finger is held off and doesn't activate on its lift (one given
-/// `ActivateOnPress` activates as the finger lands, before anything can
-/// hold it); the first finger lifting, the second carries it on. Inside a
+/// that finger is held off and doesn't activate on its lift; the first
+/// finger lifting, the second carries it on. A control given
+/// `ActivateOnPress` in the area activates on a tap instead, as in a
+/// [`Scroll`](crate::scroll::Scroll): a swipe must be able to start on it. Inside a
 /// list or area that has the gesture, an area that hasn't takes none.
 ///
 /// Areas nest, as a paged table in a paged screen: an inner area with

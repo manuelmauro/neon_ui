@@ -59,7 +59,9 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   and triggers `PageChanged`; a `PageSwipe` turns it once far enough
   (`SWIPE_DISTANCE`, or the area's `SwipeThreshold`) or flicked
   (`FLICK_VELOCITY`), and in progress reports how far and how fast it
-  has gone (`travelled`, `sideways`, `velocity`), to follow it.
+  has gone (`travelled`, `sideways`, `velocity`), to follow it. A swipe
+  presses nothing it starts on: a control given `ActivateOnPress` in the
+  area activates on a tap there, as in a scroll.
   `Carousel` is a pager whose pages (`CarouselPage(index)` children) sit
   side by side in a row: a swipe pans them one to one with the finger,
   and let go, the row springs (`PAN_RATE`, critically damped, never past

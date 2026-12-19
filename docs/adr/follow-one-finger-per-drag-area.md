@@ -151,9 +151,9 @@ Rejected:
   dispatches keys in no order against picking). Making it exact takes
   Bevy's widgets reading the button.
 - A control held off doesn't activate on its lift. One given
-  `ActivateOnPress` activates as the finger lands, before any area can
-  hold it; inside a scroll the kit turns those into tap controls, inside
-  a swipe it doesn't.
+  `ActivateOnPress` would activate as the finger lands, before any area
+  can hold it, so inside any drag area (a scroll, a swipe, a carousel's)
+  the kit turns those into tap controls.
 - This line has no record of how the kit holds a component back on a
   node others write (on `fix/held-overrides`, `hold-back-what-others-write`
   and `crate::hold`). There, `HeldByScroll` is one stateless holder of
