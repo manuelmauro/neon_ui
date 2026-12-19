@@ -178,7 +178,9 @@ fn scroll_range(node: &ComputedNode) -> f32 {
 /// the control shows as pressed only while the pointer is on it. As both
 /// Android and iOS do it, and every kit control does, unless it is given
 /// `ActivateOnPress`: for controls whose moment matters, such as a game's
-/// answer, outside a [`Scroll`] or [`PageSwipe`] area.
+/// answer, outside a [`Scroll`] or [`PageSwipe`] area (one given it in an
+/// area is made a tap control: see [`tap_inside_drag_areas`], which says
+/// when).
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct TapToActivate;
@@ -685,6 +687,16 @@ type DragAreas<'w, 's> = Query<'w, 's, (), Or<(With<Scroll>, With<PageSwipe>)>>;
 /// [`Scroll`], or a [`PageSwipe`], a carousel's too) activate on a tap
 /// instead: a drag must be able to start on them, and one that fired as
 /// the finger landed would fire for every drag that starts on it.
+///
+/// It decides once, as the control gains `ActivateOnPress` (spawned with
+/// it, or given it when it has none), by where the control is then. So a
+/// control given it outside every area keeps firing as the finger lands
+/// once it is moved into one, or once an area is added around it; and
+/// the change is one way: a control made a tap control and moved out of
+/// every area stays one, its `ActivateOnPress` gone. Inserting
+/// `ActivateOnPress` on a control that has it decides nothing (Bevy
+/// counts that as a change, not an addition): to have it decided anew
+/// after such a move, remove it, if there, and insert it.
 pub(crate) fn tap_inside_drag_areas(
     added: Query<Entity, Added<ActivateOnPress>>,
     parents: Query<&ChildOf>,

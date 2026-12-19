@@ -154,6 +154,19 @@ Rejected:
   `ActivateOnPress` would activate as the finger lands, before any area
   can hold it, so inside any drag area (a scroll, a swipe, a carousel's)
   the kit turns those into tap controls.
+- That conversion (`tap_inside_drag_areas`) is decided once, as a
+  control gains `ActivateOnPress` (spawned with it, or given it when it
+  has none), by where it is then, and is one way. A control given it outside every area and then moved into one,
+  or with an area added around it, keeps firing as the finger lands,
+  and every drag that starts on it fires it; a converted control moved
+  out of every area stays a tap control, its `ActivateOnPress` gone.
+  Removing `ActivateOnPress`, if there, and inserting it decides anew;
+  inserting it on a control that has it is no addition, and decides
+  nothing. On `fix/held-overrides`
+  the scrolls' conversion is a `TapsInScroll` holder whose observers
+  decide again as controls and scrolls move, both ways; when the two
+  lines meet, that holder takes this one's place and covers every drag
+  area, which lifts the limit.
 - This line has no record of how the kit holds a component back on a
   node others write (on `fix/held-overrides`, `hold-back-what-others-write`
   and `crate::hold`). There, `HeldByScroll` is one stateless holder of

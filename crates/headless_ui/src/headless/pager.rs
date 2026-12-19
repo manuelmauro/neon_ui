@@ -185,7 +185,9 @@ impl Default for SwipeThreshold {
 /// that finger is held off and doesn't activate on its lift; the first
 /// finger lifting, the second carries it on. A control given
 /// `ActivateOnPress` in the area activates on a tap instead, as in a
-/// [`Scroll`](crate::scroll::Scroll): a swipe must be able to start on it. Inside a
+/// [`Scroll`](crate::scroll::Scroll): a swipe must be able to start on it
+/// (decided as it is given `ActivateOnPress`: see
+/// [`tap_inside_drag_areas`](crate::scroll::tap_inside_drag_areas)). Inside a
 /// list or area that has the gesture, an area that hasn't takes none.
 ///
 /// Areas nest, as a paged table in a paged screen: an inner area with
