@@ -91,7 +91,8 @@ pub(crate) trait Holdable: Component<Mutability = Mutable> + Clone {
     /// node over, another joins them, one lets go, the last lets go. No
     /// `Insert` or `Remove` of it marks a holder joining or leaving a
     /// record already there, so a reader of [`Held::has_without`] hears of
-    /// it here.
+    /// it here. Never called on a node despawned ([`Gone`]): its holders
+    /// went with it.
     fn holders_changed(_node: &mut EntityWorldMut) {}
 }
 
@@ -145,10 +146,12 @@ pub(crate) trait Holder: Component {
 pub(crate) trait Holds {
     /// Readies them to be held: see [`register`].
     fn register(app: &mut App);
-    /// Has `holder` hold them on `node`.
-    fn seize(node: &mut EntityWorldMut, holder: ComponentId);
-    /// Has `holder` let go of them on `node`.
-    fn release(node: &mut EntityWorldMut, holder: ComponentId);
+    /// Has `holder` hold them on `node`: [`Gone`] if that left it
+    /// despawned.
+    fn seize(node: &mut EntityWorldMut, holder: ComponentId) -> Result<(), Gone>;
+    /// Has `holder` let go of them on `node`: [`Gone`] if that left it
+    /// despawned.
+    fn release(node: &mut EntityWorldMut, holder: ComponentId) -> Result<(), Gone>;
 }
 
 impl<T: Holdable> Holds for T {
@@ -170,17 +173,17 @@ impl<T: Holdable> Holds for T {
         }
     }
 
-    fn seize(node: &mut EntityWorldMut, holder: ComponentId) {
+    fn seize(node: &mut EntityWorldMut, holder: ComponentId) -> Result<(), Gone> {
         debug_assert!(
             registered::<T>(node.world()),
             "{} is held without its observers: `hold::register` its holder",
             core::any::type_name::<T>()
         );
-        seize_record::<Held<T>>(node, holder);
+        seize_record::<Held<T>>(node, holder)
     }
 
-    fn release(node: &mut EntityWorldMut, holder: ComponentId) {
-        release_record::<Held<T>>(node, holder);
+    fn release(node: &mut EntityWorldMut, holder: ComponentId) -> Result<(), Gone> {
+        release_record::<Held<T>>(node, holder)
     }
 }
 
@@ -201,71 +204,84 @@ pub(crate) trait Record: Component<Mutability = Mutable> + Sized {
 
     /// Holds `node`, whose record is on it already, so that a write the
     /// kit's own sets off (a game's observer of it) is seen as any write
-    /// while held is. That observer may despawn the node.
-    fn hold(node: &mut EntityWorldMut);
+    /// while held is: [`Gone`] if that left the node despawned.
+    fn hold(node: &mut EntityWorldMut) -> Result<(), Gone>;
 
     /// Puts back on `node`, which no holder holds any more, what it would
     /// have without them. The record is off the node already, so that
-    /// what is put back isn't seen as a write. A game's observer of what
-    /// is put back may despawn the node.
-    fn put_back(self, node: &mut EntityWorldMut);
+    /// what is put back isn't seen as a write: [`Gone`] if that left the
+    /// node despawned.
+    fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone>;
 
     /// Called as the holders of it on `node` change: the first takes the
     /// node over, another joins them, one lets go, the last lets go.
+    /// Never called on a node despawned ([`Gone`]).
     fn holders_changed(_node: &mut EntityWorldMut) {}
+}
+
+/// A node despawned in the middle of a hold or a let go. Each change the
+/// kit makes to a node's components, its record's as much as what it
+/// holds, can run others' code: observers of it, observers of any change
+/// (with no component), and the commands they queue, or that were queued
+/// before and are flushed by it. Any of them may despawn the node. The
+/// kit stops there and leaves it alone, its record gone with it: nothing
+/// is put back, and no holder is told of.
+pub(crate) struct Gone;
+
+/// That `node` is still there after the kit's last change to it
+/// ([`Gone`]).
+fn there(node: &EntityWorldMut) -> Result<(), Gone> {
+    if node.is_despawned() {
+        Err(Gone)
+    } else {
+        Ok(())
+    }
 }
 
 /// Has `holder` hold what `R` records on `node`: joins the holders there,
 /// or, the first, takes the node over: puts the record on, then holds it.
-///
-/// A node despawned is left alone, its record gone with it: nothing is
-/// put back, and no holder is told of. Only what the kit writes to what
-/// others observe can despawn it, at the flush of that write: holding the
-/// node, putting back what it held, or, before this, holding another
-/// thing for the same holder. The kit holds and lets go from commands,
-/// whose flushes run what they set off, not what was queued before, so
-/// putting a record on or taking it off runs no one's code.
-pub(crate) fn seize_record<R: Record>(node: &mut EntityWorldMut, holder: ComponentId) {
-    if node.is_despawned() {
-        return;
-    }
+pub(crate) fn seize_record<R: Record>(
+    node: &mut EntityWorldMut,
+    holder: ComponentId,
+) -> Result<(), Gone> {
     if let Some(mut record) = node.get_mut::<R>() {
         if record.holders().add(holder) {
             R::holders_changed(node);
         }
-        return;
+        return Ok(());
     }
     node.insert(R::record(node, Holders(vec![holder])));
-    R::hold(node);
-    if !node.is_despawned() {
-        R::holders_changed(node);
-    }
+    there(node)?;
+    R::hold(node)?;
+    R::holders_changed(node);
+    Ok(())
 }
 
 /// Has `holder` let go of what `R` records on `node`: leaves the holders
-/// there, and, the last, puts back what the node would have without them.
-/// A node despawned is left alone, as [`seize_record`] leaves it.
-pub(crate) fn release_record<R: Record>(node: &mut EntityWorldMut, holder: ComponentId) {
-    if node.is_despawned() {
-        return;
-    }
+/// there, and, the last, takes the record off and puts back what the
+/// node would have without them.
+pub(crate) fn release_record<R: Record>(
+    node: &mut EntityWorldMut,
+    holder: ComponentId,
+) -> Result<(), Gone> {
     let Some(mut record) = node.get_mut::<R>() else {
-        return;
+        return Ok(());
     };
     match record.holders().remove(holder) {
-        Remaining::NotAHolder => return,
+        Remaining::NotAHolder => return Ok(()),
         Remaining::Others => {
             R::holders_changed(node);
-            return;
+            return Ok(());
         }
         Remaining::NoOne => {}
     }
-    if let Some(record) = node.take::<R>() {
-        record.put_back(node);
-        if !node.is_despawned() {
-            R::holders_changed(node);
-        }
+    let record = node.take::<R>();
+    there(node)?;
+    if let Some(record) = record {
+        record.put_back(node)?;
+        R::holders_changed(node);
     }
+    Ok(())
 }
 
 /// What a few holds hold, each in turn.
@@ -276,12 +292,14 @@ macro_rules! holds_all {
                 $($held::register(app);)+
             }
 
-            fn seize(node: &mut EntityWorldMut, holder: ComponentId) {
-                $($held::seize(node, holder);)+
+            fn seize(node: &mut EntityWorldMut, holder: ComponentId) -> Result<(), Gone> {
+                $($held::seize(node, holder)?;)+
+                Ok(())
             }
 
-            fn release(node: &mut EntityWorldMut, holder: ComponentId) {
-                $($held::release(node, holder);)+
+            fn release(node: &mut EntityWorldMut, holder: ComponentId) -> Result<(), Gone> {
+                $($held::release(node, holder)?;)+
+                Ok(())
             }
         }
     };
@@ -322,14 +340,13 @@ pub(crate) fn register<H: Holder>(app: &mut App) {
 /// Has `holder` hold `node`, unless one of its kind holds it already,
 /// which leaves it as it is: holds what it holds, then puts it on. A node
 /// despawned, before (by what its caller did to it) or as it is held, is
-/// left alone, as [`seize_record`] leaves it.
+/// left alone ([`Gone`]).
 pub(crate) fn hold_with<H: Holder>(node: &mut EntityWorldMut, holder: H) {
-    if node.is_despawned() || node.contains::<H>() {
+    if there(node).is_err() || node.contains::<H>() {
         return;
     }
     let id = node.world_scope(World::register_component::<H>);
-    H::Holds::seize(node, id);
-    if !node.is_despawned() {
+    if H::Holds::seize(node, id).is_ok() {
         node.insert(holder);
     }
 }
@@ -360,7 +377,8 @@ pub(crate) fn holding<H: Holder + Default>(on: bool) -> impl FnOnce(EntityWorldM
 /// A holder's `on_add` hook, for one put on by others (a public marker),
 /// not by [`hold`]: it holds what it holds as it is put on, at the next
 /// command flush (one the insert itself makes, from a command or from
-/// the world), unless it has been taken off again by then.
+/// the world), unless it has been taken off again by then. A node
+/// despawned as it is held is left alone ([`Gone`]).
 pub(crate) fn seized<H: Holder>(mut world: DeferredWorld, context: HookContext) {
     let HookContext {
         entity,
@@ -371,7 +389,7 @@ pub(crate) fn seized<H: Holder>(mut world: DeferredWorld, context: HookContext) 
         if let Ok(mut node) = world.get_entity_mut(entity)
             && node.contains::<H>()
         {
-            H::Holds::seize(&mut node, holder);
+            let _gone = H::Holds::seize(&mut node, holder);
         }
     });
 }
@@ -379,7 +397,8 @@ pub(crate) fn seized<H: Holder>(mut world: DeferredWorld, context: HookContext) 
 /// A holder's `on_remove` hook: it lets go of what it holds as it is
 /// taken off, by [`let_go`] or by anyone, at the next command flush (one
 /// the removal itself makes, from a command or from the world), so that
-/// no holder is counted that has gone. A node despawned is left alone.
+/// no holder is counted that has gone. A node despawned, before or as it
+/// is let go of, is left alone ([`Gone`]).
 pub(crate) fn released<H: Holder>(mut world: DeferredWorld, context: HookContext) {
     let HookContext {
         entity,
@@ -388,7 +407,7 @@ pub(crate) fn released<H: Holder>(mut world: DeferredWorld, context: HookContext
     } = context;
     world.commands().queue(move |world: &mut World| {
         if let Ok(mut node) = world.get_entity_mut(entity) {
-            H::Holds::release(&mut node, holder);
+            let _gone = H::Holds::release(&mut node, holder);
         }
     });
 }
@@ -510,32 +529,33 @@ impl<T: Holdable> Record for Held<T> {
         }
     }
 
-    fn hold(node: &mut EntityWorldMut) {
-        hold_node::<T>(node);
+    fn hold(node: &mut EntityWorldMut) -> Result<(), Gone> {
+        hold_node::<T>(node)
     }
 
     /// A component held at a value that was changed since the kit's last
     /// write is somebody else's latest write, made after the last look at
     /// the node (by [`hold_back`] in a frame its holder lets go, before
     /// the let go is applied at a command flush): it stays.
-    fn put_back(self, node: &mut EntityWorldMut) {
+    fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone> {
         if let HeldAs::At(_) = T::HELD
             && node
                 .get_ref::<T>()
                 .is_some_and(|found| self.ours != Some(found.last_changed()))
         {
             T::put_back(node);
-            return;
+            return Ok(());
         }
         match self.without {
             Some(without) => {
                 node.insert(without);
-                if !node.is_despawned() {
-                    T::put_back(node);
-                }
+                there(node)?;
+                T::put_back(node);
+                Ok(())
             }
             None => {
                 node.remove::<T>();
+                there(node)
             }
         }
     }
@@ -604,23 +624,25 @@ fn held_value<T: Holdable>(world: &World) -> Option<T> {
 /// what it is held at, marked as the kit's own in the record by its
 /// tick, which then moves the world's change tick on, so that a write
 /// straight after it, before any system runs, isn't taken for the kit's.
-fn hold_node<T: Holdable>(node: &mut EntityWorldMut) {
+fn hold_node<T: Holdable>(node: &mut EntityWorldMut) -> Result<(), Gone> {
     let tick = node.world().read_change_tick();
     let Some(mut record) = node.get_mut::<Held<T>>() else {
-        return;
+        return Ok(());
     };
     let Some(held) = record.at.clone() else {
         node.remove::<T>();
-        return;
+        return there(node);
     };
     record.ours = Some(tick);
     match node.get_mut::<T>() {
         Some(mut found) => *found = held,
         None => {
             node.insert(held);
+            there(node)?;
         }
     }
     node.world_scope(World::increment_change_tick);
+    Ok(())
 }
 
 /// Records a `T` put on a held node: one held off is taken off again at
@@ -664,7 +686,7 @@ fn hold_anew<T: Holdable>(world: &mut World, entity: Entity) {
     if let Ok(mut node) = world.get_entity_mut(entity)
         && !node.contains::<T>()
     {
-        hold_node::<T>(&mut node);
+        let _gone = hold_node::<T>(&mut node);
     }
 }
 
@@ -735,7 +757,8 @@ mod tests {
     impl Holdable for Shade {
         const HELD: HeldAs<Self> = HeldAs::At(|_| Shade(0));
 
-        /// Its holders change only on a node there: one gone has none.
+        /// Holds `Holdable::holders_changed` to its word: never called on
+        /// a node gone.
         fn holders_changed(node: &mut EntityWorldMut) {
             assert!(!node.is_despawned(), "holders changed on a node gone");
         }
@@ -1204,6 +1227,71 @@ mod tests {
             assert_eq!(has(&app, kind, node), held, "{kind:?}: held");
             holding_by(&mut app, kind, node, false);
             assert_eq!(has(&app, kind, node), after, "{kind:?}: let go");
+        }
+    }
+
+    /// Has a game's observer of anything inserted or anything removed,
+    /// whatever the component, despawn `node`: Bevy runs one with no
+    /// component at every insert and every removal on every node.
+    fn despawn_at_any_change(app: &mut App, node: Entity) {
+        fn despawn(entity: Entity, node: Entity, commands: &mut Commands) {
+            if entity == node {
+                commands.entity(node).try_despawn();
+            }
+        }
+        let world = app.world_mut();
+        world.add_observer(move |e: On<Insert<()>>, mut c: Commands| {
+            despawn(e.entity, node, &mut c);
+        });
+        world.add_observer(move |e: On<Remove<()>>, mut c: Commands| {
+            despawn(e.entity, node, &mut c);
+        });
+        world.flush();
+    }
+
+    /// A node a game's observer of any insert or any removal despawns,
+    /// as the first holder takes it over or the last lets go, of each
+    /// kind, is left gone; one beside it, held alike, is held, then as
+    /// it was.
+    ///
+    /// Wrong answer: a hold or a let go that takes putting its record on
+    /// or taking it off for a change that runs no one's code, and goes on
+    /// with the node, which panics. Ruled out by: the node beside, held,
+    /// then as it was, with no panic.
+    #[test]
+    fn a_node_despawned_as_its_record_goes_on_or_off_is_left_gone() {
+        for kind in KINDS {
+            for at_let_go in [false, true] {
+                let mut app = app();
+                let node = spawn_with(&mut app, kind, Some(3));
+                let beside = spawn_with(&mut app, kind, Some(3));
+                if at_let_go {
+                    holding_by(&mut app, kind, node, true);
+                }
+                holding_by(&mut app, kind, beside, true);
+                despawn_at_any_change(&mut app, node);
+                holding_by(&mut app, kind, node, !at_let_go);
+                let held = match kind {
+                    Kind::Off => None,
+                    Kind::On => Some(1),
+                    Kind::At => Some(0),
+                };
+                assert_eq!(
+                    has(&app, kind, beside),
+                    held,
+                    "{kind:?} {at_let_go}: beside held"
+                );
+                holding_by(&mut app, kind, beside, false);
+                let had = match kind {
+                    Kind::On => Some(1),
+                    _ => Some(3),
+                };
+                assert_eq!(
+                    has(&app, kind, beside),
+                    had,
+                    "{kind:?} {at_let_go}: beside let go"
+                );
+            }
         }
     }
 }

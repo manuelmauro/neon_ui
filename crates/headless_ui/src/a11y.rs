@@ -17,7 +17,7 @@
 //! the mark, a fade over the node, a carousel page off the keys, holds it
 //! set, and the node is met only once none does.
 
-use crate::hold::{self, Holder, Holders, Holds, Record};
+use crate::hold::{self, Gone, Holder, Holders, Holds, Record};
 use crate::schedule::UiPhase;
 use bevy::{a11y::AccessibilityNode, ecs::component::ComponentId, prelude::*};
 
@@ -102,19 +102,23 @@ impl Record for HeldHidden {
         HeldHidden { without, holders }
     }
 
-    fn hold(node: &mut EntityWorldMut) {
+    /// A write in place, which runs no one's code.
+    fn hold(node: &mut EntityWorldMut) -> Result<(), Gone> {
         if let Some(mut a11y) = node.get_mut::<AccessibilityNode>() {
             hide(&mut a11y);
         }
+        Ok(())
     }
 
-    fn put_back(self, node: &mut EntityWorldMut) {
+    /// A write in place, which runs no one's code.
+    fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone> {
         if !self.without
             && let Some(mut a11y) = node.get_mut::<AccessibilityNode>()
             && a11y.is_hidden()
         {
             a11y.clear_hidden();
         }
+        Ok(())
     }
 }
 
@@ -127,7 +131,7 @@ impl Holds for HiddenFlag {
             .add_systems(PostUpdate, hide_again.in_set(UiPhase::AfterLayout));
     }
 
-    fn seize(node: &mut EntityWorldMut, holder: ComponentId) {
+    fn seize(node: &mut EntityWorldMut, holder: ComponentId) -> Result<(), Gone> {
         // A public mark holds it, so a game without the kit's plugin
         // can: say so in every build, not hide what it sees half.
         assert!(
@@ -135,11 +139,11 @@ impl Holds for HiddenFlag {
             "a node is hidden from screen readers without the kit: \
              `HiddenFromScreenReaders` needs `HeadlessUiPlugin`"
         );
-        hold::seize_record::<HeldHidden>(node, holder);
+        hold::seize_record::<HeldHidden>(node, holder)
     }
 
-    fn release(node: &mut EntityWorldMut, holder: ComponentId) {
-        hold::release_record::<HeldHidden>(node, holder);
+    fn release(node: &mut EntityWorldMut, holder: ComponentId) -> Result<(), Gone> {
+        hold::release_record::<HeldHidden>(node, holder)
     }
 }
 
