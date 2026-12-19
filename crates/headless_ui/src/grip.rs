@@ -558,13 +558,17 @@ pub(crate) fn claim_all_inside(
 }
 
 /// The drag areas' systems that take fingers off them, and drop the
-/// claims those fingers made, in `UiPhase::Input`: the scrolls'
-/// (`follow_fingers`), then the swipes' (`end_swipes`). Each reads what
-/// the other's areas have the gesture under, so they run in one order,
-/// whatever the executor picks. The sweep ([`let_go_of_strays`]) runs
-/// after both.
+/// claims those fingers made. The sweep ([`let_go_of_strays`]) runs after
+/// them, in each phase they are in.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Lifts {
+    /// In `UiPhase::Ready`: the lost touches, taken off as cancels
+    /// (`forget_lost_drags`, `forget_lost_swipes`), in either order.
+    Lost,
+    /// In `UiPhase::Input`: the scrolls' lifts (`follow_fingers`), then
+    /// the swipes' (`end_swipes`). Each reads what the other's areas have
+    /// the gesture under, so they run in one order, whatever the executor
+    /// picks.
     Scrolls,
     Swipes,
 }
@@ -590,9 +594,16 @@ impl Plugin for GripPlugin {
             .configure_sets(PreUpdate, (Lifts::Scrolls, Lifts::Swipes).chain())
             .add_systems(
                 PreUpdate,
-                // After every area has taken its holds and let them go
-                // this frame, the forgotten drags' too.
-                let_go_of_strays.after(Lifts::Swipes).in_set(UiPhase::Input),
+                (
+                    // After the lost touches' claims are dropped, before
+                    // picking sends this frame's pointer events: a new
+                    // touch may press what a lost one held (under its id,
+                    // as platforms reuse them), and must find it let go.
+                    let_go_of_strays.after(Lifts::Lost).in_set(UiPhase::Ready),
+                    // After every area has taken its holds and let them
+                    // go this frame.
+                    let_go_of_strays.after(Lifts::Swipes).in_set(UiPhase::Input),
+                ),
             );
         hold::watch::<HeldByDragArea>(app);
     }

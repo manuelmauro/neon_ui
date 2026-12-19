@@ -122,6 +122,7 @@ impl Plugin for HeadlessPlugin {
                 PreUpdate,
                 (
                     pager::forget_lost_swipes
+                        .in_set(crate::grip::Lifts::Lost)
                         .in_set(UiPhase::Ready)
                         .before(bevy::picking::PickingSystems::ProcessInput),
                     // A swipe let go this frame turns by the speed it was

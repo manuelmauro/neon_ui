@@ -80,7 +80,7 @@ The phases, in the order they run:
 
 | Phase | Schedule, and its place there | What runs in it |
 |---|---|---|
-| `Ready` | `PreUpdate`, after `InputSystems`, before `PickingSystems::Hover`, `PickingSystems::Last` and `InputFocusSystems::Dispatch` | kit state is made ready for this frame's input before Bevy fires its observers and copies the hovered widget's cursor to the window: lost drags and swipes are forgotten, focus under a fade or on a carousel's page off the keys is let go, the game's writes to a cursor held at "not allowed" are held back |
+| `Ready` | `PreUpdate`, after `InputSystems`, before `PickingSystems::Hover`, `PickingSystems::Last` and `InputFocusSystems::Dispatch` | kit state is made ready for this frame's input before Bevy fires its observers and copies the hovered widget's cursor to the window: lost drags and swipes are forgotten, and what they held let go, focus under a fade or on a carousel's page off the keys is let go, the game's writes to a cursor held at "not allowed" are held back |
 | `Input` | `PreUpdate`, after `PickingSystems::Last` and `InputFocusSystems::Dispatch` | what picking and the window sent is read into kit state: drags end, flings are caught, the window's size class is followed |
 | `Parts` | `Update` | kit widgets and their headless parts agree, and the parts' checks and locks (`Checked`, `InteractionDisabled`) follow what the parts say |
 | `VisualStates` | `Update` | quick taps settle, and every `VisualState` is worked out |
@@ -126,7 +126,9 @@ fit:
   `PickingSystems::Hover` and key observers in `Dispatch`, and the kit's
   observers read its state there. A drag whose end never came must be
   forgotten before the new gesture's events reach the scroll and swipe
-  observers (#24). The two systems that forget them are also placed
+  observers (#24), and the control it held let go of, by the sweep run
+  in `Ready` as well as in `Input`, so the new gesture's press on it
+  isn't refused (#54). The two systems that forget them are also placed
   before `PickingSystems::ProcessInput`, which the rest of `Ready` need
   not be: a drag records the pointer that drives it, and a new touch's
   first drag must start from a forgotten state (#53). Focus on a node moved under a fade, or onto a page off

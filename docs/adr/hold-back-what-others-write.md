@@ -289,7 +289,7 @@ after the node comes so (below):
 
 | Holder | Holds | Held while |
 |---|---|---|
-| `grip::HeldByDragArea` (public to read, no state, made only by the kit) | `InteractionDisabled` | a drag area (a scroll or swipe) on the control's path claims it: a finger on the control is part of a gesture the area took (see `follow-one-finger-per-drag-area`); one no area claims any more (every such finger lifted, or the control moved out mid-drag) is let go of after the drags end in `PreUpdate` |
+| `grip::HeldByDragArea` (public to read, no state, made only by the kit) | `InteractionDisabled` | a drag area (a scroll or swipe) on the control's path claims it: a finger on the control is part of a gesture the area took (see `follow-one-finger-per-drag-area`); one no area claims any more (every such finger lifted, or lost, or the control moved out mid-drag) is let go of by the sweep in `PreUpdate`, after the lost touches are forgotten (`Ready`) and after the drags end (`Input`) |
 | `stepper::AtItsEnd` | `InteractionDisabled` | the key's stepper (the nearest around it) is at the key's end |
 | `pager::NowhereToTurn` | `InteractionDisabled` | the step's pager (the nearest around it) has nowhere to turn it |
 | `choice::OfALockedChoice` | `InteractionDisabled` | the option is a child of a `disabled` `Choice` |
@@ -326,9 +326,10 @@ How each is kept to its rule:
   and swipes on its path, each claiming the control under each of its
   fingers in its `Grip`. The claims live in the claimants, not in the
   holder, which has no state: an area puts the hold on as it claims a
-  control, never lets go itself, and one sweep (`let_go_of_strays`,
-  after every area has taken and dropped its claims for the frame) lets
-  go of each control no area on its path claims. A holder kind with
+  control, never lets go itself, and one sweep (`let_go_of_strays`, run
+  after the areas drop the lost touches' claims and again after every
+  area has taken and dropped its claims for the frame) lets go of each
+  control no area on its path claims. A holder kind with
   several claimants per node is kept this way, by a sweep over the
   claimants, not by any one of them.
 - **A scroll's taps** follow `tap_where_scrolled`, which applies the

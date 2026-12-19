@@ -600,6 +600,7 @@ impl Plugin for ScrollPlugin {
                     // record their pointer and must start from a forgotten
                     // state.
                     forget_lost_drags
+                        .in_set(Lifts::Lost)
                         .in_set(UiPhase::Ready)
                         .before(PickingSystems::ProcessInput),
                     follow_fingers.in_set(Lifts::Scrolls).in_set(UiPhase::Input),
@@ -4403,6 +4404,59 @@ mod tests {
                 );
                 fingers.frame(&mut app, &[(f3, dy(-10.0))]);
                 assert_eq!((scrolled(&app, inner), scrolled(&app, outer)), (40.0, 30.0));
+            }
+        }
+
+        /// A swipe area, on page 0 of 3, with a button in it.
+        fn swipe_area_and_button(app: &mut App) -> (Entity, Entity) {
+            let world = app.world_mut();
+            let area = world
+                .spawn((
+                    PageSwipe::default(),
+                    Pager { page: 0, pages: 3 },
+                    Node::default(),
+                ))
+                .id();
+            let button = world
+                .spawn((Button, TapToActivate, Node::default(), ChildOf(area)))
+                .id();
+            app.update();
+            app.update();
+            (area, button)
+        }
+
+        /// A touch the platform lost mid-swipe, or mid-scroll, on a
+        /// button, its end never come: a new gesture under its id (as
+        /// Android gives every gesture's first finger id 0) landing on
+        /// that button presses it, and taps it.
+        ///
+        /// Wrong-answer: the lost touch's claim dropped as the new touch
+        /// shows it lost, but its hold let go of only by the sweep after
+        /// picking, so the button still refuses the new touch's press.
+        /// Ruled-out-by: the button pressed in the frame the new touch
+        /// lands, and activated once as it lifts, in a swipe area and in
+        /// a scroll.
+        #[test]
+        fn a_new_touch_taps_a_control_a_lost_touch_held() {
+            for in_swipe in [true, false] {
+                let mut app = app();
+                let button = if in_swipe {
+                    swipe_area_and_button(&mut app).1
+                } else {
+                    two_buttons(&mut app).1
+                };
+                let touch = PointerId::Touch(0);
+                let mut fingers = Fingers::new(&mut app, &[touch]);
+                fingers.frame(&mut app, &[(touch, Down(button))]);
+                let away = if in_swipe { dx(-30.0) } else { dy(-30.0) };
+                fingers.frame(&mut app, &[(touch, away)]);
+                assert!(held(&app, button), "swipe {in_swipe}: held");
+                // Its end never came; a new gesture under its id lands.
+                fingers.frame(&mut app, &[(touch, Down(button))]);
+                let pressed = app.world().entity(button).contains::<Pressed>();
+                assert!(pressed, "swipe {in_swipe}: the new touch presses it");
+                fingers.frame(&mut app, &[(touch, Up)]);
+                assert_eq!(activated(&app), 1, "swipe {in_swipe}: and taps it");
             }
         }
     }
