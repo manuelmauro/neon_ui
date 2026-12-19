@@ -69,16 +69,18 @@ of that schedule (the release of focus under a fade runs in `PreUpdate`
 and `PostUpdate`, in one phase in each). Kits order phases, not pairs of
 systems. Inside a phase, two systems are ordered only where one needs what
 the other has just done, and the code says why at each such ordering.
-Only one such ordering crosses modules: the focus rings follow
-`LetGoOfFocus`, a crate-private set of the two releases of focus (the
-fade's and the carousel's), so no ring is drawn round focus let go in
-that frame.
+Two such orderings cross modules, each through a crate-private set: the
+focus rings follow `LetGoOfFocus`, the two releases of focus (the fade's
+and the carousel's), so no ring is drawn round focus let go in that
+frame; and the drag areas' lifts (`grip::Lifts`: the scrolls', then the
+swipes', each reading what the other's areas have the gesture under) go
+before the sweep that lets go of what no area claims any more.
 
 The phases, in the order they run:
 
 | Phase | Schedule, and its place there | What runs in it |
 |---|---|---|
-| `Ready` | `PreUpdate`, after `InputSystems`, before `PickingSystems::Hover`, `PickingSystems::Last` and `InputFocusSystems::Dispatch` | kit state is made ready for this frame's input before Bevy fires its observers and copies the hovered widget's cursor to the window: lost drags and swipes are forgotten, focus under a fade or on a carousel's page off the keys is let go, the game's writes to a cursor held at "not allowed" are held back |
+| `Ready` | `PreUpdate`, after `InputSystems`, before `PickingSystems::Hover`, `PickingSystems::Last` and `InputFocusSystems::Dispatch` | kit state is made ready for this frame's input before Bevy fires its observers and copies the hovered widget's cursor to the window: lost drags and swipes are forgotten, and what they held let go, focus under a fade or on a carousel's page off the keys is let go, the game's writes to a cursor held at "not allowed" are held back |
 | `Hovered` | `PreUpdate`, after picking's `generate_hovermap` and before its `pointer_events` (both in `PickingSystems::Hover`) | what each pointer is about to press or lift on is known, and no observer has heard of it: a control another button than the primary is about to press or lift on is held off for the frame |
 | `Input` | `PreUpdate`, after `PickingSystems::Last` and `InputFocusSystems::Dispatch` | what picking and the window sent is read into kit state: drags end, flings are caught, the window's size class is followed |
 | `Parts` | `Update` | kit widgets and their headless parts agree, and the parts' checks and locks (`Checked`, `InteractionDisabled`) follow what the parts say |
@@ -105,7 +107,12 @@ The rules every phase keeps:
   in `Last`).
 - Each field has one owner, which writes it only when it really changes.
 - Keep invariants in structure: relationships, required components and
-  children, not systems that patch them up.
+  children, not systems that patch them up. The one sanctioned sweep is
+  the drag areas' (`grip::let_go_of_strays`, see
+  `follow-one-finger-per-drag-area`): a control several areas can hold
+  is let go once none claims it, which no structure says, as a holder is
+  counted per kind and `hold-back-what-others-write` rejects a
+  relationship per hold.
 - The phases are public, so a game orders its own systems against them.
   A system that changes a kit's widget from code (a carousel's page, a
   dropdown's choice, options or open state, a control disabled) goes
@@ -125,7 +132,9 @@ fit:
   `PickingSystems::Hover` and key observers in `Dispatch`, and the kit's
   observers read its state there. A drag whose end never came must be
   forgotten before the new gesture's events reach the scroll and swipe
-  observers (#24). The two systems that forget them are also placed
+  observers (#24), and the control it held let go of, by the sweep run
+  in `Ready` as well as in `Input`, so the new gesture's press on it
+  isn't refused (#54). The two systems that forget them are also placed
   before `PickingSystems::ProcessInput`, which the rest of `Ready` need
   not be: a drag records the pointer that drives it, and a new touch's
   first drag must start from a forgotten state (#53). Focus on a node moved under a fade, or onto a page off
@@ -172,14 +181,23 @@ fit:
   else writes the outline before layout does. It is a phase of its own,
   so that the hold, too, is in exactly one.
 - **`place_popups`, `scroll_into_view` and `glow_edges` in `Structure`.**
-  They read the last frame's layout and write layout inputs before this
-  frame's. A popup still shows first in the same frame as before, laid
-  out where it goes and scrolled to its option (the popup's trace, which
-  the old placement passes too). A row an arrow key moves to is scrolled
-  into view in the key's frame, and a glow is laid out in the frame it is
-  lit, each a frame sooner than before; tests pin both. Since something
-  (a fling) may scroll the popup between the layout it measures and its
-  own write, the scroll measures the row moved by that.
+  The first two read the last frame's layout and write layout inputs
+  before this frame's. A popup still shows first in the same frame as
+  before, laid out where it goes and scrolled to its option (the popup's
+  trace, which the old placement passes too). A row an arrow key moves to
+  is scrolled into view in the key's frame, a frame sooner than before; a
+  test pins it. Since something (a fling) may scroll the popup between
+  the layout it measures and its own write, the scroll measures the row
+  moved by that. `glow_edges` makes and takes away each area's glows,
+  children laid out along its edges, and paints them in the
+  `OverscrollGlow` a kit lights in `Looks`. In `Looks` too, nothing
+  would order it after that, and a glow lit in a palette's first frame
+  was painted in the default colour; in `Structure` a glow is laid out,
+  in its kit's colour, in the frame it is lit (pinned by
+  `a_pulled_edge_glows_laid_out_in_that_frame`). A colour a game sets
+  after `Looks` shines in that frame too, which pins `Structure` over
+  `Looks` whatever order the executor picks
+  (`a_glow_shines_in_a_colour_set_after_the_looks`).
 
 The names changed too. `State` became `VisualStates`, which no Bevy name
 meets under a glob import (Bevy's `State<S>` does). `Focus` became
@@ -229,9 +247,11 @@ not part of a frame and are in no phase.
   everything in the phase before it still does, which can add a sync
   point. Sync points are where Bevy applies commands. The per-frame counts
   in `screens` show no new work.
-- One PR on another stack adds a system and a set, and files into a
-  phase when the stacks meet: #35's `OverscrollSystems` (its glow, in
-  `Update` after the flings, goes into `Looks`, and the set is deleted).
+- One PR on another stack added a system and a set, and filed into a
+  phase when the stacks met: #35 made the glows children of their area,
+  run in `Update` in an `OverscrollSystems` set after the flings. The set
+  is deleted, and the glow is in `Structure`, after `Looks` lights its
+  colour (see above).
 - Bevy's `menu_on_lose_focus` and `update_tablist_derived_state` read
   the focus in `PostUpdate` and are in no public set, so nothing orders
   the release of focus in `FocusRings` against them: a menu or tab list

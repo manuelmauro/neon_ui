@@ -181,8 +181,14 @@ pub fn rect(app: &App, entity: Entity) -> Rect {
     Rect::from_center_size(at.translation * scale, node.size() * scale)
 }
 
-/// A touch, for the pointer events the tests trigger.
+/// The touch the tests drag with (touch 1), for the pointer events they
+/// trigger.
 pub fn pointer() -> Pointer {
+    pointer_of(PointerId::Touch(1))
+}
+
+/// Pointer `id`, for the pointer events the tests trigger.
+pub fn pointer_of(id: PointerId) -> Pointer {
     let location = Location {
         target: NormalizedRenderTarget::None {
             width: 400,
@@ -190,32 +196,37 @@ pub fn pointer() -> Pointer {
         },
         position: Vec2::ZERO,
     };
-    Pointer::new(PointerId::Touch(1), location)
+    Pointer::new(id, location)
 }
 
-/// Picking has the touch down, as it has for any drag: on `entity`,
-/// unless it is down on something already. The kits' drag areas follow
-/// the fingers picking has down (`PointerState`), and take one it no
-/// longer has for cancelled.
-pub fn touching(app: &mut App, entity: Entity) {
-    let location = pointer().location().clone();
+/// Picking has `pointer`'s `button` down, as it has for any drag and
+/// from a press to its release: on `on`, unless it is down on something
+/// already. The kits' drag areas follow the fingers picking has down
+/// (`PointerState`), and take one it no longer has for cancelled.
+pub fn pressing(app: &mut App, pointer: PointerId, button: PointerButton, on: Entity) {
+    let location = pointer_of(pointer).location().clone();
     let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
     let mut state = app.world_mut().get_resource_or_init::<PointerState>();
-    let buttons = state.get_mut(PointerId::Touch(1), PointerButton::Primary);
+    let buttons = state.get_mut(pointer, button);
     if buttons.pressing.is_empty() {
-        buttons.pressing.insert(
-            entity,
-            (location, bevy::platform::time::Instant::now(), hit),
-        );
+        buttons
+            .pressing
+            .insert(on, (location, bevy::platform::time::Instant::now(), hit));
     }
 }
 
-/// Picking has the touch up, as it has once it sends its drag's end or
-/// its cancel.
-pub fn lifted(app: &mut App) {
+/// Picking has the touch the tests drag with down on `entity` (see
+/// [`pressing`]).
+pub fn touching(app: &mut App, entity: Entity) {
+    pressing(app, PointerId::Touch(1), PointerButton::Primary, entity);
+}
+
+/// Picking no longer has `pointer` down, as once it sends its drag's end
+/// or its cancel.
+pub fn lifted(app: &mut App, pointer: PointerId) {
     app.world_mut()
         .get_resource_or_init::<PointerState>()
-        .clear(PointerId::Touch(1));
+        .clear(pointer);
 }
 
 /// Triggers a drag by `delta` on `entity`, as picking would, the touch
@@ -242,7 +253,7 @@ pub fn end_drag(app: &mut App, entity: Entity) {
         button: PointerButton::Primary,
         distance: Vec2::ZERO,
     };
-    lifted(app);
+    lifted(app, PointerId::Touch(1));
     app.world_mut().trigger(end.clone());
     app.world_mut().write_message(end);
 }
@@ -256,7 +267,7 @@ pub fn cancel(app: &mut App, entity: Entity) {
         pointer: pointer(),
         hit,
     };
-    lifted(app);
+    lifted(app, PointerId::Touch(1));
     app.world_mut().trigger(cancel.clone());
     app.world_mut().write_message(cancel);
 }

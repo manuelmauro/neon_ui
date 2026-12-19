@@ -93,12 +93,15 @@ more.
    turns, a carousel stays grabbed, and the speed is measured afresh.
    Before the drag has picked its way, the new finger's own drag picks
    it. Fingers pressed at one instant (picking stamps a frame's presses
-   alike) go in a fixed order. The drag isn't handed to a finger another
-   area has the gesture under, whose drags it would never see, nor to one
-   on an area inside it that has the gesture: that finger is part of the
-   inner area's gesture (rule 2), even before the inner area has taken it
-   in the frame both lift in, as a list's lifts are seen to before a
-   swipe's inside it.
+   alike) go in a fixed order. The drag isn't handed to a finger on an
+   area inside it that has the gesture: that finger is part of the inner
+   area's gesture (rule 2), even before the inner area has taken it in
+   the frame both lift in, as a list's lifts are seen to before a swipe's
+   inside it. No other area can have the gesture under a finger down
+   inside this one but one around it, and then this one takes no gesture
+   (rule 3): it may follow that finger, which drives nothing here. So the
+   areas with the gesture as the frame's lifts start are all the rule
+   goes by: lifts never give an area a gesture.
 5. **Ends are matched by finger.** Each area reads every release and
    drag end, wherever picking sent it, and keeps its own fingers'. A
    finger picking no longer has down, with neither heard, was cancelled.
@@ -135,22 +138,42 @@ Rejected:
 - **Each area lets go of what it held.** Simple within one area, wrong
   across two: the first to drop a shared control enabled it while the
   other still held it under a finger.
+- **Each area a holder of its own.** Holders are counted per component
+  kind, so a holder per area would need a relationship from each area's
+  hold to the control, which `hold-back-what-others-write` rejects
+  (`Add` and `Remove` observers miscounting, an entity per hold). The
+  grips count their claims instead, and the sweep asks them.
 
 ## Consequences
 
 - Every drag area the kits add (a slider, a dropdown's drag, a game's
   own area through the kit) follows these rules through `Grip` and
-  `Fingers`, or says why not.
+  `Fingers`, or says why not. What the areas share lives in one module,
+  `grip`: the grip and the fingers, the hold and the claims, the sweep
+  and its plugin (`GripPlugin`, added once by the scrolls' plugin and the
+  headless parts' alike). `DragAreas` lists the kinds of area once, so a
+  new kind is added there, and every rule that goes by all of them (which
+  area has the gesture under a finger, which claims a control) sees it.
 - The areas read picking's `PointerState`, which `InteractionPlugin`
   keeps (every game has it through `DefaultPlugins`); the kit's plugins
   init it, and its tests keep it as picking would, or drive picking
   itself.
 - `follow_fingers` (scrolls), `end_swipes` (swipes) and the sweep
   `let_go_of_strays` run in that order in `UiPhase::Input`, after
-  picking: the first two each read what the other's areas have the
-  gesture under. `forget_lost_drags` and `forget_lost_swipes` run in
-  `UiPhase::Ready`, before `PickingSystems::ProcessInput` (see
-  `order-the-kits-systems-by-phases`).
+  picking, by the crate-private sets `grip::Lifts`: the first two each
+  read what the other's areas have the gesture under.
+  `forget_lost_drags` and `forget_lost_swipes` run in `UiPhase::Ready`,
+  before `PickingSystems::ProcessInput` (see
+  `order-the-kits-systems-by-phases`), and the sweep runs after them
+  there too, before picking sends the frame's pointer events: a new
+  touch under a lost one's id may press the control the lost one held,
+  and must find it let go.
+- A drag area copied mid-drag (`ScrollDrag` or `PageSwipe` cloned)
+  starts at rest: the drag and the fingers on it are the original's,
+  whose events picking sends along the original's path, so the copy
+  would only act on their lifts. A copied `Overscroll` is lit as the
+  original is but not pulled: nothing holds the copy's pull, so it
+  fades from there, as after a drag's end.
 - Another button's hold is per frame, as Bevy's widgets read one state
   for all of a frame's pointer events: a primary press or lift on the
   same control in the very frame another button lands or lifts on it is
@@ -161,7 +184,7 @@ Rejected:
   `ActivateOnPress` activates as the finger lands, before any area can
   hold it; inside a scroll the kit turns those into tap controls, inside
   a swipe it doesn't.
-- The hold is `HeldByScroll`, one stateless holder of
+- The hold is `HeldByDragArea`, one stateless holder of
   `InteractionDisabled` (see `hold-back-what-others-write`), counted once
   per node however many areas claim it. The claims live in the grips; an
   area claiming a control puts the hold on (a control held already is

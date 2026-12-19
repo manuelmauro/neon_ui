@@ -49,7 +49,7 @@ pub mod anim;
 pub mod children;
 pub mod color;
 pub mod focus;
-mod grip;
+pub mod grip;
 pub mod headless;
 mod hold;
 pub mod interaction;
