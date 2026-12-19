@@ -11,8 +11,8 @@ use bevy::{
 use super::PartsMoved;
 use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
-    hold,
     grip::{End, Finger, Fingers, FingersDown, Grip, Lift, Off, Taken, path, taken_around},
+    hold,
     overscroll::{Edge, Overscroll},
     scroll::{DRAG_SLOP, ScrollDrag, claim, claim_all_inside},
 };

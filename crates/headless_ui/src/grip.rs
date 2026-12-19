@@ -324,23 +324,23 @@ impl Fingers<'_, '_> {
         releases.chain(ends).collect()
     }
 
-    /// The fingers off this frame, for `grip`'s drag: every one of
-    /// `lifts`, lifted (one not on the drag leaves it as it was); and
-    /// those on it picking no longer has down, cancelled.
+    /// The fingers on `grip`'s drag off this frame: those of `lifts`,
+    /// lifted, and those picking no longer has down, cancelled. A lift of
+    /// a finger not on the drag isn't the drag's, so an area no lift
+    /// concerns is left unwritten.
     pub fn off(&self, grip: &Grip, lifts: &[Finger]) -> Vec<Lift> {
-        let lifted = lifts.iter().map(|&finger| Lift {
-            finger,
-            end: End::Lifted,
-        });
-        let gone = grip
-            .fingers()
-            .into_iter()
-            .filter(|&finger| !lifts.contains(&finger) && !self.down.down(finger))
-            .map(|finger| Lift {
-                finger,
-                end: End::Cancelled,
-            });
-        lifted.chain(gone).collect()
+        let mut off = Vec::new();
+        for finger in grip.fingers() {
+            let end = if lifts.contains(&finger) {
+                End::Lifted
+            } else if !self.down.down(finger) {
+                End::Cancelled
+            } else {
+                continue;
+            };
+            off.push(Lift { finger, end });
+        }
+        off
     }
 }
 
