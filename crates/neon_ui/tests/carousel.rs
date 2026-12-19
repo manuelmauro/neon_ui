@@ -488,7 +488,9 @@ fn a_page_taken_back_early_never_takes_the_focus() {
 }
 
 /// Spawned on a page, a carousel rests there: nothing slides in. A page
-/// built again is in its place as it comes, never a frame out of it.
+/// built again is in its place as it comes, never a frame out of it, and
+/// off the keys; its shield comes with the frame's `Structure`, before
+/// the page is laid out, so before any pointer can reach it.
 #[test]
 fn pages_are_in_place_as_they_come() {
     let mut app = app();
@@ -506,6 +508,10 @@ fn pages_are_in_place_as_they_come() {
     world.spawn((Button, Node::default(), TabIndex(0), ChildOf(built)));
     world.flush();
     assert_eq!(placed(&mut app, carousel, 1), (-1.0, false));
+    let on_it = button(&mut app, carousel, 1);
+    assert_ne!(app.world().get::<TabIndex>(on_it), Some(&TabIndex(0)));
+    app.update();
+    assert_eq!(shields(&mut app, carousel, 1), 1);
     assert!(!takes_input(&mut app, carousel, 1));
     let group = app.world().get::<TabGroup>(built).unwrap();
     assert_eq!((group.order, group.modal), (4, false), "its own");

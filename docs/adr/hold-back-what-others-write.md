@@ -345,7 +345,11 @@ How each is kept to its rule:
   the keys is let go, in `PostUpdate` after the pages are placed and in
   `PreUpdate` before keys are sent, as the fade lets go of focus under
   it. Pointer input is left to the carousel's own shields, entities it
-  spawns and owns, which follow the committed page at once.
+  spawns and owns, which follow the committed page at once. A page is
+  given its shield in `Structure`, before it is laid out and so before a
+  pointer can reach it, not as it comes: a page copied whole is copied
+  before its children, and a shield given it as it landed would be a
+  second once its own was copied.
 - **A copy** of a node is held by the mark if the node is marked, and by
   the kit's holders as their rules find it, as a node spawned there is:
   a copy on a page off the keys is held as it lands there, and one with
