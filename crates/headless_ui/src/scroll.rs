@@ -4454,12 +4454,15 @@ mod tests {
         }
 
         /// A carousel on a 2× display, 800 px wide, is 400 dp: let go
-        /// 220 dp on, past half a page, it commits to the next.
+        /// with its pan past half a page, it commits to the next. The pan
+        /// starts as the swipe takes the drag, at the slop: a finger 240
+        /// dp on has panned it about 232 dp.
         ///
         /// Wrong-answer: its width in pixels, not dp (or divided by the
         /// display's scale, or with it added).
-        /// Ruled-out-by: page 1, not page 0, as 220 dp is past half of
-        /// 400 but short of half of 800, 1600 or 800.5.
+        /// Ruled-out-by: page 1, not page 0, as a pan of about 232 dp is
+        /// past half of 400, with some 30 dp to spare, but short of half
+        /// of 800, 1600 or 800.5.
         #[test]
         fn a_carousel_commits_in_dp_at_any_display_scale() {
             let mut app = app();
@@ -4467,7 +4470,7 @@ mod tests {
             let mut node = app.world_mut().get_mut::<ComputedNode>(carousel).unwrap();
             node.size = Vec2::new(800.0, 600.0);
             node.inverse_scale_factor = 0.5;
-            slow_swipe(&mut app, first, -220.0);
+            slow_swipe(&mut app, first, -240.0);
             assert_eq!(page(&app, carousel), 1);
         }
     }
