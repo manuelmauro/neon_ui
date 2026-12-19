@@ -76,8 +76,8 @@ and after a change, on one machine. They stay out of `just ci`.
   whether the kit got slower, not whether a game holds its frame rate.
 - Numbers from a desktop are for comparing changes. Frame-rate targets
   need a run on a mid-range phone, which nothing here automates.
-- GPU times are missing on Metal and the web, where Bevy's render
-  diagnostics record only the CPU's side. There they need the platform's
+- The showcase's times don't tell the GPU's share apart. Bevy records it
+  only on Vulkan and DX12, so on Metal and the web it needs the platform's
   own profiler.
 - The time from a touch to the screen lighting up is not measured: it
   includes the touch panel, the compositor and the display, and needs a

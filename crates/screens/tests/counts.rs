@@ -15,6 +15,7 @@ use headless_ui::{
     anim::{AfterFade, FadeOut},
     headless::{Choice, Dropdown},
     interaction::VisualState,
+    overscroll::EdgeGlow,
     paint::InkIcon,
     safe_area::SafeAreaRoot,
     scroll::Scroll,
@@ -444,7 +445,8 @@ fn roots(app: &mut App) -> usize {
 }
 
 /// Pulls the gallery past its top and lets go, its edge still lit, and
-/// opens its dropdown. The glow and the popup are roots of their own.
+/// opens its dropdown. The popup is a root of its own, and the glow is in
+/// the scroll.
 fn light_the_edge_and_open_the_dropdown(app: &mut App) {
     let dropdown = one::<Dropdown>(app);
     let scroll = one::<Scroll>(app);
@@ -461,7 +463,10 @@ fn light_the_edge_and_open_the_dropdown(app: &mut App) {
     app.update();
     app.world_mut().get_mut::<Dropdown>(dropdown).unwrap().open = true;
     frames(app, 2);
-    assert_eq!(roots(app), 3, "the screen, the glow and the popup");
+    assert_eq!(roots(app), 2, "the screen and the popup");
+    let glow = one::<EdgeGlow>(app);
+    let lit_in = app.world().get::<ChildOf>(glow).map(ChildOf::parent);
+    assert_eq!(lit_in, Some(scroll), "the glow");
 }
 
 /// A screen despawned takes everything it spawned with it, its images and

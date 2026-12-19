@@ -162,14 +162,23 @@ fit:
   else writes the outline before layout does. It is a phase of its own,
   so that the hold, too, is in exactly one.
 - **`place_popups`, `scroll_into_view` and `glow_edges` in `Structure`.**
-  They read the last frame's layout and write layout inputs before this
-  frame's. A popup still shows first in the same frame as before, laid
-  out where it goes and scrolled to its option (the popup's trace, which
-  the old placement passes too). A row an arrow key moves to is scrolled
-  into view in the key's frame, and a glow is laid out in the frame it is
-  lit, each a frame sooner than before; tests pin both. Since something
-  (a fling) may scroll the popup between the layout it measures and its
-  own write, the scroll measures the row moved by that.
+  The first two read the last frame's layout and write layout inputs
+  before this frame's. A popup still shows first in the same frame as
+  before, laid out where it goes and scrolled to its option (the popup's
+  trace, which the old placement passes too). A row an arrow key moves to
+  is scrolled into view in the key's frame, a frame sooner than before; a
+  test pins it. Since something (a fling) may scroll the popup between
+  the layout it measures and its own write, the scroll measures the row
+  moved by that. `glow_edges` makes and takes away each area's glows,
+  children laid out along its edges, and paints them in the
+  `OverscrollGlow` a kit lights in `Looks`. In `Looks` too, nothing
+  would order it after that, and a glow lit in a palette's first frame
+  was painted in the default colour; in `Structure` a glow is laid out,
+  in its kit's colour, in the frame it is lit (pinned by
+  `a_pulled_edge_glows_laid_out_in_that_frame`). A colour a game sets
+  after `Looks` shines in that frame too, which pins `Structure` over
+  `Looks` whatever order the executor picks
+  (`a_glow_shines_in_a_colour_set_after_the_looks`).
 
 The names changed too. `State` became `VisualStates`, which no Bevy name
 meets under a glob import (Bevy's `State<S>` does). `Focus` became
@@ -219,9 +228,11 @@ not part of a frame and are in no phase.
   everything in the phase before it still does, which can add a sync
   point. Sync points are where Bevy applies commands. The per-frame counts
   in `screens` show no new work.
-- One PR on another stack adds a system and a set, and files into a
-  phase when the stacks meet: #35's `OverscrollSystems` (its glow, in
-  `Update` after the flings, goes into `Looks`, and the set is deleted).
+- One PR on another stack added a system and a set, and filed into a
+  phase when the stacks met: #35 made the glows children of their area,
+  run in `Update` in an `OverscrollSystems` set after the flings. The set
+  is deleted, and the glow is in `Structure`, after `Looks` lights its
+  colour (see above).
 - Bevy's `menu_on_lose_focus` and `update_tablist_derived_state` read
   the focus in `PostUpdate` and are in no public set, so nothing orders
   the release of focus in `FocusRings` against them: a menu or tab list
