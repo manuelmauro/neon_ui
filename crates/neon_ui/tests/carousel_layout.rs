@@ -334,6 +334,177 @@ fn a_page_built_again_while_it_slides_out_is_shielded_at_once() {
     assert_eq!(reached[..1], [shield], "not {content}: {reached:?}");
 }
 
+/// What is done to a page sliding out (page 0), or one off the carousel
+/// (page 2), to leave a node that is no page of the carousel.
+#[derive(Clone, Copy, Debug)]
+enum NoPage {
+    /// The page moved beside the carousel.
+    Moved(usize),
+    /// The page left in the carousel, no longer a [`CarouselPage`].
+    Unmarked(usize),
+    /// The page copied whole beside the carousel, all but its
+    /// `CarouselPage` (Bevy's linked cloning).
+    CopiedUnmarked(usize),
+    /// What is on page 0, its shield with it, moved onto a node beside
+    /// the carousel.
+    ChildrenMoved,
+}
+
+/// The node on `page` that isn't its shield.
+fn content_of(world: &World, page: Entity) -> Entity {
+    world
+        .get::<Children>(page)
+        .unwrap()
+        .iter()
+        .find(|&kid| !world.entity(kid).contains::<CarouselShield>())
+        .unwrap()
+}
+
+/// A node that is no page of the carousel, though it was one or was
+/// copied from one, shows and takes taps as any node does: a press on
+/// what is on it reaches that, not a shield left over it. It is laid out
+/// as the game set it, with nothing the carousel wrote to the page left
+/// on it (hidden, moved along the row, in the carousel's one cell). A
+/// page that loses its `CarouselPage` loses its shield, despawned.
+///
+/// Wrong answers: a shield taken off a node only as it loses its
+/// `CarouselPage`, left shown over a copy that never had one or a node
+/// it was moved onto (ruled out by the copy and the children moved); a
+/// page given back its taps but not what the carousel wrote to it, so
+/// that one off the carousel when it leaves stays hidden and moved off
+/// past the window (ruled out by page 2, moved, unmarked and copied),
+/// or left in the carousel's one cell, over the pages (ruled out by a
+/// page unmarked laid out below them); a shield only hidden as its page loses the marker (ruled out by the
+/// shield gone). The control: the same press on page 0, a page, lands
+/// on its shield.
+#[test]
+fn a_node_no_longer_a_page_shows_and_takes_taps() {
+    use NoPage::*;
+    for no_page in [
+        Moved(0),
+        Moved(2),
+        Unmarked(0),
+        Unmarked(2),
+        CopiedUnmarked(0),
+        CopiedUnmarked(2),
+        ChildrenMoved,
+    ] {
+        let mut app = app();
+        let (carousel, pages) = carousel(&mut app);
+        toward_page_1(&mut app, carousel);
+        for page in pages {
+            let content = content_of(app.world(), page);
+            app.world_mut().get_mut::<Node>(content).unwrap().width = percent(100);
+        }
+        let shields = pages.map(|page| shield(&app, page));
+        assert_eq!(press_on(&mut app, pages, 0)[..1], [shields[0]], "a page");
+        let root = app.world().get::<ChildOf>(carousel).unwrap().parent();
+        let column = Node {
+            width: px(300),
+            flex_direction: FlexDirection::Column,
+            ..default()
+        };
+        let world = app.world_mut();
+        let elsewhere = world.spawn((column, ChildOf(root))).id();
+        let content = match no_page {
+            Moved(index) => {
+                world.entity_mut(pages[index]).insert(ChildOf(elsewhere));
+                content_of(world, pages[index])
+            }
+            Unmarked(index) => {
+                world.entity_mut(pages[index]).remove::<CarouselPage>();
+                content_of(world, pages[index])
+            }
+            CopiedUnmarked(index) => {
+                let copy = world
+                    .entity_mut(pages[index])
+                    .clone_and_spawn_with_opt_out(|builder| {
+                        builder.linked_cloning(true).deny::<CarouselPage>();
+                    });
+                world.entity_mut(copy).insert(ChildOf(elsewhere));
+                content_of(world, copy)
+            }
+            ChildrenMoved => {
+                let content = content_of(world, pages[0]);
+                for kid in [content, shields[0]] {
+                    world.entity_mut(kid).insert(ChildOf(elsewhere));
+                }
+                content
+            }
+        };
+        app.update();
+        let window = Rect::new(0.0, 0.0, 400.0, 300.0);
+        let shown = rect(&app, content).intersect(window);
+        assert!(!shown.is_empty(), "{no_page:?}: in the window");
+        let reached = press_at(&mut app, shown.center());
+        assert_eq!(reached[..1], [content], "{no_page:?}");
+        let keys = app.world().get::<TabIndex>(content);
+        assert_eq!(keys, Some(&TabIndex(0)), "{no_page:?}: on the keys");
+        if let Unmarked(index) = no_page {
+            let gone = app.world().get_entity(shields[index]).is_err();
+            assert!(gone, "{no_page:?}: its shield despawned");
+            // Out of the pages' one cell: in the row below them.
+            let below = rect(&app, pages[1]).max.y;
+            assert_eq!(rect(&app, content).min.y, below, "{no_page:?}");
+        }
+    }
+}
+
+/// A page taken out of its carousel keeps its shield, hidden, and put
+/// back while it slides out has that one shown again: the same shield,
+/// and only one.
+///
+/// Wrong answer: a shield despawned as its page leaves the carousel,
+/// and a new one made in `Structure` once it is back, so that a page
+/// put back after `Structure` is unshielded for a frame. Ruled out by
+/// the shield's entity, and the one shield over the page.
+#[test]
+fn a_page_put_back_in_its_carousel_keeps_its_shield() {
+    let mut app = app();
+    let (carousel, pages) = carousel(&mut app);
+    toward_page_1(&mut app, carousel);
+    let shield = shield(&app, pages[0]);
+    let root = app.world().get::<ChildOf>(carousel).unwrap().parent();
+    app.world_mut().entity_mut(pages[0]).insert(ChildOf(root));
+    app.update();
+    let visibility = |app: &App| *app.world().get::<Visibility>(shield).unwrap();
+    assert_eq!(visibility(&app), Visibility::Hidden, "out: hidden");
+    app.world_mut()
+        .entity_mut(pages[0])
+        .insert(ChildOf(carousel));
+    app.update();
+    let world = app.world();
+    let over = world.get::<Children>(pages[0]).unwrap().iter();
+    let over: Vec<_> = over
+        .filter(|&kid| world.entity(kid).contains::<CarouselShield>())
+        .collect();
+    assert_eq!(over, [shield], "the one it had");
+    assert_eq!(visibility(&app), Visibility::Inherited, "back: shown");
+}
+
+/// A page's shield moved onto another page, which has one of its own, is
+/// despawned: every shield is over exactly one page, and that page's
+/// only one, so the committed page, given a second, still takes taps.
+///
+/// Wrong answer: a page's first shield placed and the others left as
+/// they were, shown over the committed page. Ruled out by the press on
+/// it, and its one shield.
+#[test]
+fn a_shield_moved_onto_another_page_is_despawned() {
+    let mut app = app();
+    let (carousel, pages) = carousel(&mut app);
+    toward_page_1(&mut app, carousel);
+    let content = content_of(app.world(), pages[1]);
+    app.world_mut().get_mut::<Node>(content).unwrap().width = percent(100);
+    let own = shield(&app, pages[1]);
+    let moved = shield(&app, pages[0]);
+    app.world_mut().entity_mut(moved).insert(ChildOf(pages[1]));
+    app.update();
+    assert!(app.world().get_entity(moved).is_err(), "despawned");
+    assert_eq!(shield(&app, pages[1]), own);
+    assert_eq!(press_on(&mut app, pages, 1)[..1], [content]);
+}
+
 /// Where Bevy's UI picking takes only nodes marked [`Pickable`] (and
 /// cameras marked [`UiPickingCamera`]), a page sliding out is shielded
 /// all the same: a press on it lands on its shield, not on the page the
