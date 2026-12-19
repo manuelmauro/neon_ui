@@ -2134,6 +2134,89 @@ mod tests {
         assert_eq!(edges.pulled(Edge::Bottom), 0.0, "a fling pulls nothing");
     }
 
+    /// A fling lights the edge it runs into in the frame it does, and its
+    /// glow shows that frame, as lit as the edge.
+    ///
+    /// Wrong answer: drawing the glows before the fling has moved on, a
+    /// frame late.
+    #[test]
+    fn a_fling_lights_its_edge_in_the_frame_it_hits() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        paced(&mut app);
+        for _ in 0..6 {
+            drag(&mut app, button, -20.0);
+        }
+        end_drag_on(&mut app, button);
+        for _ in 0..120 {
+            app.update();
+            if fling_speed(&app, scroll) == 0.0 {
+                break;
+            }
+        }
+        let lit = app.world().get::<Overscroll>(scroll).unwrap();
+        let lit = lit.glow(Edge::Bottom);
+        assert!(lit > 0.0, "the fling hit the bottom");
+        let world = app.world_mut();
+        let mut glows = world.query::<(&crate::overscroll::EdgeGlow, &BackgroundGradient)>();
+        let lights: Vec<_> = glows
+            .iter(world)
+            .map(|(glow, fill)| {
+                let Gradient::Radial(light) = &fill.0[0] else {
+                    panic!("a radial light")
+                };
+                (glow.edge(), light.stops[0].color.alpha())
+            })
+            .collect();
+        assert_eq!(lights, [(Edge::Bottom, 0.9 * lit)]);
+    }
+
+    /// A fling that runs into an edge lights it as its speed says, at any
+    /// frame rate: the frame it hits draws the edge as lit as
+    /// [`Overscroll::absorb`] makes it, slow flings and long frames too.
+    ///
+    /// Wrong answer: fading the light in the frame it is struck, before it
+    /// is drawn, so that a fling slower than about 100 dp a second at 60
+    /// frames a second (200 at 30) draws no glow at all, and a faster one
+    /// peaks dimmer the longer the frame.
+    #[test]
+    fn a_fling_lights_its_edge_as_its_speed_says() {
+        for (fps, speed) in [(60.0, 80.0), (30.0, 150.0), (60.0, 2000.0)] {
+            let mut app = app();
+            let (scroll, _) = scroll(&mut app);
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs_f64(1.0 / fps),
+            ));
+            app.update();
+            // At its end, flinging on toward it.
+            app.world_mut().get_mut::<ScrollPosition>(scroll).unwrap().y = 200.0;
+            app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().fling = speed;
+            app.update();
+            let (_, hit_at) = fling_step(speed, 1.0 / fps as f32);
+            // As if pulled that far.
+            let lit = crate::overscroll::lit(hit_at * crate::overscroll::ABSORB_SECONDS);
+            assert!(lit > 0.0);
+            let edges = app.world().get::<Overscroll>(scroll).unwrap();
+            assert_eq!(edges.glow(Edge::Bottom), lit, "{speed} dp/s at {fps} fps");
+            let world = app.world_mut();
+            let mut glows = world.query::<(&crate::overscroll::EdgeGlow, &BackgroundGradient)>();
+            let lights: Vec<_> = glows
+                .iter(world)
+                .map(|(glow, fill)| {
+                    let Gradient::Radial(light) = &fill.0[0] else {
+                        panic!("a radial light")
+                    };
+                    (glow.edge(), light.stops[0].color.alpha())
+                })
+                .collect();
+            assert_eq!(
+                lights,
+                [(Edge::Bottom, 0.9 * lit)],
+                "{speed} dp/s at {fps} fps"
+            );
+        }
+    }
+
     /// A finger that stops before it lifts doesn't fling.
     #[test]
     fn a_scroll_let_go_still_stays() {
