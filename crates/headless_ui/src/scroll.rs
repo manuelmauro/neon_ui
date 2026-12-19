@@ -4314,7 +4314,9 @@ mod tests {
         /// A control given `ActivateOnPress` in a swipe area (no list
         /// around it) activates on a tap instead, as in a list: a swipe
         /// that starts on it activates nothing, and a tap on it activates
-        /// it once, as the finger lifts.
+        /// it once, as the finger lifts, a touch that lands and lifts in
+        /// one frame too. A bare `Button`, as a game makes one: the kit
+        /// gives it the tap control's `TapToActivate`.
         ///
         /// Wrong-answer: only a list turns these into tap controls, so the
         /// control fires as the swipe's finger lands on it.
@@ -4323,6 +4325,10 @@ mod tests {
         /// Wrong-answer: a swipe area holds such a control off as the
         /// finger lands, so it never activates.
         /// Ruled-out-by: the tap beside it activating it once, on lift.
+        /// Wrong-answer: the control loses `ActivateOnPress` and gains
+        /// nothing, so a tap picking misses (see `activate_missed_taps`)
+        /// does nothing.
+        /// Ruled-out-by: the quick tap activating it once more.
         #[test]
         fn a_control_on_press_in_a_swipe_area_activates_on_a_tap() {
             let mut app = app();
@@ -4330,7 +4336,7 @@ mod tests {
                 PageSwipe
                 Pager { pages: 3 }
                 Node
-                Children [ @plain_button("ANSWER") ActivateOnPress ]
+                Children [ Button ActivateOnPress ]
             });
             app.update();
             app.update();
@@ -4353,17 +4359,25 @@ mod tests {
             fingers.frame(&mut app, &[(f1, Down(answer))]);
             fingers.frame(&mut app, &[(f1, Up)]);
             assert_eq!(activated(&app), 1, "a tap, as it lifts");
+            let touch = PointerId::Touch(7);
+            let mut touches = Fingers::new(&mut app, &[touch]);
+            touches.frame(&mut app, &[(touch, Down(answer)), (touch, Up)]);
+            assert_eq!(activated(&app), 2, "a quick tap");
         }
 
         /// The same in a carousel, whose pages hold its controls: a swipe
         /// that starts on one given `ActivateOnPress` pans the carousel
-        /// and activates nothing.
+        /// and activates nothing, and a quick tap on it activates it.
         ///
         /// Wrong-answer: only a control right inside the swipe area is
         /// turned, not one a page further down.
         /// Ruled-out-by: no activation as the finger lands on the first
         /// page's button, a carousel page below the area, nor as the pan
         /// goes on.
+        /// Wrong-answer: the control loses `ActivateOnPress` and gains
+        /// nothing.
+        /// Ruled-out-by: a touch landing and lifting on it in one frame
+        /// activating it once.
         #[test]
         fn a_control_on_press_in_a_carousel_activates_on_a_tap() {
             use crate::headless::Carousel;
@@ -4382,6 +4396,10 @@ mod tests {
             assert!(pan > 0.1, "the carousel pans");
             fingers.frame(&mut app, &[(f1, Up)]);
             assert_eq!(activated(&app), 0, "the swipe activates nothing");
+            let touch = PointerId::Touch(7);
+            let mut touches = Fingers::new(&mut app, &[touch]);
+            touches.frame(&mut app, &[(touch, Down(first)), (touch, Up)]);
+            assert_eq!(activated(&app), 1, "a quick tap");
         }
     }
 }
