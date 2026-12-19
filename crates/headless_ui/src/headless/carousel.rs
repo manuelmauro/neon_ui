@@ -2,14 +2,18 @@
 
 use bevy::{
     camera::visibility::VisibilitySystems,
-    input_focus::{FocusCause, InputFocus, tab_navigation::TabGroup},
+    ecs::relationship::Relationship,
+    input_focus::{FocusCause, InputFocus, InputFocusSystems},
     picking::Pickable,
     prelude::*,
     ui::UiSystems,
+    ui_widgets::MenuFocusSystem,
 };
 
 use super::pager::{FLICK_VELOCITY, PageSwipe, Pager, pager_of};
+use crate::hold::{self, Holding, HoldsKeys, Keys};
 use crate::overscroll::{Edge, Overscroll};
+use crate::popup::{PopupOf, UiTree, below_in, up_in};
 
 /// How quickly a carousel's pan settles on a page, per second: a
 /// critically damped spring. Let go still, the pan is 95% of the way there
@@ -58,8 +62,12 @@ const STILL_PAGES: f32 = 5e-2;
 ///   as far off as the pan is from it: nothing is laid out again as it
 ///   pans. A page fully off it is hidden; one sliding in or out, other
 ///   than the committed page, is shielded from taps (a drag on it still
-///   pans) and out of the tab order. The game spawns the pages, all at
-///   once or only those near the pan, and may rebuild them at any time.
+///   pans). Only the page with the focus is on the keys, the others out
+///   of the tab order and off the arrows, whatever tab groups are on them
+///   or in them: the committed page once the pan is half way to it, and
+///   until then the page it is leaving. The game spawns the pages,
+///   all at once or only those near the pan, and may rebuild them at any
+///   time.
 ///   Clip the carousel (`overflow: Overflow::clip_x()`) if pages should
 ///   not show past its sides.
 /// - **The finger**: a [`PageSwipe`] on the carousel, or on an ancestor to
@@ -78,11 +86,13 @@ const STILL_PAGES: f32 = 5e-2;
 ///   key, Back. The pan springs there as after a swipe; as a pager set
 ///   from code, it triggers nothing. [`PagerStep`](super::PagerStep)
 ///   buttons inside it turn it, and trigger `PageChanged`.
-/// - **Focus**: a [`CarouselFocus`] on a page takes the focus once that
-///   page is committed and the pan is half way to it (more than half of
-///   it on show), and as it is spawned on the committed page. Until then
-///   the focus stays where it was. A commit to a page without one takes
-///   the focus off a page going away, as the pan passes half way.
+/// - **Focus**: the focus and the keys go with a page committed once the
+///   pan is half way to it (more than half of it on show). A
+///   [`CarouselFocus`] on it takes the focus then, and as it is spawned
+///   on a page with the keys. Until then the focus stays where it was.
+///   Focus on a page off the keys is let go: as the page hands the keys
+///   on, and however the focus comes there (Bevy's `AutoFocus`, the
+///   game), a carousel nested on the page included.
 /// - **Reduced motion**: with [`ReducedMotion`] on, nothing follows the
 ///   finger and the pages cut, and a swipe commits as a pager's does
 ///   (far enough, see [`SwipeThreshold`](super::SwipeThreshold), or
@@ -118,8 +128,8 @@ pub struct Carousel {
     /// Where the pan was when the finger took it, plus the drag that took
     /// it there: the pan is this, less the drag (before the edges resist).
     grabbed: Option<f32>,
-    /// The committed page the focus last went with, for the focus to
-    /// follow the next once the pan is half way to it.
+    /// The committed page the focus and the keys last went with, for
+    /// them to follow the next once the pan is half way to it.
     committed: Option<usize>,
 }
 
@@ -271,15 +281,33 @@ pub(super) fn release_target(pan: f32, dx: f32, vx: f32, page: usize, last: usiz
 /// A page of a [`Carousel`], its child: which page it is, counted from 0.
 /// The carousel places it, shows or hides it, and shields it; leave its
 /// `UiTransform`'s translation and its `Visibility` to the carousel.
+///
+/// While the page is off the keys (any page but the committed one, once
+/// the pan is half way to it, and until then the page it is leaving),
+/// the carousel holds the [`TabIndex`] and the
+/// [`AutoDirectionalNavigation`] off each node on it, the page included,
+/// whenever it comes there, so that neither Tab nor the arrows reach it;
+/// tab groups it leaves alone. On it is under it as the kit has it: the
+/// popups of its nodes ([`PopupOf`]) are on it too. One put on such a node meanwhile is recorded and taken off again as it is
+/// put there, and the latest is the node's once the page is on the keys,
+/// or the node leaves the page (or the page its carousel). One taken off
+/// meanwhile can't be seen, as the node has none, so the one from before
+/// comes back. A [`FadeOut`](crate::anim::FadeOut) over the node holds
+/// them off too, and the node has them back once neither does. Focus on
+/// such a node is let go.
+///
+/// [`TabIndex`]: bevy::input_focus::tab_navigation::TabIndex
+/// [`AutoDirectionalNavigation`]: bevy::ui::auto_directional_navigation::AutoDirectionalNavigation
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 #[require(Node)]
 pub struct CarouselPage(pub usize);
 
 /// What takes the focus on a page of a [`Carousel`]: as it is spawned, if
-/// its page is committed (as [`AutoFocus`](bevy::input_focus::AutoFocus)
+/// its page has the keys (as [`AutoFocus`](bevy::input_focus::AutoFocus)
 /// does), and whenever its page is committed, once the pan is half way to
-/// it.
+/// it, where the page takes the keys. On a carousel nested on a page, it
+/// goes with every page it is on.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct CarouselFocus;
@@ -303,17 +331,43 @@ pub struct CarouselShield;
 #[reflect(Resource, Clone, Default)]
 pub struct ReducedMotion(pub bool);
 
-/// The carousels' systems: in `Update`, the pan moves, and the focus goes
-/// to a page just committed. What follows a pan runs after; what sets a
+/// The carousels' systems: in `Update`, the pan moves, and the focus and
+/// the keys go to a page just committed. What follows a pan runs after; what sets a
 /// carousel's page from code, to move this frame, before.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CarouselSystems;
 
-/// A page out of the tab order, with the tab group it had.
+/// A page off the keys: everything on it is ([`OffTheKeys`]).
 #[derive(Component, Clone, Copy, Debug)]
-struct Parked(Option<TabGroup>);
+struct Parked;
+
+/// A node on a page off the keys, of any carousel: the carousel holds
+/// its keys off it ([`Keys`], by the rule of [`crate::hold`]), so that
+/// neither Tab nor the arrows reach it, until it is on no such page. Tab
+/// groups are left alone: Bevy tabs through every group that isn't
+/// modal, wherever it is, so a group can't take what is in it out of the
+/// order.
+#[derive(Component, Debug)]
+struct OffTheKeys(Keys);
+
+impl Holding for OffTheKeys {
+    fn seize(node: &mut EntityWorldMut) -> Self {
+        OffTheKeys(Keys::seize(node))
+    }
+
+    fn put_back(self, node: &mut EntityWorldMut) {
+        self.0.put_back(node);
+    }
+}
+
+impl HoldsKeys for OffTheKeys {
+    fn keys(&mut self) -> &mut Keys {
+        &mut self.0
+    }
+}
 
 pub(super) fn plugin(app: &mut App) {
+    hold::keys_off::<OffTheKeys>(app);
     app.register_type::<Carousel>()
         .register_type::<CarouselPage>()
         .register_type::<CarouselFocus>()
@@ -323,6 +377,19 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(lay_out_carousel)
         .add_observer(rest_on_page)
         .add_observer(place_new_page)
+        .add_observer(place_moved_page)
+        .add_observer(place_orphaned_page)
+        .add_observer(unmark_page)
+        .add_observer(park)
+        .add_observer(unpark)
+        .add_observer(adopt_moved::<ChildOf>)
+        .add_observer(adopt_moved::<PopupOf>)
+        .add_observer(release_orphan)
+        .add_observer(release_disowned)
+        .add_systems(
+            PreUpdate,
+            let_go_of_parked_focus.before(InputFocusSystems::Dispatch),
+        )
         .add_systems(
             Update,
             (move_carousels, focus_committed)
@@ -331,9 +398,15 @@ pub(super) fn plugin(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            place_pages
-                .before(UiSystems::Layout)
-                .before(VisibilitySystems::VisibilityPropagate),
+            (
+                place_pages
+                    .before(UiSystems::Layout)
+                    .before(VisibilitySystems::VisibilityPropagate),
+                let_go_of_parked_focus
+                    .after(place_pages)
+                    .after(MenuFocusSystem)
+                    .before(InputFocusSystems::FocusChangeEvents),
+            ),
         );
 }
 
@@ -361,13 +434,135 @@ fn rest_on_page(add: On<Add<Carousel>>, mut carousels: Query<(&mut Carousel, &Pa
 /// A page in its place as it comes, so it never shows a frame out of it
 /// (pages spawned late in a frame, after the carousel placed its pages).
 fn place_new_page(add: On<Add<CarouselPage>>, mut commands: Commands) {
-    let page = add.entity;
+    place_now(add.entity, &mut commands);
+}
+
+/// A page moved into a carousel, or out of one, placed and parked or let
+/// go of at once, as one spawned there is.
+fn place_moved_page(
+    insert: On<Insert<ChildOf>>,
+    pages: Query<(), With<CarouselPage>>,
+    mut commands: Commands,
+) {
+    if pages.contains(insert.entity) {
+        place_now(insert.entity, &mut commands);
+    }
+}
+
+/// A page taken out of its carousel, to be a root, let go of at once.
+fn place_orphaned_page(
+    remove: On<Remove<ChildOf>>,
+    pages: Query<(), With<CarouselPage>>,
+    mut commands: Commands,
+) {
+    if pages.contains(remove.entity) {
+        place_now(remove.entity, &mut commands);
+    }
+}
+
+/// Places the pages once the command queue reaches this, `page` with them.
+fn place_now(page: Entity, commands: &mut Commands) {
     commands.queue(move |world: &mut World| {
         // Gone already, or not yet in a carousel: placed with the others.
         if world.get_entity(page).is_ok() {
             world.run_system_cached(place_pages).ok();
         }
     });
+}
+
+/// A node no longer a page is no page off the keys.
+fn unmark_page(remove: On<Remove<CarouselPage>>, mut commands: Commands) {
+    commands.entity(remove.entity).try_remove::<Parked>();
+}
+
+/// Takes what is on a page that hands the keys on off them.
+fn park(add: On<Add<Parked>>, mut commands: Commands) {
+    let page = add.entity;
+    commands.queue(move |world: &mut World| hold_where_parked(world, page));
+}
+
+/// Puts what is on a page given the keys back on them, but what is also
+/// on a page around it off the keys.
+fn unpark(remove: On<Remove<Parked>>, mut commands: Commands) {
+    let page = remove.entity;
+    commands.queue(move |world: &mut World| hold_where_parked(world, page));
+}
+
+/// Takes what is spawned or moved onto a page off the keys off them, as
+/// it comes there, as a child (`R` is [`ChildOf`]) or a popup
+/// ([`PopupOf`]), and puts what is moved off one back.
+fn adopt_moved<R: Relationship>(
+    insert: On<Insert<R>>,
+    tree: UiTree,
+    parked: Query<(), With<Parked>>,
+    held: Query<(), With<OffTheKeys>>,
+    mut commands: Commands,
+) {
+    let node = insert.entity;
+    if held.contains(node) || tree.up(node).any(|e| parked.contains(e)) {
+        commands.queue(move |world: &mut World| hold_where_parked(world, node));
+    }
+}
+
+/// Puts what is taken off a page off the keys back on them: a node made
+/// a root, or a popup no longer anyone's. Takes a popup that loses its
+/// parent, and so comes under its owner, off them if its owner is on such
+/// a page.
+fn release_orphan(
+    remove: On<Remove<ChildOf>>,
+    tree: UiTree,
+    owners: Query<&PopupOf>,
+    parked: Query<(), With<Parked>>,
+    held: Query<(), With<OffTheKeys>>,
+    mut commands: Commands,
+) {
+    let node = remove.entity;
+    let owned_on_parked = owners
+        .get(node)
+        .is_ok_and(|&PopupOf(owner)| tree.up(owner).any(|e| parked.contains(e)));
+    if held.contains(node) || owned_on_parked {
+        commands.queue(move |world: &mut World| hold_where_parked(world, node));
+    }
+}
+
+/// Puts a popup that is no longer anyone's back on the keys.
+fn release_disowned(
+    remove: On<Remove<PopupOf>>,
+    held: Query<(), With<OffTheKeys>>,
+    mut commands: Commands,
+) {
+    let node = remove.entity;
+    if held.contains(node) {
+        commands.queue(move |world: &mut World| hold_where_parked(world, node));
+    }
+}
+
+/// Holds the keys off `root` and everything under it where they are on a
+/// page off the keys, and lets go of them where they aren't. Under is as
+/// the kit has it ([`UiTree`]): a node's popups are on its page too.
+fn hold_where_parked(world: &mut World, root: Entity) {
+    if world.get_entity(root).is_err() {
+        return;
+    }
+    let above = up_in(world, root)
+        .skip(1)
+        .any(|e| world.get::<Parked>(e).is_some());
+    let mut todo = vec![(root, above)];
+    while let Some((entity, above)) = todo.pop() {
+        let Ok(mut node) = world.get_entity_mut(entity) else {
+            continue;
+        };
+        let on_parked = above || node.contains::<Parked>();
+        if on_parked {
+            hold::hold::<OffTheKeys>(&mut node);
+        } else {
+            hold::let_go::<OffTheKeys>(&mut node);
+        }
+        // A walk down meets a loop only from a node on it, and ends back
+        // at `root` (see `PopupOf`).
+        let under = below_in(world, entity).filter(|&e| e != root);
+        todo.extend(under.map(|e| (e, on_parked)).collect::<Vec<_>>());
+    }
 }
 
 /// The area whose swipes pan `carousel`: the carousel's own [`PageSwipe`],
@@ -441,85 +636,100 @@ fn move_carousels(
     }
 }
 
-/// The page `entity` is on, nearest first, and the carousel it is in.
-fn page_of(
+/// Each page `entity` is on, nearest first, with its index and the
+/// carousel it is in: through popups too ([`UiTree`]).
+fn pages_of<'a>(
     entity: Entity,
-    parents: &Query<&ChildOf>,
-    pages: &Query<&CarouselPage>,
-) -> Option<(Entity, usize, Entity)> {
-    std::iter::once(entity)
-        .chain(parents.iter_ancestors(entity))
-        .find_map(|e| {
-            let index = pages.get(e).ok()?.0;
-            let carousel = parents.get(e).ok()?.parent();
-            Some((e, index, carousel))
-        })
-}
-
-/// Whether every page `entity` is on is its carousel's committed page.
-fn on_committed_pages(
-    entity: Entity,
-    parents: &Query<&ChildOf>,
-    pages: &Query<&CarouselPage>,
-    pagers: &Query<&Pager>,
-) -> bool {
-    std::iter::once(entity)
-        .chain(parents.iter_ancestors(entity))
+    tree: &'a UiTree,
+    parents: &'a Query<&ChildOf>,
+    pages: &'a Query<&CarouselPage>,
+) -> impl Iterator<Item = (usize, Entity)> + 'a {
+    tree.up(entity)
         .filter_map(|e| Some((pages.get(e).ok()?.0, parents.get(e).ok()?.parent())))
-        .all(|(index, carousel)| pagers.get(carousel).is_ok_and(|pager| pager.page == index))
 }
 
-/// Gives the focus to the [`CarouselFocus`] of a page committed once the
-/// pan is half way to it, or takes it off a page going away; and to one
-/// spawned on a committed page.
+/// The page of `carousel` that has the keys and the focus: the
+/// committed page once the pan is half way to it, and until then the one
+/// before.
+fn keyed_page(carousel: &Carousel, pager: &Pager) -> usize {
+    carousel.committed.unwrap_or(pager.page)
+}
+
+/// Whether every page `entity` is on is its carousel's keyed page.
+fn on_keyed_pages(
+    entity: Entity,
+    tree: &UiTree,
+    parents: &Query<&ChildOf>,
+    pages: &Query<&CarouselPage>,
+    carousels: &Query<(Entity, &mut Carousel, &Pager)>,
+) -> bool {
+    pages_of(entity, tree, parents, pages).all(|(index, of)| {
+        carousels
+            .get(of)
+            .is_ok_and(|(_, carousel, pager)| keyed_page(carousel, pager) == index)
+    })
+}
+
+/// Hands the keys and the focus to a page committed once the pan is half
+/// way to it: the focus goes to the [`CarouselFocus`] on it, on keyed
+/// pages only, so that one on a carousel nested on the page is found
+/// too. One spawned on keyed pages takes the focus as it comes.
 fn focus_committed(
-    mut carousels: Query<(Entity, &mut Carousel)>,
-    (pagers, pages, parents): (Query<&Pager>, Query<&CarouselPage>, Query<&ChildOf>),
+    mut carousels: Query<(Entity, &mut Carousel, &Pager)>,
+    (pages, parents, tree): (Query<&CarouselPage>, Query<&ChildOf>, UiTree),
     targets: Query<Entity, With<CarouselFocus>>,
     added: Query<Entity, Added<CarouselFocus>>,
-    focus: Option<ResMut<InputFocus>>,
+    mut focus: Option<ResMut<InputFocus>>,
 ) {
-    let Some(mut focus) = focus else {
-        return;
-    };
-    for (entity, mut carousel) in &mut carousels {
-        let Ok(pager) = pagers.get(entity) else {
-            continue;
-        };
+    let mut handed = Vec::new();
+    for (entity, mut carousel, pager) in &mut carousels {
         if carousel.committed == Some(pager.page) {
             continue;
         }
         let first = carousel.committed.is_none();
-        // The focus goes with a page once it is the nearest the pan, more
-        // than half on show: not while it is still mostly off the
-        // carousel. Cut, or spawned, the pan is on it already.
+        // The keys and the focus go with a page once it is the nearest
+        // the pan, more than half on show: not while it is still mostly
+        // off the carousel. Cut, or spawned, the pan is on it already.
         if !first && (carousel.pan - pager.page as f32).abs() > 0.5 {
             continue;
         }
         carousel.committed = Some(pager.page);
-        if first {
-            // Spawned: its targets are new too, and focused below.
-            continue;
+        // Spawned: its targets are new too, and focused below.
+        if !first {
+            handed.push((pager.page, entity));
         }
+    }
+    let Some(focus) = focus.as_mut() else {
+        return;
+    };
+    for page in handed {
         let target = targets.iter().find(|&target| {
-            page_of(target, &parents, &pages)
-                .is_some_and(|(_, index, of)| of == entity && index == pager.page)
+            pages_of(target, &tree, &parents, &pages).any(|on| on == page)
+                && on_keyed_pages(target, &tree, &parents, &pages, &carousels)
         });
         if let Some(target) = target {
             focus.set(target, FocusCause::Auto);
-        } else if focus.get().is_some_and(|focused| {
-            page_of(focused, &parents, &pages)
-                .is_some_and(|(_, index, of)| of == entity && index != pager.page)
-        }) {
-            focus.clear();
         }
     }
     for target in &added {
-        if page_of(target, &parents, &pages).is_some()
-            && on_committed_pages(target, &parents, &pages, &pagers)
+        if pages_of(target, &tree, &parents, &pages).next().is_some()
+            && on_keyed_pages(target, &tree, &parents, &pages, &carousels)
         {
             focus.set(target, FocusCause::Auto);
         }
+    }
+}
+
+/// Lets go of the focus on a node off the keys, on a page that isn't
+/// committed: as its page stops being committed, and however it is put
+/// there (Bevy's `AutoFocus`, the game). In `PostUpdate`, after the pages
+/// are placed and before Bevy sends the frame's focus events, and in
+/// `PreUpdate`, before keys are sent to what has focus.
+fn let_go_of_parked_focus(focus: Option<ResMut<InputFocus>>, held: Query<(), With<OffTheKeys>>) {
+    if let Some(mut focus) = focus
+        && focus.get().is_some_and(|focused| held.contains(focused))
+    {
+        focus.clear();
     }
 }
 
@@ -530,7 +740,7 @@ struct Placement {
     offset: f32,
     /// Whether any of it is on show.
     shows: bool,
-    /// Whether it is the committed page: unshielded, in the tab order.
+    /// Whether it is the committed page: unshielded.
     on: bool,
 }
 
@@ -576,31 +786,36 @@ type Pages<'w, 's> = Query<
     (
         Entity,
         &'static CarouselPage,
-        &'static ChildOf,
+        Option<&'static ChildOf>,
         &'static mut Node,
         &'static mut UiTransform,
         &'static mut Visibility,
-        Option<&'static TabGroup>,
-        Option<&'static Parked>,
+        Has<Parked>,
         Option<&'static Children>,
     ),
 >;
 
 /// Places each page as far off as the pan is from it, hides it once off
-/// the carousel, and lets only the committed page take input.
+/// the carousel, shields all but the committed page from taps, and parks
+/// all but the page with the keys, off them.
 fn place_pages(
     carousels: Query<(&Carousel, &Pager)>,
     mut pages: Pages,
     mut shields: Query<&mut Visibility, (With<CarouselShield>, Without<CarouselPage>)>,
     mut commands: Commands,
 ) {
-    for (entity, page, parent, mut node, mut transform, mut visibility, tabs, parked, kids) in
-        &mut pages
+    for (entity, page, parent, mut node, mut transform, mut visibility, parked, kids) in &mut pages
     {
-        let Ok((carousel, pager)) = carousels.get(parent.parent()) else {
+        let Some(Ok((carousel, pager))) = parent.map(|parent| carousels.get(parent.parent()))
+        else {
+            // Taken from its carousel: on the keys as anything else.
+            if parked {
+                commands.entity(entity).remove::<Parked>();
+            }
             continue;
         };
         let placement = Placement::of(page.0, carousel.pan(), pager.page);
+        let keyed = page.0 == keyed_page(carousel, pager);
         // All in the carousel's one cell.
         let cell = GridPlacement::start(1);
         if node.grid_row != cell || node.grid_column != cell {
@@ -636,23 +851,12 @@ fn place_pages(
                 ));
             }
         }
-        // Out of the tab order: a modal tab group is tabbed through only
-        // from inside it.
-        match (placement.on, parked) {
-            (false, None) => {
-                commands
-                    .entity(entity)
-                    .insert((Parked(tabs.copied()), TabGroup::modal()));
+        if keyed == parked {
+            if parked {
+                commands.entity(entity).remove::<Parked>();
+            } else {
+                commands.entity(entity).insert(Parked);
             }
-            (true, Some(&Parked(tabs))) => {
-                let mut page = commands.entity(entity);
-                page.remove::<Parked>();
-                match tabs {
-                    Some(tabs) => page.insert(tabs),
-                    None => page.remove::<TabGroup>(),
-                };
-            }
-            _ => {}
         }
     }
 }

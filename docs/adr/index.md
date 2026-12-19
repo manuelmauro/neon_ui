@@ -6,6 +6,7 @@ okf_version: "0.2"
 
 ## Proposed
 
+* [Hold back what others write, one record per holder](hold-back-what-others-write-one-record-per-holder.md) - A whole component a widget overrides on nodes it does not own (the fade's Pickable, TabIndex and AutoDirectionalNavigation; a carousel's keys off pages without the focus) is held back through crate::hold: others' writes are recorded and the latest put back; a component held at a value has one holder, named by its type, and the keys any number, each with its own record. The carousel takes a page off the keys by holding each node's TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and the keys go with the focus.
 * [Measure performance in three layers](measure-performance-in-three-layers.md) - Pin per-frame work with counts in the tests, time and weigh frames headless in a benches crate, and measure real rendering with a scripted showcase run; only the counts can fail a check.
 * [Popups are roots under their owner](popups-are-roots-under-their-owner.md) - A popup layer stays a UI root of its own, tied to its owner by PopupOf, and what headless_ui applies to all under a node (a fade, a focus-within ring) follows PopupOf as it follows ChildOf.
 * [Kits share a headless core](shared-headless-core.md) - Split the repository into a workspace: headless_ui holds all behaviour that does not depend on a look, and neon_ui and pastel_ui are looks drawn over it.

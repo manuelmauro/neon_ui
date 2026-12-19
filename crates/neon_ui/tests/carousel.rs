@@ -3,7 +3,10 @@
 //! hand where layout would set it.
 
 use bevy::{
-    input_focus::{InputFocus, tab_navigation::TabGroup},
+    input_focus::{
+        InputFocus,
+        tab_navigation::{TabGroup, TabIndex},
+    },
     prelude::*,
     ui_widgets::{Activate, Button},
 };
@@ -62,7 +65,7 @@ fn carousel(app: &mut App, page: usize, pages: usize) -> Entity {
                 ChildOf(carousel),
             ))
             .id();
-        let mut button = world.spawn((Button, Node::default(), ChildOf(page)));
+        let mut button = world.spawn((Button, Node::default(), TabIndex(0), ChildOf(page)));
         if index < 2 {
             button.insert(CarouselFocus);
         }
@@ -153,13 +156,15 @@ fn placed(app: &mut App, carousel: Entity, index: usize) -> (f32, bool) {
     (offset, shows)
 }
 
-/// Whether page `index` takes input: in the tab order, unshielded.
+/// Whether page `index` takes input: its button in the tab order (with
+/// its tab index), the page unshielded.
 fn takes_input(app: &mut App, carousel: Entity, index: usize) -> bool {
     let entity = page_entity(app, carousel, index);
+    let tabbed = {
+        let button = button(app, carousel, index);
+        app.world().get::<TabIndex>(button) == Some(&TabIndex(0))
+    };
     let world = app.world_mut();
-    let tabbed = world
-        .get::<TabGroup>(entity)
-        .is_some_and(|group| !group.modal);
     let shield = world
         .query_filtered::<(&ChildOf, &Visibility), With<CarouselShield>>()
         .iter(world)
@@ -339,7 +344,9 @@ fn past_the_ends_it_resists_and_lights_the_edge() {
 
 /// Only the committed page takes input: the others are hidden off the
 /// carousel, and while they slide, shielded and out of the tab order;
-/// committed, a page has its tab group back.
+/// committed, a page's button is back in it once the pan is half way to
+/// it, where the focus goes too. The carousel leaves the pages' own tab
+/// groups alone.
 #[test]
 fn only_the_committed_page_takes_input() {
     let mut app = app();
@@ -352,7 +359,9 @@ fn only_the_committed_page_takes_input() {
     assert!(!takes_input(&mut app, carousel, 1), "but taking nothing");
     lift(&mut app, on);
     app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
-    frames(&mut app, 2);
+    while pan(&app, carousel) <= 0.5 {
+        app.update();
+    }
     assert!(takes_input(&mut app, carousel, 1));
     assert!(!takes_input(&mut app, carousel, 0));
     assert!(placed(&mut app, carousel, 0).1, "while it slides out");
@@ -440,12 +449,14 @@ fn pages_are_in_place_as_they_come() {
     let world = app.world_mut();
     world.entity_mut(old).despawn();
     let built = world
-        .spawn((CarouselPage(1), TabGroup::default(), ChildOf(carousel)))
+        .spawn((CarouselPage(1), TabGroup::new(4), ChildOf(carousel)))
         .id();
+    world.spawn((Button, Node::default(), TabIndex(0), ChildOf(built)));
     world.flush();
     assert_eq!(placed(&mut app, carousel, 1), (-1.0, false));
     assert!(!takes_input(&mut app, carousel, 1));
-    assert!(app.world().get::<TabGroup>(built).unwrap().modal);
+    let group = app.world().get::<TabGroup>(built).unwrap();
+    assert_eq!((group.order, group.modal), (4, false), "its own");
 }
 
 /// With motion reduced, nothing follows the finger; a short swipe commits

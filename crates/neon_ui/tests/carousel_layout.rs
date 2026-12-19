@@ -6,11 +6,24 @@ mod support;
 use std::fmt::Write;
 
 use bevy::{
-    input::touch::TouchPhase,
-    input_focus::tab_navigation::TabGroup,
+    ecs::system::RunSystemOnce,
+    input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+        touch::TouchPhase,
+    },
+    input_focus::{
+        FocusCause, InputFocus,
+        directional_navigation::DirectionalNavigationPlugin,
+        tab_navigation::{TabGroup, TabIndex, TabNavigationPlugin},
+    },
+    math::CompassOctant,
     picking::{Pickable, events::PointerPress},
     prelude::*,
-    ui::picking_backend::{UiPickingCamera, UiPickingSettings},
+    ui::{
+        auto_directional_navigation::{AutoDirectionalNavigation, AutoDirectionalNavigator},
+        picking_backend::{UiPickingCamera, UiPickingSettings},
+    },
 };
 use neon_ui::{
     NeonUiPlugin,
@@ -56,6 +69,7 @@ fn carousel(app: &mut App) -> (Entity, [Entity; 3]) {
                 height: px(height),
                 ..default()
             },
+            TabIndex(0),
             ChildOf(page),
         ));
         page
@@ -103,7 +117,9 @@ fn the_pages_lie_side_by_side_along_the_pan() {
 
 /// The carousel's tree, one entity a line, indented by depth: what it is,
 /// where layout put it, and what the carousel made of it (shown, taking
-/// taps, in the tab order). No entity ids, so it reads the same each run.
+/// taps, in the tab order: each page's content has a tab index, which the
+/// carousel holds off it while the page is off the keys). No entity ids,
+/// so it reads the same each run.
 fn tree(app: &App, carousel: Entity) -> String {
     support::tree(app, carousel, &|app, e| {
         let what = if let Some(pager) = e.get::<Pager>() {
@@ -132,18 +148,13 @@ fn tree(app: &App, carousel: Entity) -> String {
         } else if e.get::<Visibility>() == Some(&Visibility::Hidden) {
             notes.push("hidden".to_owned());
         }
-        if e.contains::<CarouselPage>() && e.get::<TabGroup>().is_some_and(|tabs| tabs.modal) {
-            notes.push("out of the tab order".to_owned());
+        if e.contains::<TabIndex>() {
+            notes.push("in the tab order".to_owned());
         }
         if e.contains::<CarouselFocus>() {
             notes.push("focus target".to_owned());
         }
-        if app
-            .world()
-            .resource::<bevy::input_focus::InputFocus>()
-            .get()
-            == Some(e.id())
-        {
+        if app.world().resource::<InputFocus>().get() == Some(e.id()) {
             notes.push("focused".to_owned());
         }
         Some(Line { what, notes })
@@ -151,7 +162,8 @@ fn tree(app: &App, carousel: Entity) -> String {
 }
 
 /// The carousel's tree at rest on its first page, and on its way to the
-/// second: where each page lies, which shows, and which takes input.
+/// second, not yet half way: where each page lies, which shows, and which
+/// takes input. The second takes taps, and the first still has the keys.
 #[test]
 fn the_tree_at_rest_and_panning() {
     let mut app = app();
@@ -222,14 +234,17 @@ fn shield(app: &App, page: Entity) -> Entity {
         .unwrap()
 }
 
-/// Sets `carousel` on its way to page 1, the first page still showing.
+/// Sets `carousel` on its way to page 1, past half way, where the keys
+/// and the focus go to it, the first page still showing.
 fn toward_page_1(app: &mut App, carousel: Entity) {
     app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
-    for _ in 0..6 {
+    let pan = |app: &App| app.world().get::<Carousel>(carousel).unwrap().pan();
+    while pan(app) <= 0.5 {
         app.update();
     }
-    let pan = app.world().get::<Carousel>(carousel).unwrap().pan();
-    assert!(pan > 0.2 && pan < 0.8, "on its way: {pan}");
+    // The keys are handed over in the frame after the pan passes half way.
+    app.update();
+    assert!(pan(app) < 0.8, "on its way: {}", pan(app));
 }
 
 /// A press on the page sliding out while the carousel settles on another,
@@ -332,4 +347,753 @@ fn a_press_where_a_hidden_page_lies_reaches_none_of_it() {
         !reached.contains(&shield) && !reached.contains(&pages[1]),
         "{reached:?}"
     );
+}
+
+/// An app laid out as [`app`]'s, with Tab and the arrows.
+fn keys_app() -> App {
+    let mut app = app();
+    app.add_plugins((
+        bevy::input_focus::InputDispatchPlugin,
+        TabNavigationPlugin,
+        DirectionalNavigationPlugin,
+    ));
+    app
+}
+
+/// A key: a node 40 dp square, in the tab order (index 0) and on the
+/// arrows.
+fn key(world: &mut World, parent: Entity) -> Entity {
+    let node = Node {
+        width: px(40),
+        height: px(40),
+        ..default()
+    };
+    world
+        .spawn((
+            node,
+            TabIndex(0),
+            AutoDirectionalNavigation::default(),
+            ChildOf(parent),
+        ))
+        .id()
+}
+
+/// A carousel of three pages with a key at the start of each, in a tab
+/// group of order 10, and two keys to its right in groups of their own:
+/// `before`, in the tab order before it (5), and `after`, after it (20).
+struct Keyed {
+    carousel: Entity,
+    pages: [Entity; 3],
+    keys: [Entity; 3],
+    before: Entity,
+    after: Entity,
+    after_group: Entity,
+}
+
+fn keyed(app: &mut App) -> Keyed {
+    let world = app.world_mut();
+    let row = Node {
+        align_items: AlignItems::Start,
+        ..default()
+    };
+    let root = world.spawn(row).id();
+    let group = |world: &mut World, order| {
+        world
+            .spawn((Node::default(), TabGroup::new(order), ChildOf(root)))
+            .id()
+    };
+    let carousel_group = group(world, 10);
+    let before_group = group(world, 5);
+    let after_group = group(world, 20);
+    let before = key(world, before_group);
+    let after = key(world, after_group);
+    let carousel = world
+        .spawn((
+            Carousel::default(),
+            Pager { page: 0, pages: 3 },
+            PageSwipe::default(),
+            Node {
+                width: px(300),
+                ..default()
+            },
+            ChildOf(carousel_group),
+        ))
+        .id();
+    let pages = [0, 1, 2].map(|index| world.spawn((CarouselPage(index), ChildOf(carousel))).id());
+    let keys = pages.map(|page| key(world, page));
+    app.update();
+    app.update();
+    Keyed {
+        carousel,
+        pages,
+        keys,
+        before,
+        after,
+        after_group,
+    }
+}
+
+/// Presses and lets go of `key`, a frame each, sent to what has focus.
+fn tap(app: &mut App, key_code: KeyCode, logical_key: Key) {
+    let window = ui_testkit::one::<Window>(app);
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        app.world_mut().write_message(KeyboardInput {
+            key_code,
+            logical_key: logical_key.clone(),
+            state,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+    }
+}
+
+fn focus(app: &mut App, entity: Entity) {
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(entity, FocusCause::Navigated);
+}
+
+fn focused(app: &App) -> Option<Entity> {
+    app.world().resource::<InputFocus>().get()
+}
+
+/// Where Tab goes, `n` times over, from `from`: what has focus after
+/// each.
+fn tab_cycle<const N: usize>(app: &mut App, from: Entity) -> [Option<Entity>; N] {
+    focus(app, from);
+    [(); N].map(|_| {
+        tap(app, KeyCode::Tab, Key::Tab);
+        focused(app)
+    })
+}
+
+fn shows(app: &App, entity: Entity) -> bool {
+    app.world()
+        .get::<InheritedVisibility>(entity)
+        .unwrap()
+        .get()
+}
+
+/// A page sliding out is out of the tab order, whatever tab group the
+/// game gives it or puts in it: Tab passes its key by, there and round.
+///
+/// Wrong answer: a modal tab group put on the page, which Bevy tabs
+/// through only from inside it (the carousel's way before). Ruled out
+/// by: the game's own group, put on the page, and, apart, a group of the
+/// game's inside the page, around its key: Bevy gathers every group that
+/// isn't modal, wherever it is.
+#[test]
+fn a_page_sliding_out_is_out_of_the_tab_order_whatever_its_tab_groups() {
+    for inside in [false, true] {
+        let mut app = keys_app();
+        let k = keyed(&mut app);
+        toward_page_1(&mut app, k.carousel);
+        let world = app.world_mut();
+        if inside {
+            let around = world
+                .spawn((Node::default(), TabGroup::new(15), ChildOf(k.pages[0])))
+                .id();
+            world.entity_mut(k.keys[0]).insert(ChildOf(around));
+        } else {
+            world.entity_mut(k.pages[0]).insert(TabGroup::new(15));
+        }
+        app.update();
+        let cycle = tab_cycle(&mut app, k.before);
+        assert_eq!(
+            cycle,
+            [k.keys[1], k.after, k.before].map(Some),
+            "inside: {inside}"
+        );
+        assert!(shows(&app, k.keys[0]), "still sliding out");
+    }
+}
+
+/// A page committed has the tab group the game gave it while it was
+/// off the carousel: its key comes in the group's place in the order.
+///
+/// Wrong answer: putting back what the page had as it stopped being
+/// committed (no group), which leaves its key in the carousel's group,
+/// before `after`. Ruled out by: the game's group, of order 25, putting
+/// the key after `after`.
+#[test]
+fn a_page_committed_keeps_the_tab_group_the_game_gave_it() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    app.world_mut()
+        .entity_mut(k.pages[1])
+        .insert(TabGroup::new(25));
+    app.update();
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 1;
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(
+        tab_cycle(&mut app, k.after),
+        [k.keys[1], k.before].map(Some)
+    );
+}
+
+/// The arrows pass a page sliding out by: west of the key of the page
+/// the carousel is going to, there is nothing, though the key of the
+/// page going away shows there.
+///
+/// Wrong answer: taking the page out of the tab order alone, which
+/// leaves its key on the arrows. Ruled out by: west of the second
+/// page's key, with the first page sliding out to its left; east of it,
+/// `before` is found, so the second page's key is on the arrows.
+#[test]
+fn a_page_sliding_out_is_off_the_arrows() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    toward_page_1(&mut app, k.carousel);
+    assert!(shows(&app, k.keys[0]), "sliding out");
+    assert!(rect(&app, k.keys[0]).max.x < rect(&app, k.keys[1]).min.x);
+    assert_eq!(
+        arrow(&mut app, k.keys[1], CompassOctant::West),
+        Some(k.keys[1])
+    );
+    assert_eq!(
+        arrow(&mut app, k.keys[1], CompassOctant::East),
+        Some(k.before)
+    );
+}
+
+/// A tab index the game writes on a key of a page out of the tab order
+/// is held off it too, and is the key's once its page is committed.
+///
+/// Wrong answer: putting back the index the key had as its page stopped
+/// being committed. Ruled out by: the 3 written after, found on the key.
+#[test]
+fn a_tab_index_written_on_a_page_out_of_the_tab_order_is_held_off_then_put_back() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    toward_page_1(&mut app, k.carousel);
+    app.world_mut().entity_mut(k.keys[0]).insert(TabIndex(3));
+    app.update();
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[1], k.after, k.before].map(Some)
+    );
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 0;
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(app.world().get::<TabIndex>(k.keys[0]), Some(&TabIndex(3)));
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[0], k.after].map(Some)
+    );
+}
+
+/// A fade around the carousel and the carousel each keep a key out of
+/// the tab order while either holds it there: the fade taken away from
+/// a page the carousel still holds out, and the page committed under a
+/// fade, leave the key out; it is back once both have let go.
+///
+/// Wrong answers: a fade that, taken away, puts back the tab index the
+/// carousel holds off, and a carousel that does the same as it commits
+/// the page under the fade. Ruled out by: Tab after each, then after
+/// both.
+#[test]
+fn a_fade_and_the_carousel_each_keep_a_key_out_of_the_tab_order() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    let fade = |app: &mut App, on: bool| {
+        let mut carousel = app.world_mut().entity_mut(k.carousel);
+        if on {
+            carousel.insert(FadeOut::new(10.0, AfterFade::Stay));
+        } else {
+            carousel.remove::<FadeOut>();
+        }
+        app.update();
+    };
+    fade(&mut app, true);
+    toward_page_1(&mut app, k.carousel);
+    fade(&mut app, false);
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[1], k.after, k.before].map(Some),
+        "the fade gone, the page still sliding out"
+    );
+    fade(&mut app, true);
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 0;
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.after, k.before].map(Some),
+        "committed under the fade"
+    );
+    fade(&mut app, false);
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[0], k.after].map(Some)
+    );
+}
+
+/// A key put on a page out of the tab order is out of it too, and one
+/// moved off such a page is back in it.
+///
+/// Wrong answers: holding only what was on the page as it stopped being
+/// committed, and holding what has left it. Ruled out by: a key spawned
+/// on the page sliding out, passed by, and its first key, moved next to
+/// `after`, then made a root, with its tab index.
+#[test]
+fn what_comes_on_a_page_out_of_the_tab_order_is_out_and_what_leaves_is_back() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    toward_page_1(&mut app, k.carousel);
+    let world = app.world_mut();
+    let newcomer = key(world, k.pages[0]);
+    world.entity_mut(k.keys[0]).insert(ChildOf(k.after_group));
+    app.update();
+    assert!(shows(&app, newcomer), "on show");
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[1], k.after, k.keys[0], k.before].map(Some)
+    );
+    assert!(
+        app.world()
+            .entity(k.keys[0])
+            .contains::<AutoDirectionalNavigation>()
+    );
+    assert!(
+        !app.world()
+            .entity(newcomer)
+            .contains::<AutoDirectionalNavigation>()
+    );
+    app.world_mut().entity_mut(newcomer).remove::<ChildOf>();
+    app.update();
+    assert_eq!(app.world().get::<TabIndex>(newcomer), Some(&TabIndex(0)));
+    assert!(
+        app.world()
+            .entity(newcomer)
+            .contains::<AutoDirectionalNavigation>()
+    );
+}
+
+/// A page taken from its carousel, moved out of it or no longer marked
+/// a page, is back in the tab order.
+///
+/// Wrong answer: letting go of a page only as its carousel commits it.
+/// Ruled out by: the first page, sliding out, taken away, and Tab.
+#[test]
+fn a_page_taken_from_its_carousel_is_back_in_the_tab_order() {
+    for moved in [false, true] {
+        let mut app = keys_app();
+        let k = keyed(&mut app);
+        toward_page_1(&mut app, k.carousel);
+        let mut page = app.world_mut().entity_mut(k.pages[0]);
+        if moved {
+            page.insert(ChildOf(k.after_group));
+        } else {
+            page.remove::<CarouselPage>();
+        }
+        app.update();
+        let expected = if moved {
+            [k.keys[1], k.after, k.keys[0], k.before]
+        } else {
+            [k.keys[0], k.keys[1], k.after, k.before]
+        }
+        .map(Some);
+        assert_eq!(tab_cycle(&mut app, k.before), expected, "moved: {moved}");
+    }
+}
+
+/// A carousel on a page of another that is out of the tab order is out
+/// of it all, whichever page it commits, until the outer page is
+/// committed: then only its committed page is in it.
+///
+/// Wrong answer: letting go of a page's keys as its own carousel
+/// commits it, though the page it is on is still out. Ruled out by: the
+/// inner carousel turned to its second page while the outer page slides
+/// out, then the outer page committed.
+#[test]
+fn a_carousel_on_a_page_out_of_the_tab_order_is_out_of_it_all() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    let world = app.world_mut();
+    let inner = world
+        .spawn((
+            Carousel::default(),
+            Pager { page: 0, pages: 2 },
+            Node {
+                width: px(200),
+                ..default()
+            },
+            ChildOf(k.pages[0]),
+        ))
+        .id();
+    let inner_keys = [0, 1].map(|index| {
+        let page = world.spawn((CarouselPage(index), ChildOf(inner))).id();
+        key(world, page)
+    });
+    app.update();
+    toward_page_1(&mut app, k.carousel);
+    app.world_mut().get_mut::<Pager>(inner).unwrap().page = 1;
+    ui_testkit::frames(&mut app, 2);
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[1], k.after, k.before].map(Some)
+    );
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 0;
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[0], inner_keys[1], k.after].map(Some)
+    );
+}
+
+/// A tab list on a page that isn't committed, its tab chosen meanwhile,
+/// has that tab selected and in the tab order once its page is committed,
+/// as Bevy's tabs have it: the chosen tab at index 0, the other at -1.
+///
+/// Wrong answer: putting the tabs' indices back and leaving Bevy's tab
+/// list to work out its roving index and selection only when something
+/// it watches changes, which putting them back is not. Ruled out by:
+/// nothing else changing after the commit.
+#[test]
+fn a_tab_list_on_a_page_committed_late_selects_its_tab() {
+    use bevy::ui::Selected;
+    use bevy::ui_widgets::{SelectedTab, Tab, TabList};
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    let world = app.world_mut();
+    let list = world
+        .spawn((Node::default(), TabList::default(), ChildOf(k.pages[1])))
+        .id();
+    let tabs = [0, 1].map(|_| world.spawn((Node::default(), Tab, ChildOf(list))).id());
+    app.update();
+    app.world_mut()
+        .entity_mut(list)
+        .insert(SelectedTab(Some(tabs[1])));
+    app.update();
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 1;
+    ui_testkit::frames(&mut app, 60);
+    let world = app.world();
+    assert_eq!(
+        tabs.map(|tab| world.get::<TabIndex>(tab).copied()),
+        [Some(TabIndex(-1)), Some(TabIndex(0))]
+    );
+    assert_eq!(
+        tabs.map(|tab| world.entity(tab).contains::<Selected>()),
+        [false, true]
+    );
+}
+
+/// Where the arrows go from `from` toward `octant`: what has focus after.
+fn arrow(app: &mut App, from: Entity, octant: CompassOctant) -> Option<Entity> {
+    focus(app, from);
+    app.update();
+    app.world_mut()
+        .run_system_once(move |mut arrows: AutoDirectionalNavigator| {
+            let _ = arrows.navigate(octant);
+        })
+        .unwrap();
+    focused(app)
+}
+
+/// The keys go with the focus: the page going away keeps them, and the
+/// focus, until the pan is half way to the next page, and hands both
+/// over then. Tab from its focused key goes on from there, the arrows
+/// leave it, and the next page's key is off them until the hand-over;
+/// then the focus is let go, that page having no focus target.
+///
+/// Wrong answer: taking the page going away off the keys as soon as the
+/// next page is committed, the focus left on its key until half way: Tab
+/// from there goes to the start of the order (`before`) and the arrows
+/// find nothing. Ruled out by: Tab and East from the key, with the pan
+/// still mostly on its page.
+#[test]
+fn the_keys_go_with_the_focus_at_half_way() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 1;
+    app.update();
+    focus(&mut app, k.keys[0]);
+    tap(&mut app, KeyCode::Tab, Key::Tab);
+    assert_eq!(focused(&app), Some(k.after), "Tab goes on from the key");
+    assert_eq!(
+        arrow(&mut app, k.keys[0], CompassOctant::East),
+        Some(k.before),
+        "the arrows leave it"
+    );
+    let pan = app.world().get::<Carousel>(k.carousel).unwrap().pan();
+    assert!(pan < 0.5, "mostly on the first page: {pan}");
+    assert_eq!(app.world().get::<TabIndex>(k.keys[1]), None);
+    focus(&mut app, k.keys[0]);
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(focused(&app), None, "let go at the hand-over");
+    assert_eq!(app.world().get::<TabIndex>(k.keys[0]), None);
+    assert_eq!(app.world().get::<TabIndex>(k.keys[1]), Some(&TabIndex(0)));
+}
+
+/// Focus put on a node of a page that isn't committed is let go, however
+/// it comes there: by `AutoFocus` as the node is spawned, or by the game.
+///
+/// Wrong answer: guarding only the carousel's own `CarouselFocus`. Ruled
+/// out by: Bevy's `AutoFocus`, which takes the focus as it is added.
+#[test]
+fn focus_put_on_a_page_that_isnt_committed_is_let_go() {
+    for auto in [true, false] {
+        let mut app = keys_app();
+        let k = keyed(&mut app);
+        let world = app.world_mut();
+        let node = key(world, k.pages[2]);
+        if auto {
+            world.entity_mut(node).insert(bevy::input_focus::AutoFocus);
+        } else {
+            focus(&mut app, node);
+        }
+        app.update();
+        assert_eq!(focused(&app), None, "auto: {auto}");
+    }
+}
+
+/// A carousel on a page of another: focus in it is let go as the outer
+/// page hands the keys over, and the focus target on its committed page
+/// takes the focus as the outer page it is on takes them.
+///
+/// Wrong answer: going by the nearest page alone, which is the inner
+/// carousel's, committed: focus stays on a key that no longer shows, and
+/// the target is never found. Ruled out by: the inner carousels resting
+/// on their committed pages throughout.
+#[test]
+fn focus_in_a_carousel_on_a_page_goes_with_the_outer_page() {
+    for targeted in [false, true] {
+        let mut app = keys_app();
+        let k = keyed(&mut app);
+        let world = app.world_mut();
+        let inner = |world: &mut World, page| {
+            let inner = world
+                .spawn((
+                    Carousel::default(),
+                    Pager { page: 0, pages: 2 },
+                    Node {
+                        width: px(200),
+                        ..default()
+                    },
+                    ChildOf(page),
+                ))
+                .id();
+            let page = world.spawn((CarouselPage(0), ChildOf(inner))).id();
+            world.spawn((CarouselPage(1), ChildOf(inner)));
+            key(world, page)
+        };
+        let leaving = inner(world, k.pages[0]);
+        let target = inner(world, k.pages[1]);
+        if targeted {
+            world.entity_mut(target).insert(CarouselFocus);
+        }
+        app.update();
+        focus(&mut app, leaving);
+        app.update();
+        app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 1;
+        ui_testkit::frames(&mut app, 60);
+        assert_eq!(focused(&app), targeted.then_some(target), "{targeted}");
+    }
+}
+
+/// A popup of a node on a page sliding out is on the page, as it is
+/// under a fade: what is in it is out of the tab order and off the
+/// arrows, though it is a UI root of its own, in a tab group the game
+/// gave it; and focus in it is let go.
+///
+/// Wrong answer: going by `ChildOf` alone, which stops at the popup.
+/// Ruled out by: the popup's key, in its group of order 30, passed by.
+#[test]
+fn a_popup_of_a_page_sliding_out_is_off_the_keys() {
+    use neon_ui::popup::PopupOf;
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    let world = app.world_mut();
+    let popup = world
+        .spawn((Node::default(), TabGroup::new(30), PopupOf(k.keys[0])))
+        .id();
+    let option = key(world, popup);
+    app.update();
+    assert_eq!(
+        tab_cycle(&mut app, k.after),
+        [option, k.before, k.keys[0]].map(Some),
+        "committed: its popup is in the tab order"
+    );
+    focus(&mut app, option);
+    app.update();
+    toward_page_1(&mut app, k.carousel);
+    assert_eq!(focused(&app), None, "let go");
+    let held = app.world().entity(option);
+    assert!(!held.contains::<TabIndex>() && !held.contains::<AutoDirectionalNavigation>());
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[1], k.after, k.before].map(Some)
+    );
+}
+
+/// A popup goes on and off a page off the keys as it goes under and out
+/// from under the page: given a parent elsewhere, it is under that
+/// parent and on the keys; losing it, it is under its owner, off them;
+/// no longer anyone's popup, it is on them again.
+///
+/// Wrong answers: going by where the popup was when the page went off
+/// the keys, and missing the moves that change what it is under without
+/// a `ChildOf` put on. Ruled out by: the popup's key after each move.
+#[test]
+fn a_popup_moved_onto_and_off_a_page_off_the_keys_follows_it() {
+    use neon_ui::popup::PopupOf;
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    toward_page_1(&mut app, k.carousel);
+    let world = app.world_mut();
+    let popup = world
+        .spawn((Node::default(), PopupOf(k.keys[0]), ChildOf(k.after_group)))
+        .id();
+    let option = key(world, popup);
+    let on_keys = |app: &mut App| {
+        app.world_mut().flush();
+        app.world().get::<TabIndex>(option) == Some(&TabIndex(0))
+    };
+    assert!(on_keys(&mut app), "under its parent, on the keys");
+    app.world_mut().entity_mut(popup).remove::<ChildOf>();
+    assert!(!on_keys(&mut app), "under its owner, off them");
+    app.world_mut().entity_mut(popup).remove::<PopupOf>();
+    assert!(on_keys(&mut app), "no one's, on them");
+    app.world_mut().entity_mut(popup).insert(PopupOf(k.keys[0]));
+    assert!(!on_keys(&mut app), "its owner's again, off them");
+}
+
+/// A page moved out of its carousel, or made a root, is back on the keys
+/// at once, for a system later in the frame, not only once the carousel
+/// next places its pages; and one moved into a carousel, not its page
+/// with the keys, is off them at once.
+///
+/// Wrong answer: placing a page moved only when the pages are placed,
+/// in `PostUpdate`. Ruled out by: the key's tab index, read straight
+/// after each move.
+#[test]
+fn a_page_moved_out_of_its_carousel_is_on_the_keys_at_once() {
+    for rootless in [false, true] {
+        let mut app = keys_app();
+        let k = keyed(&mut app);
+        let world = app.world_mut();
+        let mut page = world.entity_mut(k.pages[2]);
+        if rootless {
+            page.remove::<ChildOf>();
+        } else {
+            page.insert(ChildOf(k.after_group));
+        }
+        world.flush();
+        assert_eq!(
+            world.get::<TabIndex>(k.keys[2]),
+            Some(&TabIndex(0)),
+            "rootless: {rootless}"
+        );
+        world.entity_mut(k.pages[2]).insert(ChildOf(k.carousel));
+        world.flush();
+        assert_eq!(world.get::<TabIndex>(k.keys[2]), None, "moved back in");
+    }
+}
+
+/// A key of a page committed again is back on the arrows: east of it is
+/// `before`, to the carousel's right.
+///
+/// Wrong answer: a carousel that puts the tab index back and leaves the
+/// key off the arrows, from which navigation finds nothing. Ruled out
+/// by: the first page's key, slid out and back, reaching `before`.
+#[test]
+fn a_page_committed_again_is_back_on_the_arrows() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    toward_page_1(&mut app, k.carousel);
+    assert!(
+        !app.world()
+            .entity(k.keys[0])
+            .contains::<AutoDirectionalNavigation>(),
+        "off the arrows while it slides out"
+    );
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 0;
+    ui_testkit::frames(&mut app, 60);
+    assert!(
+        app.world()
+            .entity(k.keys[0])
+            .contains::<AutoDirectionalNavigation>()
+    );
+    assert_eq!(
+        arrow(&mut app, k.keys[0], CompassOctant::East),
+        Some(k.before)
+    );
+}
+
+/// A page with a tab index of its own is out of the tab order while it
+/// slides out, the page itself as what is on it, and has it back once
+/// committed.
+///
+/// Wrong answer: holding only what is under the page. Ruled out by: the
+/// page, in the tab order before its key, passed by.
+#[test]
+fn a_page_with_a_tab_index_of_its_own_is_out_of_the_tab_order_while_it_slides() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    app.world_mut().entity_mut(k.pages[1]).insert(TabIndex(-1));
+    app.world_mut().entity_mut(k.pages[0]).insert(TabIndex(0));
+    app.update();
+    assert_eq!(app.world().get::<TabIndex>(k.pages[1]), None, "parked");
+    toward_page_1(&mut app, k.carousel);
+    assert_eq!(app.world().get::<TabIndex>(k.pages[0]), None);
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[1], k.after, k.before].map(Some)
+    );
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(app.world().get::<TabIndex>(k.pages[1]), Some(&TabIndex(-1)));
+}
+
+/// A node of a carousel made one of its pages, other than the page with
+/// the keys, is off them at once, as a page spawned there is.
+///
+/// Wrong answer: placing a page only as it is spawned or moved there.
+/// Ruled out by: a child of the carousel, there already, marked a page.
+#[test]
+fn a_node_made_a_page_is_off_the_keys_at_once() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    let world = app.world_mut();
+    let node = world.spawn((Node::default(), ChildOf(k.carousel))).id();
+    let on_it = key(world, node);
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(world.get::<TabIndex>(on_it), Some(&TabIndex(0)));
+    world.entity_mut(node).insert(CarouselPage(2));
+    world.flush();
+    assert_eq!(world.get::<TabIndex>(on_it), None);
+}
+
+/// The focus goes to a target on the page taking the keys, and to no
+/// other: a carousel without one on its next page leaves alone a target
+/// on another carousel's page with the keys.
+///
+/// Wrong answer: taking any target on pages with the keys. Ruled out
+/// by: a second carousel's target, on its committed page, never focused.
+#[test]
+fn the_focus_goes_only_to_a_target_on_the_page_taking_the_keys() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    let world = app.world_mut();
+    let other = world
+        .spawn((
+            Carousel::default(),
+            Pager { page: 0, pages: 1 },
+            Node {
+                width: px(100),
+                ..default()
+            },
+            ChildOf(k.after_group),
+        ))
+        .id();
+    let page = world.spawn((CarouselPage(0), ChildOf(other))).id();
+    let elsewhere = key(world, page);
+    app.update();
+    app.world_mut().entity_mut(elsewhere).insert(CarouselFocus);
+    app.update();
+    focus(&mut app, k.keys[0]);
+    app.update();
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 1;
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(focused(&app), None);
 }

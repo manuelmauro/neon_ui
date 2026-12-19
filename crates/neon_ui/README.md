@@ -73,10 +73,14 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   `Pager::page` is the committed page: set it (or `Pager::go_to`) from a
   button, a key or Back and the pan springs there. Pages move by
   transform, in one grid cell (the carousel is as tall as its tallest
-  page); a page off it hides, a page sliding in or out other than the
-  committed one is shielded from taps (drags still pan) and out of the
-  tab order, and a `CarouselFocus` takes the focus when its page is
-  committed. The game spawns the pages, all or only those near the pan.
+  page); a page off it hides, and a page sliding in or out other than the
+  committed one is shielded from taps (drags still pan). The keys and
+  the focus go to the committed page once the pan is half way to it: the
+  other pages are out of the tab order and off the arrows (a tab index
+  a game puts on one meanwhile is its own once the page has the keys,
+  one it takes off comes back), focus on them is let go, and a
+  `CarouselFocus` takes the focus as its page takes the keys. The game spawns the pages, all or only
+  those near the pan.
   A `PageSwipe` on the carousel, or on an area around it (a whole
   screen), pans it; carousels nest as page swipes do. The game sets
   `ReducedMotion` to have carousels cut instead. `Dropdown` picks one of a list from a popup

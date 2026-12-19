@@ -147,14 +147,50 @@ pub(crate) struct UiTree<'w, 's> {
     popups: Query<'w, 's, &'static Popups>,
 }
 
+/// What a node is directly under, from its `ChildOf` and `PopupOf`: its
+/// parent, or the owner of a popup that has none.
+fn above(parent: Option<&ChildOf>, owner: Option<&PopupOf>) -> Option<Entity> {
+    match parent {
+        Some(parent) => Some(parent.parent()),
+        None => owner.map(|owner| owner.0),
+    }
+}
+
+/// What is directly under a node, from its `Children` and `Popups`: its
+/// children, and its popups but those with a parent (`parented`), which
+/// are under that parent.
+fn below<'a>(
+    children: Option<&'a Children>,
+    popups: Option<&'a Popups>,
+    parented: impl Fn(Entity) -> bool + 'a,
+) -> impl Iterator<Item = Entity> + 'a {
+    let popups = popups.into_iter().flatten().copied();
+    children
+        .into_iter()
+        .flatten()
+        .copied()
+        .chain(popups.filter(move |&popup| !parented(popup)))
+}
+
+/// `entity`, then everything it is under, nearest first, read from
+/// `world`: [`UiTree::up`] for code that changes the world as it walks.
+pub(crate) fn up_in(world: &World, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
+    walk_up(entity, move |e| above(world.get(e), world.get(e)))
+}
+
+/// What is directly under `entity`, read from `world`: one step of
+/// [`UiTree::down`], for code that changes the world as it walks.
+pub(crate) fn below_in(world: &World, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
+    below(world.get(entity), world.get(entity), move |popup| {
+        world.get::<ChildOf>(popup).is_some()
+    })
+}
+
 impl UiTree<'_, '_> {
     /// What `entity` is directly under: its parent, or the owner of a
     /// popup that has none.
     fn above(&self, entity: Entity) -> Option<Entity> {
-        match self.parents.get(entity) {
-            Ok(parent) => Some(parent.parent()),
-            Err(_) => self.owners.get(entity).ok().map(|owner| owner.0),
-        }
+        above(self.parents.get(entity).ok(), self.owners.get(entity).ok())
     }
 
     /// `entity`, then everything it is under, nearest first. On a loop
@@ -172,10 +208,12 @@ impl UiTree<'_, '_> {
         let mut stack = vec![entity];
         std::iter::from_fn(move || {
             let entity = stack.pop()?;
-            let children = self.children.get(entity).into_iter().flatten();
-            let popups = self.popups.get(entity).into_iter().flatten();
-            let popups = popups.filter(|&&popup| !self.parents.contains(popup));
-            stack.extend(children.chain(popups).filter(|&&e| e != start));
+            let under = below(
+                self.children.get(entity).ok(),
+                self.popups.get(entity).ok(),
+                |popup| self.parents.contains(popup),
+            );
+            stack.extend(under.filter(|&e| e != start));
             Some(entity)
         })
     }
