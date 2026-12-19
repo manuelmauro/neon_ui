@@ -95,9 +95,9 @@ impl Kind for HiddenFlag {
             .add_systems(PostUpdate, hide_again.in_set(UiPhase::AfterLayout));
     }
 
-    fn record(world: &World, entity: Entity) -> Self {
-        let without = world
-            .get::<AccessibilityNode>(entity)
+    fn record(node: &EntityWorldMut) -> Self {
+        let without = node
+            .get::<AccessibilityNode>()
             .is_some_and(|a11y| a11y.is_hidden());
         HiddenFlag { without }
     }
@@ -139,8 +139,10 @@ fn hide_new_node(
     insert: On<Insert<AccessibilityNode>>,
     mut nodes: Query<(&mut HeldHidden, &mut AccessibilityNode)>,
 ) {
-    if let Ok((mut held, mut a11y)) = nodes.get_mut(insert.entity) {
-        held.kind.without = hide(&mut a11y);
+    if let Ok((mut record, mut a11y)) = nodes.get_mut(insert.entity)
+        && let Some(held) = record.held_mut()
+    {
+        held.without = hide(&mut a11y);
     }
 }
 
@@ -151,9 +153,11 @@ fn hide_new_node(
 fn hide_again(
     mut written: Query<(&mut HeldHidden, &mut AccessibilityNode), Changed<AccessibilityNode>>,
 ) {
-    for (mut held, mut a11y) in &mut written {
-        if !a11y.is_hidden() {
-            held.kind.without = false;
+    for (mut record, mut a11y) in &mut written {
+        if !a11y.is_hidden()
+            && let Some(held) = record.held_mut()
+        {
+            held.without = false;
             a11y.set_hidden();
         }
     }
@@ -553,5 +557,42 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Written>().0, [shown]);
         assert!(hidden(&app, shut) && hidden(&app, shown));
+    }
+
+    /// A node already hidden that a game shows in place from its observer
+    /// of a holder landing is shown once the holder lets go: the game's
+    /// write is the latest. One beside it, hidden alike and not written,
+    /// stays hidden.
+    ///
+    /// Wrong answer: a node recorded as its holder lands, before the
+    /// game's observer of the landing runs, so that its write is lost.
+    /// Ruled out by: the node shown after, and the one beside hidden.
+    #[test]
+    fn shown_in_place_as_the_holder_lands_is_shown_after() {
+        let mut app = App::new();
+        hold::watch::<H0>(&mut app);
+        let world = app.world_mut();
+        let mut shut = button();
+        shut.set_hidden();
+        let node = world.spawn(shut.clone()).id();
+        let beside = world.spawn(shut).id();
+        world.add_observer(
+            move |e: On<Insert<H0>>, mut nodes: Query<&mut AccessibilityNode>| {
+                if e.entity == node {
+                    nodes.get_mut(node).unwrap().clear_hidden();
+                }
+            },
+        );
+        world.flush();
+        for entity in [node, beside] {
+            holding(&mut app, entity, 0, true);
+        }
+        app.update();
+        assert!(hidden(&app, node) && hidden(&app, beside), "held");
+        for entity in [node, beside] {
+            holding(&mut app, entity, 0, false);
+        }
+        assert!(!hidden(&app, node), "shown by the game");
+        assert!(hidden(&app, beside), "beside: hidden before");
     }
 }
