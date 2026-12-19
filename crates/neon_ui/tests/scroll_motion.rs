@@ -19,7 +19,8 @@ use neon_ui::{
     overscroll::{Edge, Overscroll},
     scroll::{HeldByScroll, NeonScroll, ScrollDrag},
 };
-use support::{Align::*, Column, DT, Row, fixed};
+use support::{Align::*, Column, Row, fixed};
+use ui_testkit::DT;
 
 /// Frames a fling or a glow may take to stop before the trace gives up.
 const SETTLE_LIMIT: usize = 240;
@@ -33,8 +34,8 @@ fn scroll(app: &mut App, at: f32) -> (Entity, Entity) {
     });
     app.update();
     app.update();
-    let scroll = support::one::<NeonScroll>(app);
-    let button = support::one::<Button>(app);
+    let scroll = ui_testkit::one::<NeonScroll>(app);
+    let button = ui_testkit::one::<Button>(app);
     let world = app.world_mut();
     let mut node = world.get_mut::<ComputedNode>(scroll).unwrap();
     node.size = Vec2::new(200.0, 200.0);
@@ -143,14 +144,14 @@ fn trace(
             Slide { dy, frames } => {
                 let each = dy / frames as f32;
                 for _ in 0..frames {
-                    support::drag(app, button, Vec2::new(0.0, each));
+                    ui_testkit::drag(app, button, Vec2::new(0.0, each));
                     record(app, format!("move {}", fixed(each, 1)), &mut rows);
                 }
             }
             Press => {
                 let press = PointerPress {
                     entity: button,
-                    pointer: support::pointer(),
+                    pointer: ui_testkit::pointer(),
                     button: PointerButton::Primary,
                     hit: hit(),
                     count: 1,
@@ -162,7 +163,7 @@ fn trace(
             Release => {
                 let release = PointerRelease {
                     entity: button,
-                    pointer: support::pointer(),
+                    pointer: ui_testkit::pointer(),
                     button: PointerButton::Primary,
                     hit: hit(),
                 };
@@ -176,7 +177,7 @@ fn trace(
                 }
             }
             Lift => {
-                support::end_drag(app, button);
+                ui_testkit::end_drag(app, button);
                 record(app, "lift".to_owned(), &mut rows);
             }
             Settle => {

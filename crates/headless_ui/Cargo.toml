@@ -17,3 +17,4 @@ bevy = { version = "0.20.1", default-features = false, features = ["bevy_winit"]
 
 [dev-dependencies]
 insta.workspace = true
+ui_testkit.workspace = true
