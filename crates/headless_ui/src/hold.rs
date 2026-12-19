@@ -858,12 +858,13 @@ fn queue_copy_now<K: Kind>(world: &mut DeferredWorld, entity: Entity) {
 /// the node held by it, or let go of, at the command flush the clone
 /// makes ([`copy_now`]), once: unless the record's `on_add` hook has that
 /// done ([`arrived`]), or the settle of the node's own record, which this
-/// copy is written over ([`settle`]). Copied over a record of the node's own, kept aside as it
-/// was written over ([`orphaned`]), it takes that record's holders, which
-/// are still on the node. A holder's hook, which runs before, counts
-/// itself in it already ([`count`]). What is to be done to the copy as it
-/// lands is done here ([`Kind::landing`]), before any observer of the
-/// clone sees it.
+/// copy is written over ([`settle`]). Copied over a record of the node's
+/// own, kept aside as it was written over ([`orphaned`]), it takes that
+/// record's holders, which are still on the node. A holder's hook, which
+/// runs before, counts itself in it already ([`count`]). What is to be
+/// done to the copy as it lands is done here ([`Kind::landing`]), before
+/// any `Insert` observer of the clone sees it, though after the `Add`
+/// observers of what it newly put on the node.
 fn landed<K: Kind>(mut world: DeferredWorld, context: HookContext) {
     let entity = context.entity;
     let Some(landed) = world

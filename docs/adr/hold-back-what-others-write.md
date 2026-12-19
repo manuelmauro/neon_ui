@@ -94,12 +94,17 @@ The Bevy 0.20.1 facts the design relies on:
   queue a step of its own (`ComponentCloneCtx::queue_deferred`), which
   Bevy runs with the whole world once every component is read, in the
   order they were read, and before the copy is written or, in a move,
-  anything is taken off the source; a command that step queues runs at
-  the flush that ends the write. The filter is asked of each component
-  the source has, and of nothing else, table components first, then
-  sparse ones, each lot sorted by id: a component the source lacks is
-  never offered, whatever the clone was told, and an opt-in clone that
-  allows one leaves the same as one that doesn't. What it copies is
+  anything is taken off the source. A command that step queues runs at
+  the flush that ends the write; in a move, at the flush of the removal
+  from the source, before the write. The filter is asked of each
+  component the source has, and of nothing else: a component the source
+  lacks is never offered, whatever the clone was told, and an opt-in
+  clone that allows one leaves the same as one that doesn't. The order
+  it asks in is no promise: an opt-out clone goes by the source's
+  components (table ones, then sparse), an opt-in one by what it allows,
+  then what that requires, in a hash map's order; and an opt-in clone
+  copies what a component it allows requires only onto a target that
+  lacks it. What it copies is
   written in one insert on the target, at the world's change tick, with
   the requirements of what it copies (`insert_by_ids`), running hooks
   and observers as any insert does. What the clone leaves out is left
@@ -188,57 +193,81 @@ It holds by construction:
   anything is put back, so a put back isn't seen as a write.
 - **A copy is the node as the game set it.** A node copied by Bevy's
   entity cloning keeps the invariant on the copy by one rule, which the
-  record and `hold::holder!` give every kind and every holder:
-  - Each record is copied by a clone behaviour of its own
-    (`copy_record`): one that holds the node, or a copy not yet holding,
-    is copied, with no holders; one that doesn't hold it yet isn't, so a
-    holder copied with it brings a new one, which records the copy as it
-    is. What the copy keeps is read on the node as the clone copies it,
-    in the step the clone behaviour queues (`copy_from`), where it is
-    exact: a node held is looked at first, as the kit's next look would
-    (`Kind::look`), so that a write it hadn't seen there is seen by its
-    change tick, which the copy doesn't have; and a copy not yet holding
-    keeps what it will. The node it lands on is read so too, before the
-    clone writes it: what it is as the game set it (`Copy::before`).
-  - A copy is the copied node as the game set it, cloned with the
-    clone's own options, then held by the holders that land with it.
-    Part by part, what the clone copied is the copied node's, and what
-    it didn't, the node's own from before (`Kind::copied`). Where the
-    hold leaves a part on the node, as the game has it (a component held
-    on or at a value, an accessibility node, a colour), the clone's
-    filter decides on it as it would on the node as the game set it, and
-    what the clone wrote, at the tick the record was written at, tells
-    what it copied. Where it doesn't, the part has a stand-in, a
-    component the filter decides on in its place, which the clone writes
-    nothing of, and whose clone behaviour tells the kit it was copied:
-    - `Own<T>`, on a node holding `T` while it would have `T` without
-      its holders, whether the hold takes `T` off or puts one on a node
-      that has none. It requires `T`, so a deny of `T`, which denies
-      what requires it, denies it. Sparse, so Bevy reads it after the
-      record, which says so in the step the record queued
-      (`Copy::offered`).
-    - Under `InsertMode::Keep` over a held node, which keeps that node's
-      record, the clone writes no record. A part the node lacks, the
-      clone writes as the copied node shows it; the stand-in of that
-      part, which the node lacks too, is copied with it, and has the
-      node take it as the copied node has it as the game set it: `Own<T>`
-      writes the game's `T` as a write while held; `OwnFlag`, on a held
-      node beside its accessibility node, has the one the clone writes
-      recorded with the copied node's flag; `OwnColours<C>`, on a faded
-      node beside each colour component `C`, has the node's fade dim
-      the `C` the clone writes as it dims the node's own, and track it as
-      the copied node's fade did.
-    A value written in place on the copy as it lands, by a game's
-    observer of the clone, is the copy's own, told by its value.
+  record and `hold::holder!` give every kind and every holder: **a copy
+  is the copied node as the game set it, cloned with the clone's own
+  options, then held by the holders that land with it.** Part by part,
+  what the clone copied is the copied node's, and what it didn't, the
+  node's own from before (`Kind::copied`). The rule is kept in three
+  parts: what the clone tells the kit, the stand-ins, and the copy's
+  landing.
+
+  **What the clone tells the kit.** Each of the kit's components a
+  clone copies says so, in the step its clone behaviour queues, in any
+  order (`hold::report`): a record (`copy_record`), a stand-in, and a
+  holder the game puts on (`copy_holder`). Whichever is first reads the
+  copied node and the node it lands on as the game set them, where it
+  is exact (`Copied`): a node held is looked at first, as the kit's next
+  look would (`Kind::look`), so that a write it hadn't seen there is
+  seen by its change tick, which the copy doesn't have; a copy not yet
+  holding keeps what it will; and the node it lands on is read before
+  the clone writes it (`Copied::before`). A look writes only the record:
+  the stand-ins it may change are put right at the command flush after,
+  since a move takes off the source only what the clone read. A record
+  that holds the node, or a copy not yet holding, is copied, with no
+  holders; one that doesn't hold it yet isn't, so a holder copied with
+  it brings a new one, which records the copy as it is.
+
+  **The stand-ins.** Where the hold leaves a part on the node as the
+  game has it (a component held on or at a value, an accessibility node,
+  a colour), the clone's filter decides on it as it would on the node as
+  the game set it, and what the clone wrote, at the tick the record was
+  written at, tells what it copied. Where the hold doesn't, or where the
+  clone writes no record, a stand-in does: a component the filter and
+  the insert mode decide on in the part's place (`hold::Stand<K, P>`, one
+  type for every kind and part). It requires its part, so a deny of the
+  part, which denies what requires it, denies it; it is sparse,
+  immutable and of no data; and its clone behaviour writes nothing and
+  tells the kit it was copied (`Copied::offered`). Each kind puts its
+  own on and off (`Kind::stand`), and an observer of each part's
+  `Add` and `Remove` puts them right at the command flush after:
+  - `Own<T>`, for a whole component, on every node that, as the game set
+    it, has `T`: on a held node while the record says it would have `T`
+    without its holders, whether the hold takes `T` off or leaves it on;
+    on any other, while it has `T`. So `InsertMode::Keep` skips it where
+    it would skip the game's `T`, held off or not, and copies it where
+    the game's is missing. A held node that holds `T` off, given the
+    game's `T` where it had none, has it put on beside its stand-in, as
+    a write while held, and taken off again: a stand-in goes on only
+    beside what it stands for.
+  - For the hidden flag, one beside a held node's accessibility node;
+    for the colours, one beside each colour component of a faded node.
+    These are needed only where the clone writes no record: under
+    `InsertMode::Keep` over a held node, which keeps that node's record.
+
+  A held node has its stand-ins from the first command flush after it
+  lands, at which it is held (`hold_now`, `copy_now`): a node cloned
+  before then holds nothing yet, and is copied as the game's.
+
+  **The landing.** What is to be done to the copy as it lands is done in
+  the record's `on_insert` hook (`Kind::landing`), after the `Add`
+  observers of the write and before its `Insert` ones: on a faded node,
+  the colours the clone wrote as the copied node's fade left them are
+  dimmed as far as the node's own fade has them, so that the node's fade
+  goes on from there for all its colours, the ones the clone left out
+  its own. A value written in place on the copy as it lands, by a game's
+  observer of the clone, is the copy's own, told by its value.
   - The copy lends nothing until the command flush the clone makes, so
     no observer of the clone takes what it wrote for a write while held.
-    Then (`copy_now`, queued by the record's `on_add` or `on_insert`
-    hook) it is held, or let go of. What is to be done to the copy as it
-    lands is done in the `on_insert` hook, before any observer of the
-    clone (`Kind::landing`): on a faded node, the colours the clone wrote
-    as the copied node's fade left them are dimmed as far as the node's
-    own fade has them, so that the node's fade goes on from there for
-    all its colours, the ones the clone left out its own.
+    Then (`copy_now`, queued once, by the record's `on_add` hook on a
+    node with none, by the settle of the record it is written over, and
+    otherwise by its `on_insert` hook) it is held, or let go of.
+  - A copy whose record never landed, though a stand-in or a game's
+    holder of the copied node came, landed on a node with a record the
+    clone kept: under `InsertMode::Keep`, or by an opt-in clone that
+    brings what a holder requires only where it is missing. It lands
+    over that record at the clone's flush, by the same `Kind::landing`
+    and `Kind::copied` (`hold::land_over`): what the clone wrote, at its
+    tick, is the copied node's, and what it didn't, the node's own.
   - The copy is held by the holders that came with it, and by the
     node's own. With none it is never held: what it keeps is put back
     there and then, and no holder is told of, since none came or went.
@@ -254,17 +283,21 @@ It holds by construction:
     copy where no rule gave it; most rules let go of such a stray at
     their next run, but not all: no rule would let go of a copy of a
     page off the keys put nowhere. One the game puts on (the mark,
-    declared `game`) is the game's, copied by `Clone`, whatever the app
+    declared `game`) is the game's, copied as it is, whatever the app
     registers, and holds the copy as it holds the node.
   - A copy over a node that has a record of the same thing replaces it:
     the old one is kept aside by its `on_discard` hook, and the copy takes
     back its holders, which are still on the node, as it lands. What the
     clone copied is a write to that node while held, the latest; what it
     didn't, the node keeps.
-  - A move (`move_components`) is a copy, and takes the node's record
-    off it after. Its holders the kit put on stay, and hold the node
-    still; what the record kept of what the move took is the copy's
-    alone, so the node has none of it back once let go of (`Kind::moved`).
+  - A move (`move_components`) is a copy, and takes off the node what it
+    took: its record, if it took it, and what the record kept of what
+    the move took is the copy's alone, so the node has none of it back
+    once let go of (`Kind::moved`). Its holders the kit put on stay, and
+    hold the node still. A move under `InsertMode::Keep` onto a held
+    node leaves the node its record: that record forgets what the
+    stand-ins the move took stand for. What the hold took off and the
+    move left, by a deny or an opt-in clone, is the node's still.
 - **Watching** what sees others' writes is added by `hold::watch::<H>`
   from each plugin that puts `H` on, once per thing however many
   holders and plugins watch it, in any order. Nothing has to be
@@ -500,9 +533,34 @@ outline as it shows, and puts it back, through the ring's hold.
   never asked of a component the node lacks, nor, under
   `InsertMode::Keep`, over a node that has a record. A stand-in for
   each part the filter can't see is the one thing of the kit's it
-  decides on as on that part. Watching the copied part's insert instead
-  can't tell a Keep clone's write from a game's, as no observer is told
-  the mode.
+  decides on as on that part.
+- **Watching the copied part's insert** instead of a stand-in: no
+  observer is told the insert mode, so a Keep clone's write can't be
+  told from a game's, and a part held off is written by no clone.
+- **A sentinel value** of the part on the node in its place (a
+  `TabIndex(-1)` for a key held off): Bevy's `AcquireFocus` focuses a
+  node with a negative `TabIndex`, and a marker (`ActivateOnPress`,
+  `InteractionDisabled`) has no value to stand for its absence.
+- **A child entity** that carries the game's part: a clone copies no
+  children unless linked, a linked one's deny would reach the child's
+  real `TabIndex` and make it focusable, and it puts a non-UI child
+  under a `Node`.
+- **A resource keyed by entity** of what each node would have: Bevy's
+  filter never sees it, so it can't follow a deny, an opt-in or Keep.
+- **Stand-ins on held nodes only:** `InsertMode::Keep` goes by what the
+  node it lands on has, so it couldn't tell a free node with its own
+  part from a held one with none, and put the copied part over the
+  first and left the second without it. On every node the game gives
+  the part, it skips exactly what it would skip of the game's.
+- **A stand-in type per kind,** each with its own clone function and
+  its own way to the copy (before the write, through a side table read
+  by an observer, and after it): they drifted (two didn't require their
+  part, so a deny of it let them through), and every kind held would
+  add one. One generic stand-in, one report, and one landing over a kept
+  record, by the kinds' own `landing` and `copied`, serve all.
+- **A stand-in that writes itself onto the copy,** so that its hooks
+  run after the write: it requires its part, whose requirement Bevy
+  would build where a deny of the part alone left none.
 - **Leaving `remove_with_requires` unsupported** on the public holders:
   it is a stock Bevy call on a public type, and it left the node held
   for good.
@@ -551,10 +609,14 @@ What a game sees:
   copy of a page that denies its tab index has none, and one copied
   over a faded node leaves it the colours the clone left out, its own,
   dimmed as its fade dims them.
-- A held node has a stand-in for each part the clone's filter decides
-  on in its place, sparse and of no data, which a game's query sees
-  only by name: none is public. A copy that lands held, of a node
-  holding a component off that the node it lands on lacks, has the
+- A node the game gives a component the kit can hold (the keys, a lock,
+  a tap, a cursor, a picking policy, an outline) has a stand-in of it,
+  held or not; a held node has one beside its accessibility node, and a
+  faded node one beside each colour component. They are sparse,
+  immutable and of no data, and none is public, so a game's query sees
+  them only by type name (in an archetype, a remote `list`, an
+  inspector). A copy that lands held, of a node holding a component off
+  whose game has it, over a held node whose game has none, has the
   game's put on and taken off again as it lands, which its `Add` and
   `Remove` observers see.
 - Taking the mark off puts the flag back as the node would have it
@@ -573,13 +635,26 @@ The limits of what a write can be seen as:
 - A clone's filter is asked only of what the copied node has, so where
   the hold takes a component off, nothing it does about that component
   differs from leaving it alone: an opt-in clone that allows it, with a
-  holder, copies none; one that denies it alone
-  (`without_required_by_components`) copies the game's with the record;
-  and `InsertMode::Keep` over a node the kit doesn't hold that has its
-  own puts the game's over it. Bevy offers
-  the clone behaviour of no component the source lacks, and the
-  stand-in, which the node has, can't stand for a filter that is not
-  told of it (#45).
+  holder, copies none; and one that denies it alone
+  (`without_required_by_components`), which leaves the stand-in, copies
+  the game's with the record. Bevy offers the clone behaviour of no
+  component the source lacks, and tells none what it left out (#45).
+- A deny of a part alone under `InsertMode::Keep`, onto a held node the
+  game gave none of it, brings it, for every kind: the stand-in, which
+  the deny leaves and the node lacks, is copied, and says the clone took
+  the part.
+- An opt-in clone that allows a part only where the node lacks it
+  (`allow_if_new`), with a game's holder, onto a held node that shows
+  it, leaves the node's own, as one that doesn't allow it: nothing tells
+  the two apart.
+- A move under `InsertMode::Keep`, or an opt-in move of a game's
+  holder, onto a held node with no accessibility node or colour of its
+  own: Bevy runs the step the kit queues at the removal from the moved
+  node, before it writes the copy, and nothing of the kit's after. So
+  the flag and the colours the move writes there are taken as the
+  node's own as the copied node showed them: a copy of a hidden node
+  stays hidden once let go of. A copy that isn't a move lands after its
+  write.
 - A key a game takes off a held node can't be seen, because the node has
   none, so the one from before comes back. A key that comes with a
   component a game puts on a held node because that component requires
@@ -608,7 +683,11 @@ What it costs:
   its `on_insert` hook, which looks at the record's stage and returns
   unless it is a copy landing.
 - A copy reads each record on the node it copies, once, and is held, or
-  has what it keeps put back, at the clone's flush. A fade puts the
+  has what it keeps put back, at the clone's flush. Each stand-in is
+  one more sparse component, kept by an observer of its part's `Add`
+  and `Remove`, which queues work only for a node a record holds, or
+  for any node for a whole component's (`fading/*`, `idle/*`,
+  `screen_appears/*` in the benches). A fade puts the
   colours back from a command as it lets go, through a query of its own,
   once per node; while it fades, it tells a colour written by its tick,
   as Bevy's `Changed` does (`fading/*` in the benches).
