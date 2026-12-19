@@ -2,16 +2,17 @@
 //! and every frame each skinned widget eases ([`SkinEasing`]) towards the
 //! look of its [`VisualState`], its pattern, lift and tilt included.
 
-use bevy::{picking::Pickable, prelude::*, ui::widget::ImageNodeSize};
+use bevy::prelude::*;
 use headless_ui::{
     interaction::VisualState,
-    paint::{ContentInk, ContentPainter, Ink, tint_image},
+    paint::{ContentInk, ContentPainter, Ink},
+    redraw::ImageRedraw,
 };
 
 use super::{EDGE_WIDTH, Shade, Skin, SkinIcon};
 use crate::{
-    pattern::{LAYER_OVERFLOW, PatternFill, PatternLayer, TILE_PX},
-    theme::{Palette, themed},
+    pattern::{PatternFill, PatternLayer, pattern_layer},
+    theme::{Palette, Tint, themed},
 };
 
 /// The look currently on screen, between two [`Skin`] looks while easing.
@@ -104,7 +105,6 @@ impl Default for SkinEasing {
 pub(super) fn print_patterns(
     insert: On<Insert<Skin>>,
     widgets: Query<(&Skin, Has<SkinPattern>)>,
-    palette: Res<Palette>,
     mut commands: Commands,
 ) {
     let Ok((skin, printed)) = widgets.get(insert.entity) else {
@@ -113,26 +113,15 @@ pub(super) fn print_patterns(
     let Some(fill) = skin.pattern().filter(|_| !printed) else {
         return;
     };
+    // Printed in the resting look's ink, none if it prints nothing.
+    let ink = skin
+        .idle
+        .pattern
+        .map_or(Tint::color(Color::NONE), |p| p.ink);
     let layer = commands
-        .spawn((
-            PatternLayer { scale: fill.scale },
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0),
-                right: px(0),
-                top: px(0),
-                bottom: px(0),
-                border_radius: skin.border_radius(),
-                overflow: LAYER_OVERFLOW,
-                ..default()
-            },
-            ImageNode {
-                image: fill.pattern.handle(),
-                color: skin.idle.resolve(&palette).pattern,
-                rect: Some(Rect::new(0.0, 0.0, TILE_PX as f32, TILE_PX as f32)),
-                ..default()
-            },
-            Pickable::IGNORE,
+        .spawn_scene(pattern_layer(
+            PatternFill { ink, ..fill },
+            skin.border_radius(),
         ))
         .id();
     commands
@@ -160,7 +149,7 @@ pub(super) fn animate_skins(
     time: Res<Time>,
     mut widgets: Query<SkinQuery>,
     // Disjoint from the icons the painter tints.
-    mut layers: Query<(&mut ImageNode, &mut ImageNodeSize, &mut PatternLayer), Without<SkinIcon>>,
+    mut layers: Query<(ImageRedraw, &mut PatternLayer), Without<SkinIcon>>,
     mut painter: ContentPainter,
     (palette, easing): (Res<Palette>, Res<SkinEasing>),
 ) {
@@ -196,14 +185,12 @@ pub(super) fn animate_skins(
         }
         *transform = shade.transform();
         if let Some(SkinPattern(layer)) = pattern
-            && let Ok((mut image, mut size, mut layer)) = layers.get_mut(*layer)
+            && let Ok((mut image, mut layer)) = layers.get_mut(*layer)
         {
-            tint_image(&mut image, &mut size, shade.pattern);
+            image.tint(shade.pattern);
             // A look printed with another pattern prints with it.
             if let Some(PatternFill { pattern, scale, .. }) = look.pattern {
-                if image.image != pattern.handle() {
-                    image.image = pattern.handle();
-                }
+                image.retexture(pattern.handle());
                 if layer.scale != scale {
                     layer.scale = scale;
                 }

@@ -14,8 +14,10 @@
 //!   worked out from the mouse, the fingers, the keyboard and scrolls; the
 //!   fix for quick taps that would leave buttons stuck pressed.
 //! - [`paint`]: colours the text, icons and marks inside a widget with its
-//!   look's [`ContentInk`](paint::ContentInk), and any image without laying
-//!   the screen out again ([`tint_image`](paint::tint_image)).
+//!   look's [`ContentInk`](paint::ContentInk).
+//! - [`redraw`]: [`ImageRedraw`](redraw::ImageRedraw), which changes how
+//!   an image is drawn, its colour, the part of its texture it shows or the
+//!   texture itself, without laying the screen out again.
 //! - [`scroll`]: [`Scroll`](scroll::Scroll), a column that scrolls by touch
 //!   drag and wheel, flings, and lets controls in it activate on a tap.
 //! - [`overscroll`]: the edge glow of a scroll or swipe pulled past its end.
@@ -47,6 +49,7 @@ pub mod interaction;
 pub mod layout;
 pub mod overscroll;
 pub mod paint;
+pub mod redraw;
 pub mod safe_area;
 pub mod scroll;
 pub mod tokens;

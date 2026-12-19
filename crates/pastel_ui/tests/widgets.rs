@@ -17,7 +17,7 @@ use pastel_ui::{
         StepperValue,
     },
     headless::{Choice, Pager, Stepper, StepperKey, stepper_self_update},
-    pattern::{Pattern, PatternFill, PatternLayer, TILE_PX, patterned},
+    pattern::{Pattern, PatternFill, PatternLayer, TILE_PX, pattern_layer, patterned},
     scroll::PastelScroll,
     skin::{self, Skin},
     theme::{self, Palette, TARGET_MIN, Tint},
@@ -176,6 +176,139 @@ fn a_patterned_skin_prints_under_the_content() {
         app.world().get::<Text>(children[1]).is_some()
             || app.world().get::<Children>(children[1]).is_some()
     );
+}
+
+/// A pattern is drawn over the whole of its node from the frame it
+/// spawns, and from the frame it resizes: stretched over the node, the
+/// part of the tiled texture it shows fitted to the node's size in that
+/// same frame from the tile's corner, inside its node's corners, in its
+/// pattern and ink. On a skinned widget and on a printed card alike.
+///
+/// Wrong answer: an image sized to its texture rect ([`NodeImageMode::Auto`]),
+/// which Bevy draws in the proportions it measured a frame earlier: a
+/// square in the middle of a wide button as it spawns, a narrow strip of
+/// a widened one.
+#[test]
+fn a_pattern_covers_its_node_from_the_frame_it_spawns_or_resizes() {
+    let mut app = app();
+    let fill = PatternFill::new(Pattern::Grain, Tint::TEXT).scaled(10.0);
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Start }
+        Children [
+            @PastelTextButton { @label: "Pour", @skin: skin::BUTTON_FORWARD }
+            Node { width: px(200), height: px(60) }
+            --
+            @patterned(fill, BorderRadius::all(px(12)))
+            Node { width: px(300), height: px(100) }
+        ]
+    });
+    let palette = *app.world().resource::<Palette>();
+    let skin_ink = skin::BUTTON_FORWARD.idle.resolve(&palette).pattern;
+    let skin_pattern = skin::BUTTON_FORWARD.pattern().unwrap().pattern;
+    let card_ink = fill.ink.resolve(&palette);
+    let covered = |app: &mut App, when: &str| {
+        let layers = all::<With<PatternLayer>>(app);
+        assert_eq!(layers.len(), 2, "{when}");
+        for layer in layers {
+            let parent = app.world().get::<ChildOf>(layer).unwrap().parent();
+            assert_eq!(corners(app, layer), inner_corners(app, parent), "{when}");
+            let (pattern, ink) = match app.world().get::<Skin>(parent) {
+                Some(_) => (skin_pattern, skin_ink),
+                None => (fill.pattern, card_ink),
+            };
+            let image = app.world().get::<ImageNode>(layer).unwrap();
+            assert_eq!(image.image, pattern.handle(), "{when}");
+            assert_eq!(image.color, ink, "{when}");
+            assert_eq!(image.image_mode, NodeImageMode::Stretch, "{when}");
+            let scale = app.world().get::<PatternLayer>(layer).unwrap().scale;
+            let tiles = size(app, layer) / scale;
+            let rect = image.rect.unwrap();
+            assert_eq!(rect.min, Vec2::ZERO, "{when}");
+            assert!(
+                (rect.size() - tiles * TILE_PX as f32).abs().max_element() < 0.5,
+                "{when}: {rect:?} for {tiles} tiles"
+            );
+        }
+    };
+    app.update();
+    covered(&mut app, "spawned");
+    for node in all::<With<PatternLayer>>(&mut app) {
+        let parent = app.world().get::<ChildOf>(node).unwrap().parent();
+        let width = size(&app, parent).x;
+        app.world_mut().get_mut::<Node>(parent).unwrap().width = px(width + 90.0);
+    }
+    app.update();
+    covered(&mut app, "resized");
+}
+
+/// The radii of `node`'s corners as drawn, in physical px.
+fn corners(app: &App, node: Entity) -> [Vec2; 4] {
+    let r = app
+        .world()
+        .get::<ComputedNode>(node)
+        .unwrap()
+        .border_radius();
+    [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
+}
+
+/// The radii of the inner edge of `node`'s frame, which Bevy draws each
+/// its corner's radius less the frame's width there.
+fn inner_corners(app: &App, node: Entity) -> [Vec2; 4] {
+    let border = app.world().get::<ComputedNode>(node).unwrap().border;
+    let (min, max) = (border.min_inset, border.max_inset);
+    let insets = [min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y)];
+    let outer = corners(app, node);
+    std::array::from_fn(|i| (outer[i] - insets[i]).max(Vec2::ZERO))
+}
+
+/// A skin's layer is printed in the ink of the skin's resting look as soon
+/// as the skin is put on, before the widget first eases: none at all for a
+/// skin that prints only under a finger.
+///
+/// Wrong answers: one ink for every layer; and a skin's first pattern's
+/// ink, which would print a resting button with its hover dots.
+#[test]
+fn a_skin_prints_in_its_resting_ink_from_the_start() {
+    let mut app = app();
+    let palette = *app.world().resource::<Palette>();
+    for skin in [skin::BUTTON_FORWARD, skin::BUTTON] {
+        let widget = app.world_mut().spawn((Node::default(), skin)).id();
+        app.world_mut().flush();
+        let layer = app.world().get::<Children>(widget).unwrap()[0];
+        assert_eq!(
+            app.world().get::<ImageNode>(layer).unwrap().color,
+            skin.idle.resolve(&palette).pattern
+        );
+    }
+    assert_eq!(
+        skin::BUTTON.idle.resolve(&palette).pattern,
+        Color::NONE,
+        "the control: a skin that prints nothing at rest"
+    );
+}
+
+/// A pattern layer is a scene like any other: what a scene puts on it
+/// patches the layer, and keeps the rest of it.
+///
+/// Wrong answer: a layer inserted whole, under which a scene's `Node`
+/// replaces the layer's own, and the layer no longer fills its parent.
+#[test]
+fn a_pattern_layer_takes_a_patch() {
+    let mut app = app();
+    let fill = PatternFill::new(Pattern::Grain, Tint::TEXT);
+    app.world_mut().commands().spawn_scene(bsn! {
+        Node { width: px(200), height: px(100) }
+        Children [ @pattern_layer(fill, BorderRadius::ZERO) Node { top: px(8) } ]
+    });
+    frames(&mut app, 2);
+    let layer = one::<PatternLayer>(&mut app);
+    let node = app.world().get::<Node>(layer).unwrap();
+    assert_eq!(node.position_type, PositionType::Absolute);
+    assert_eq!(
+        (node.top, node.right, node.bottom, node.left),
+        (px(8), px(0), px(0), px(0))
+    );
+    assert_eq!(size(&app, layer), Vec2::new(200.0, 92.0));
 }
 
 /// A printed card or button is as tall as its layout, not its texture: a

@@ -173,6 +173,9 @@ pub fn steady() -> Vec<Scenario<Steady>> {
                 Steady::easing(kit, rows)
             }));
         }
+        all.push(Scenario::new(format!("resizing/{name}"), move || {
+            Steady::resizing(kit)
+        }));
         let of_a_list: [(&str, OfList); 3] = [
             ("fading", Steady::fading),
             ("scrolling", Steady::scrolling),
@@ -349,6 +352,22 @@ impl Steady {
         }
         frames(&mut app, 2);
         Self::new(app, |_| {})
+    }
+
+    /// The tea party's screen narrowed by a tenth of the window, and
+    /// widened back, every other frame: its widgets laid out at the new
+    /// width and their patterns refitted. The window keeps its size, so
+    /// what a dragged window's edge costs past that (every node and text
+    /// taken up again at the new size) isn't timed here.
+    pub fn resizing(kit: Kit) -> Self {
+        let mut app = showing(kit.ready(), kit.tea_party());
+        let screen = one::<SafeAreaRoot>(&mut app);
+        let mut narrower = true;
+        Self::new(app, move |app| {
+            let mut node = app.world_mut().get_mut::<Node>(screen).expect("a screen");
+            node.width = percent(if narrower { 90 } else { 100 });
+            narrower = !narrower;
+        })
     }
 
     /// A finger scrolling a list of `rows` controls up and down.
