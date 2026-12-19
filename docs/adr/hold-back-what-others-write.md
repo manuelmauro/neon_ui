@@ -1,0 +1,248 @@
+---
+type: Architecture Decision Record
+title: Hold back what others write
+description: 'A whole component the kit overrides on nodes a game writes too (the fade''s Pickable and keys; a carousel''s keys off pages without the focus; InteractionDisabled held by scrolls, steppers, pagers, choices and dropdowns; the not-allowed cursor of a widget that looks disabled) is held back through crate::hold: how a held node has it (off, on, or at a value) is the component''s own policy, every holder of it on a node shares one record there (what the node would have without them, and the set of holders), others'' writes are recorded and the latest put back once the last holder lets go, and a holder lets go however it is taken off. The carousel takes a page off the keys by holding each node''s TabIndex and AutoDirectionalNavigation off, never through a TabGroup, and the keys go with the focus.'
+tags: [architecture, input, focus]
+generated:
+  by: arkouda/0.8.0
+  at: 2026-12-18T17:36:38Z
+status: draft
+lifecycle: proposed
+deciders: [manuelmauro]
+---
+
+# Hold back what others write
+
+## Status
+
+Proposed
+
+## Context
+
+Some widgets need a node they don't own to have a component their own
+way for a while. A fade holds every node under it off the pointer, out
+of the tab order, off the arrows and hidden from screen readers. A
+carousel takes the pages it hasn't committed out of the tab order.
+
+The carousel did it by saving the page's `TabGroup` and putting a modal
+one in its place (`Parked(Option<TabGroup>)`), then restoring the saved
+one on commit. That had two writers for one component. A game's own
+`TabGroup`, put on a page that wasn't committed, replaced the modal one
+and put the page back in the tab order. The restore on commit then threw
+the game's group away. The lever was also wrong in itself. Bevy 0.20.1's
+`TabNavigation::navigate_in_group` (bevy_input_focus, `tab_navigation.rs`)
+gathers every `TabGroup` that isn't modal wherever it is, so a modal
+group on the page can't take a group of the game's inside it out of the
+order. `gather_focusable` leaves out only nodes whose `InheritedVisibility`
+is false, nodes without a `TabIndex` or with a negative one, and what
+lies under a modal group it doesn't start from. A carousel can't use the
+first for a page that is sliding in, which shows. The last can't hold
+against groups elsewhere. `AcquireFocus` focuses any node with a
+`TabIndex`, even a negative one.
+
+The fade had already solved the two-writer problem: while it holds a
+component, others' writes are recorded and the latest is put back when
+it lets go (`anim/held.rs`). But that code was tied to the fade's own
+`Faded` component.
+
+`InteractionDisabled` had five writers in the kit besides the game, none
+of which held the game's write back. A stepper took it off a key as the
+value left the key's end, a pager off a step, a choice off its options
+as it was unlocked, so a game's own lock on that part was lost. A neon
+dropdown kept a flag of whether the lock was its own, and lost a lock
+the game put on while its own was there. A scroll's hold kept its own
+record (`HeldByScroll { locked }`), a public field a game could write,
+and the dropdown had to know of it by name. The cursor was a sixth:
+`interactive()` put the "not allowed" `EntityCursor` on as
+`InteractionDisabled` came and the pointer back as it went, throwing a
+game's own cursor away; and since a scroll's hold puts
+`InteractionDisabled` on a control that keeps its enabled look, the
+control showed "not allowed" while it looked enabled. Bevy 0.20.1's
+picking (`bevy_picking`, `cursor.rs`, `update_cursor`, in `PreUpdate`
+at `PickingSystems::Last`) copies the hovered entity's `EntityCursor`,
+or its nearest ancestor's, to the window.
+
+A first cut kept a record per holder for the keys and for a value, and
+a shared record only for the lock. That needed three traits, three
+record types and three ways to register; it allowed one holder of a
+value only, since two would each take the other's held value for a
+write; and a holder's count could drift from the holders on the node,
+as a public holder taken off by hand left the node locked for good.
+
+## Decision
+
+- `crate::hold` holds the one model for a whole component held on a
+  node another writes too. How a held node has the component is the
+  component's own policy (`Holdable::HELD`, a `HeldAs`), not the
+  holder's:
+  - **off** the node (`TabIndex`, `AutoDirectionalNavigation`: the
+    `Keys`): a write is an insert, seen by an `Insert` observer and
+    taken off again at once;
+  - **on** it, a marker (`InteractionDisabled`): a write is an insert,
+    seen by an `Insert` observer, or a removal, seen by a `Remove`
+    observer and put back at the next command flush;
+  - **at a value** (`Pickable` at `IGNORE`, `EntityCursor` at "not
+    allowed"): a write is a change, seen by change tick when
+    `hold_back::<T>` runs, which its reader schedules before it reads
+    the component (the fade's in `Last` before it dims, the cursor's in
+    `PreUpdate` before picking), or a removal, seen by a `Remove`
+    observer and put back at the next command flush.
+- Since the held value is the component's, every holder of it on a
+  node holds it alike, and they share one record of it there
+  (`Held<T>`): what the node would have without any of them (the latest
+  write by anyone else, or what it had), the tick of the kit's own last
+  write made from a command, and the set of holders, by component id.
+  The first holder writes the held value and makes the record; the last
+  one to let go takes the record off and puts back what it says. Any
+  number of holders hold any component, each knowing nothing of the
+  others, and the record can say whether the node would have it without
+  one named holder (`Held::has_without`).
+- The kit's own writes to a held node made from a command (taking it
+  over, holding it anew after a removal) are known by their tick, which
+  the record keeps; each moves the world's change tick on, so that a
+  write straight after isn't taken for the kit's. Those made in
+  `hold_back` are older than its next run. The record never leaves the
+  node while it is held.
+- A holder is a marker component on each node it holds (`Holder`,
+  naming the components it holds: one, or a tuple), put on by `hold`
+  and taken off by `let_go`. Its `on_remove` hook (`released`) lets go
+  of what it holds, so a holder taken off any way, by `let_go`, by the
+  game, or with a bundle, lets go, and the set of holders can't drift
+  from the holders on the node. The fade's `Faded` also keeps what it
+  holds by rules of its own (the hidden flag, its colours), which its
+  caller puts back from the holder `let_go` gives back.
+- The observers of each component are added once, however many
+  holders hold it (`hold::register::<H>`, idempotent per component),
+  and a hold without them trips a debug assertion.
+- The kit's holders of `InteractionDisabled` are a scroll's or swipe's
+  hold on the control it took the gesture from (`HeldByScroll`), a
+  stepper's key at its end, a pager's step with nowhere to turn, the
+  options of a locked `Choice`, and a `Dropdown` whose `disabled` is
+  set. The headless `Dropdown` has the `disabled` field, as `Choice`
+  does; a neon dropdown keeps its own in step with it both ways, as it
+  does `selected` and `open`. `HeldByScroll` is public to read, has no
+  state and can't be made outside the kit; taken off, it lets go.
+- A part is held exactly while its reason holds, worked out from the
+  part up in each frame something it goes by may have changed: a key
+  while the stepper nearest around it is at the key's end, a step while
+  the pager nearest around it has nowhere to turn it, an option while it
+  is a child of a `disabled` choice. Each part's check runs in a frame
+  its owners changed (by their change ticks), or a part, an owner or any
+  node's parent was put on or taken off since it last ran (`Insert` and
+  `Remove` observers mark one resource changed, `PartsMoved`, which the
+  checks read by its tick). A key's and a step's way are immutable
+  components, so they are given anew only by an insert, which is seen. A
+  holder left on what is no longer a part is let go of by the same
+  check, and a dropdown's as `Dropdown` is taken off.
+  A scroll's hold on a control that no scroll or swipe around it holds
+  any more (moved out mid-drag, whose drag end, heard through the
+  control's ancestors, can't come) is let go of after the drags end in
+  `PreUpdate`.
+- A widget's cursor is held at "not allowed" exactly while it is
+  interactive and looks disabled: locked, unless only a scroll's hold
+  locks it, which it does only to refuse the release, and then only
+  while it would be locked without that hold (`looks_disabled`, which
+  the look uses too). When that ends, or the widget stops being
+  interactive, the game's latest cursor is put back. It is held and let
+  go of at the command flush after anything it goes by changes: the lock
+  or `Interactive` put on or taken off (`Insert` and `Remove`
+  observers), or a holder of the lock joining or leaving its record
+  (`Holdable::holders_changed`, since nothing else marks that). So it
+  follows a lock before picking next copies the cursor to the window
+  (`UiPhase::Ready` holds back the game's writes before that), and the
+  window shows a lock made between frames in the frame it is first
+  seen. The pointer `interactive()` gives is only the one it starts
+  with.
+- Putting a tab of Bevy's `TabList` back on the keys marks the list's
+  `SelectedTab` changed (`Holdable::put_back` of `TabIndex`): Bevy
+  0.20.1's `update_tablist_derived_state` (bevy_ui_widgets, `tabs.rs`)
+  works out a list's roving index and selection only from tabs with a
+  `TabIndex`, and only when something it watches changes, which an
+  index put back is not.
+- What a holder holds a node for is its own, but what counts as under a
+  node is the kit's `UiTree` (see `popups-are-roots-under-their-owner`):
+  a node's popups are under it for the fade and the carousel alike.
+- A carousel takes every page but the one with the focus off the keys
+  by holding the keys off every node on it, the page included. That
+  covers whatever comes there later, popups included, and a carousel on
+  such a page. It never touches a `TabGroup`. The page with the keys is
+  the committed page once the pan is half way to it, and until then the
+  page it is leaving: the keys go with the focus, so the focused node is
+  never off them. A node is held exactly while it, or anything it is
+  under, is a page marked `Parked`. `hold_where_parked` applies that rule
+  to a subtree whenever a page is parked or given the keys; whenever a
+  node is spawned or moved onto or off a parked page, as a child or a
+  popup (`Insert`/`Remove` of `ChildOf` and `PopupOf`); and a page moved
+  into or out of a carousel is parked or let go of as it moves. Each of
+  these is applied at the next command flush.
+- Focus on a node off the keys is let go, in `PostUpdate` after the
+  pages are placed and in `PreUpdate` before keys are sent, as the fade
+  lets go of focus under it.
+- Pointer input is left to the carousel's own shields, which follow the
+  committed page at once. They are entities the carousel spawns and
+  owns, so there is no second writer.
+
+What this does not cover, each held by a rule of its own:
+
+- **A field of a component.** The screen readers' hidden flag on an
+  `AccessibilityNode` is held by the fade (`anim/held.rs`) and by
+  `Decoration`, each by value, and each knows of the other by name. A
+  third holder of that flag would have to be taught to both.
+- **Colours** the fade dims, multiplied through nested fades each frame
+  (`ColourTracks`).
+- **A value that isn't a constant.** The held value is the component's
+  `const`; a component held at a value worked out at run time (a focus
+  ring's `Outline`, from the `FocusRing` resource) would need the policy
+  to give it from the world.
+
+## Consequences
+
+- A game's tab groups on or in a page are its own: Tab passes a page
+  off the keys by whatever groups are there, and a page given the keys
+  keeps the group the game gave it.
+- A page sliding in or out is off the arrows too. Before, it was only
+  out of Tab.
+- During the first half of a slide, the page going away keeps the keys
+  and the focus, and the page coming in, though it takes taps, is off
+  the keys until the pan is half way to it.
+- A key that a game writes on a held node is recorded and is the node's
+  once it is let go. One that a game takes off a held node can't be
+  seen, because the node has none, so the one from before comes back.
+  The same goes for a key that comes with a component the game puts on
+  a held node because that component requires it (Bevy's `Tab` requires
+  `TabIndex(-1)`): it is recorded as the latest write, over one the game
+  made before.
+- An insert that inserts nothing on a held node that has the component
+  (`insert_if_new`, `try_insert_if_new`, or a component that requires
+  it) makes no `Insert` and leaves no change tick, so it is not seen: a
+  game that asks for a lock "if there is none" on a node the kit holds
+  locked gets none once the kit lets go.
+- A game's lock on a stepper's key, a pager's step, a choice's option or
+  a dropdown is the part's whatever the kit does: put on or taken off
+  while the kit locks the part, it is the part's once nothing in the
+  kit holds it. A lock the game takes off a part the kit still holds is
+  put back at the next command flush, so for that moment the part is
+  unlocked to `Remove` and `Add` observers.
+- A part the game moves, reuses or strips is held or let go of by the
+  next frame's check, and a control moved out of its scroll mid-drag by
+  the end of that frame's `PreUpdate`. A frame in which a part, an owner
+  or any node's parent came or went, or an owner changed, costs a walk
+  up from each stepper key and pager step and a look at each choice
+  option's parent; during a drag, a look at the held control's
+  ancestors. A settled screen costs none of it: the checks read a tick
+  and the owners' change ticks, and the cursor is held by observers.
+  Every `ChildOf` insert or removal, and each of a part's or owner's,
+  runs one more observer, which only marks `PartsMoved`.
+- A control a scroll holds off looks disabled, and shows "not allowed",
+  exactly while it would be locked without the hold. A control already
+  locked when a drag starts on it is held too.
+- A game's cursor on a control is the control's whenever it doesn't look
+  disabled, whatever it wrote meanwhile; one it took away then is gone
+  after. One a game writes in `PreUpdate`, before picking reads it but
+  after the kit holds it back, shows for that frame. A holder of a value
+  that lets go before `hold_back` runs in a frame puts back what was
+  recorded as of its last run, so each reader schedules both its
+  `hold_back` and its let go accordingly.
+- Every `ChildOf` and `PopupOf` insert or removal runs one more
+  observer. It walks the node's ancestors and queues work only under a
+  parked page, or for a held node, as the fade's newcomer observers do.

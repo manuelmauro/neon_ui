@@ -15,6 +15,7 @@ use bevy::{
 
 use crate::{
     anim::Faded,
+    hold::{self, Holder},
     popup::{PopupOf, Popups, UiTree},
     safe_area::SafeAreaRoot,
 };
@@ -29,8 +30,9 @@ pub const DROPDOWN_Z: i32 = 100;
 ///
 /// An [`Activate`] on the dropdown (a tap, or Enter or Space while it has
 /// focus) opens it, or closes it; so does an arrow key while it has focus
-/// and is closed, and so does setting [`Dropdown::open`]. With
-/// [`InteractionDisabled`] it doesn't open, and an open one closes; so does
+/// and is closed, and so does setting [`Dropdown::open`]. Locked, with
+/// [`InteractionDisabled`] (which [`Dropdown::disabled`] holds on it), it
+/// doesn't open, and an open one closes; so does
 /// one hidden, by `Visibility::Hidden` or `Display::None` on it or around
 /// it. While it is laid out to no size its popup hides, and takes no
 /// presses.
@@ -82,6 +84,43 @@ pub struct Dropdown {
     pub selected: usize,
     /// Whether its popup is open.
     pub open: bool,
+    /// Whether it is locked: it holds `InteractionDisabled` on the
+    /// dropdown while set, by the rule of [`crate::hold`]. A lock the game
+    /// puts on the dropdown itself, or takes off, meanwhile or at any
+    /// time, is the dropdown's once nothing in the kit holds it locked.
+    pub disabled: bool,
+}
+
+/// A dropdown whose [`Dropdown::disabled`] is set: held locked.
+#[derive(Component, Debug, Default)]
+#[component(on_remove = hold::released::<Self>)]
+pub(crate) struct LockedDropdown;
+
+impl Holder for LockedDropdown {
+    type Holds = InteractionDisabled;
+}
+
+/// Locks each new or changed dropdown that is `disabled`, and lets go of
+/// each that no longer is.
+fn lock_dropdowns(
+    dropdowns: Query<(Entity, &Dropdown, Has<LockedDropdown>), Changed<Dropdown>>,
+    mut commands: Commands,
+) {
+    for (entity, dropdown, held) in &dropdowns {
+        if dropdown.disabled != held {
+            commands
+                .entity(entity)
+                .queue_silenced(hold::holding::<LockedDropdown>(dropdown.disabled));
+        }
+    }
+}
+
+/// Lets go of the lock of a node that is no longer a dropdown, as it
+/// stops being one.
+fn unlock_undropped(remove: On<Remove<Dropdown>>, mut commands: Commands) {
+    commands
+        .entity(remove.entity)
+        .queue_silenced(hold::holding::<LockedDropdown>(false));
 }
 
 /// Where a [`Dropdown`]'s popup goes, in dp: under the dropdown, `gap`
@@ -1028,6 +1067,7 @@ fn scroll_into_view(
 /// placed, then focused options scrolled into view, before layout, from
 /// where the last layout put the dropdowns and their popups.
 pub(super) fn plugin(app: &mut App) {
+    hold::register::<LockedDropdown>(app);
     app.add_plugins(crate::popup::PopupPlugin)
         .register_type::<Dropdown>()
         .register_type::<DropdownLayer>()
@@ -1042,13 +1082,22 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(open_with_arrows)
         .add_observer(pick_option)
         .add_observer(remove_popups)
+        .add_observer(unlock_undropped)
         // Assistive technology is told of the popups as they now are, with
         // the rows just spawned.
         .add_systems(
             Update,
-            (sync_popups, describe_dropdowns)
-                .chain()
-                .in_set(UiPhase::Behaviour),
+            (
+                // After the kits' dropdowns tell their parts of a lock
+                // (`Parts`), and before the states follow it, so it shows
+                // in the frame it is set.
+                lock_dropdowns
+                    .in_set(UiPhase::VisualStates)
+                    .before(crate::interaction::update_visual_states),
+                (sync_popups, describe_dropdowns)
+                    .chain()
+                    .in_set(UiPhase::Behaviour),
+            ),
         )
         // An option is scrolled into view once its popup is laid out where
         // it was placed.

@@ -80,6 +80,7 @@ impl Plugin for HeadlessUiPlugin {
         use interaction::VisualState;
         use schedule::UiPhase;
         schedule::add_phases(app);
+        hold::register::<interaction::LooksDisabled>(app);
         app.init_resource::<tokens::TextScale>()
             .register_type::<tokens::TextScale>()
             .register_type::<VisualState>()
@@ -96,9 +97,17 @@ impl Plugin for HeadlessUiPlugin {
                     .run_if(resource_changed::<tokens::TextScale>)
                     .in_set(UiPhase::Structure),
             )
+            .add_systems(
+                PreUpdate,
+                // Before picking sets the window's cursor from the widget's
+                // (in `PickingSystems::Last`, after `Ready`): the game's
+                // writes to a cursor held at "not allowed" held back. The
+                // cursor is held and let go of as the lock changes.
+                hold::hold_back::<bevy::picking::cursor::EntityCursor>.in_set(UiPhase::Ready),
+            )
+            .add_observer(interaction::lock_put_on)
+            .add_observer(interaction::lock_taken_off)
             .add_observer(interaction::track_touch_presses)
-            .add_observer(interaction::show_disabled_cursor)
-            .add_observer(interaction::show_enabled_cursor)
             .add_observer(a11y::hide_new_nodes)
             .add_systems(
                 Update,

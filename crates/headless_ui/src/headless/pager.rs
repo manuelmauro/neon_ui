@@ -8,10 +8,12 @@ use bevy::{
     ui_widgets::Activate,
 };
 
+use super::PartsMoved;
 use super::carousel::{Carousel, ReducedMotion, release_target};
 use crate::{
+    hold::{self, Holder},
     overscroll::{Edge, Overscroll},
-    scroll::{Controls, DRAG_SLOP, control_of, hold, path, release},
+    scroll::{Controls, DRAG_SLOP, control_of, hold_control, path, release_control},
 };
 
 /// A page among `pages`, for a list too long for one screen, turned by the
@@ -48,10 +50,14 @@ impl Pager {
 }
 
 /// Which way a [`Pager`]'s step turns the page. A step that has nowhere to
-/// turn (back on the first page, on on the last) is disabled
-/// (`InteractionDisabled`), and enabled again once it has.
+/// turn (back on the first page, on on the last) is locked
+/// (`InteractionDisabled`), and let go of once it has, held so by the rule
+/// of [`crate::hold`]: a lock the game puts on a step, or takes off, is
+/// the step's once nothing in the kit holds it locked. Given anew by an
+/// insert, not changed in place, so its lock follows it as it is given.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
+#[component(immutable)]
 pub enum PagerStep {
     #[default]
     Previous,
@@ -77,32 +83,49 @@ fn turn(entity: Entity, step: PagerStep, pagers: &mut Query<&mut Pager>, command
     }
 }
 
-/// Disables each step of a new or changed pager that has nowhere to turn,
-/// and enables the others, as a stepper's keys at the ends of its range;
-/// and a step spawned into a pager (a page built again) as it comes.
+/// A pager's step with nowhere to turn: held locked.
+#[derive(Component, Debug, Default)]
+#[component(on_remove = hold::released::<Self>)]
+pub(crate) struct NowhereToTurn;
+
+impl Holder for NowhereToTurn {
+    type Holds = InteractionDisabled;
+}
+
+/// Locks each pager's step that has nowhere to turn, and lets go of
+/// every other: a step is held exactly while the pager it turns (the
+/// nearest around it) has nowhere to turn it to. In a frame a pager
+/// turned, or a part or what is around one came, went or moved
+/// ([`PartsMoved`]), so a step moved under a pager, or out from under it,
+/// or one that stops being a step, is locked or let go of as it is, as a
+/// stepper's keys are. A frame with none of these costs nothing here.
 pub(super) fn disable_pager_steps(
-    steps: Query<(Entity, Ref<PagerStep>, Has<InteractionDisabled>)>,
+    moved: Res<PartsMoved>,
+    turned: Query<(), Changed<Pager>>,
+    steps: Query<(Entity, &PagerStep, Has<NowhereToTurn>)>,
+    strays: Query<Entity, (With<NowhereToTurn>, Without<PagerStep>)>,
     parents: Query<&ChildOf>,
-    pagers: Query<Ref<Pager>>,
+    pagers: Query<&Pager>,
     mut commands: Commands,
 ) {
-    for (entity, step, disabled) in &steps {
-        // The pager the step turns: the nearest around it.
-        let Some(pager) = parents
+    if !moved.is_changed() && turned.is_empty() {
+        return;
+    }
+    for (entity, &step, held) in &steps {
+        let nowhere = parents
             .iter_ancestors(entity)
             .find_map(|ancestor| pagers.get(ancestor).ok())
-        else {
-            continue;
-        };
-        if !pager.is_changed() && !step.is_added() {
-            continue;
+            .is_some_and(|pager| pager.turned(step) == pager.page);
+        if nowhere != held {
+            commands
+                .entity(entity)
+                .queue_silenced(hold::holding::<NowhereToTurn>(nowhere));
         }
-        let nowhere = pager.turned(*step) == pager.page;
-        if nowhere && !disabled {
-            commands.entity(entity).try_insert(InteractionDisabled);
-        } else if !nowhere && disabled {
-            commands.entity(entity).try_remove::<InteractionDisabled>();
-        }
+    }
+    for entity in &strays {
+        commands
+            .entity(entity)
+            .queue_silenced(hold::holding::<NowhereToTurn>(false));
     }
 }
 
@@ -223,6 +246,11 @@ impl PageSwipe {
     /// second (it would no longer flick), and between drags.
     pub fn velocity(&self) -> Vec2 {
         self.velocity
+    }
+
+    /// Whether the swipe holds `control` off, the control it started on.
+    pub(crate) fn holds(&self, control: Entity) -> bool {
+        self.held == Some(control)
     }
 
     /// Adds a move of `delta` dp at `now` seconds: measures the drag's
@@ -364,7 +392,7 @@ pub(super) fn swipe_pages(
         if swipe.sideways == Some(true) {
             swipe.taken = swipe.travelled.x;
             if let Some(control) = control_of(drag.original_event_target(), &parents, &controls) {
-                commands.entity(control).queue_silenced(hold);
+                commands.entity(control).queue_silenced(hold_control);
                 swipe.held = Some(control);
             }
         }
@@ -408,7 +436,7 @@ pub(super) fn forget_lost_swipes(
         }
         overscroll.release();
         if let Some(control) = std::mem::take(&mut *swipe).held {
-            commands.entity(control).queue_silenced(release);
+            commands.entity(control).queue_silenced(release_control);
         }
     }
 }
@@ -442,7 +470,7 @@ pub(super) fn end_swipes(
             overscroll.release();
             let ended = std::mem::take(&mut *swipe);
             if let Some(control) = ended.held {
-                commands.entity(control).queue_silenced(release);
+                commands.entity(control).queue_silenced(release_control);
             }
             if ended.sideways != Some(true) {
                 continue;

@@ -9,7 +9,7 @@ use bevy::{
 };
 
 use super::pager::{FLICK_VELOCITY, PageSwipe, Pager, pager_of};
-use crate::hold::{self, Holding, HoldsKeys, Keys};
+use crate::hold::{self, Holder, Keys};
 use crate::overscroll::{Edge, Overscroll};
 use crate::popup::{PopupOf, UiTree, below_in, up_in};
 
@@ -339,27 +339,16 @@ struct Parked;
 /// groups are left alone: Bevy tabs through every group that isn't
 /// modal, wherever it is, so a group can't take what is in it out of the
 /// order.
-#[derive(Component, Debug)]
-struct OffTheKeys(Keys);
+#[derive(Component, Debug, Default)]
+#[component(on_remove = hold::released::<Self>)]
+struct OffTheKeys;
 
-impl Holding for OffTheKeys {
-    fn seize(node: &mut EntityWorldMut) -> Self {
-        OffTheKeys(Keys::seize(node))
-    }
-
-    fn put_back(self, node: &mut EntityWorldMut) {
-        self.0.put_back(node);
-    }
-}
-
-impl HoldsKeys for OffTheKeys {
-    fn keys(&mut self) -> &mut Keys {
-        &mut self.0
-    }
+impl Holder for OffTheKeys {
+    type Holds = Keys;
 }
 
 pub(super) fn plugin(app: &mut App) {
-    hold::keys_off::<OffTheKeys>(app);
+    hold::register::<OffTheKeys>(app);
     app.register_type::<Carousel>()
         .register_type::<CarouselPage>()
         .register_type::<CarouselFocus>()
