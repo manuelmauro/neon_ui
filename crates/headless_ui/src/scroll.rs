@@ -3207,6 +3207,9 @@ mod tests {
             Press(PointerButton, Entity),
             /// Lets go of this button: `Up` is the primary's.
             Release(PointerButton),
+            /// Hovers nothing from now on, with no input of its own: what
+            /// was under it moved away.
+            Away,
         }
         use Act::*;
 
@@ -3224,7 +3227,7 @@ mod tests {
         }
 
         /// The fingers on the screen: where each is, and what it hovers.
-        pub(super) struct Fingers(HashMap<PointerId, (Vec2, Entity)>);
+        pub(super) struct Fingers(HashMap<PointerId, (Vec2, Option<Entity>)>);
 
         impl Fingers {
             /// Spawns the pointers `ids`, as picking's input plugins do.
@@ -3248,13 +3251,13 @@ mod tests {
                 for &(id, act) in acts {
                     let action = match act {
                         Down(on) => {
-                            self.0.insert(id, (Vec2::ZERO, on));
+                            self.0.insert(id, (Vec2::ZERO, Some(on)));
                             PointerAction::Press(PointerButton::Primary)
                         }
                         Press(button, on) => {
                             // Another of its buttons may be down: it stays
                             // where it is.
-                            self.0.entry(id).or_insert((Vec2::ZERO, on)).1 = on;
+                            self.0.entry(id).or_insert((Vec2::ZERO, None)).1 = Some(on);
                             PointerAction::Press(button)
                         }
                         Release(button) => PointerAction::Release(button),
@@ -3264,6 +3267,10 @@ mod tests {
                         }
                         Up => PointerAction::Release(PointerButton::Primary),
                         Cancel => PointerAction::Cancel,
+                        Away => {
+                            self.0.get_mut(&id).unwrap().1 = None;
+                            continue;
+                        }
                     };
                     inputs.push(PointerInput::new(id, location(self.0[&id].0), action));
                     // A touch is in bevy's `Touches` too, from the same
@@ -3274,6 +3281,7 @@ mod tests {
                             Move(_) => TouchPhase::Moved,
                             Up | Release(_) => TouchPhase::Ended,
                             Cancel => TouchPhase::Canceled,
+                            Away => unreachable!("no input"),
                         };
                         app.world_mut().write_message(TouchInput {
                             phase,
@@ -3285,6 +3293,9 @@ mod tests {
                     }
                 }
                 for (&id, &(_, on)) in &self.0 {
+                    let Some(on) = on else {
+                        continue;
+                    };
                     let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
                     app.world_mut()
                         .write_message(PointerHits::new(id, vec![(on, hit)], 0.0));
@@ -4233,6 +4244,65 @@ mod tests {
                 finger1.frame(&mut app, &[(f1, Up)]);
                 assert_eq!(activated(&app), 0, "{button:?} as it scrolls");
             }
+        }
+
+        /// The left button's drag goes on through the right button's lift
+        /// on the same mouse: a release or drag end is the lift of its own
+        /// button alone.
+        ///
+        /// Wrong-answer: any release or drag end of a pointer lifts its
+        /// finger.
+        /// Ruled-out-by: A still held, and the list scrolling on, after the
+        /// right button lets go mid-drag.
+        #[test]
+        fn a_drag_goes_on_through_another_buttons_lift() {
+            let mut app = app();
+            let (scroll, a, _) = two_buttons(&mut app);
+            paced(&mut app);
+            let mouse = PointerId::Mouse;
+            let (left, right) = (PointerButton::Primary, PointerButton::Secondary);
+            let mut fingers = Fingers::new(&mut app, &[mouse]);
+            fingers.frame(&mut app, &[(mouse, Press(right, a))]);
+            fingers.frame(&mut app, &[(mouse, Press(left, a))]);
+            for _ in 0..2 {
+                fingers.frame(&mut app, &[(mouse, dy(-10.0))]);
+            }
+            assert!(held(&app, a), "held at the slop");
+            fingers.frame(&mut app, &[(mouse, Release(right))]);
+            assert!(held(&app, a), "still held");
+            fingers.frame(&mut app, &[(mouse, dy(-10.0))]);
+            assert_eq!(scrolled(&app, scroll), 30.0, "scrolls on");
+            fingers.frame(&mut app, &[(mouse, Release(left))]);
+            assert!(fling_speed(&app, scroll) > 0.0, "flings");
+            assert!(!held(&app, a), "let go");
+            assert_eq!(activated(&app), 0);
+        }
+
+        /// A primary that picking forgot, with no lift heard, is off the
+        /// area though another button of its pointer is still down.
+        ///
+        /// Wrong-answer: a finger is down while any button of its pointer
+        /// is.
+        /// Ruled-out-by: A, held by the left button's catch of the fling,
+        /// let go as the left lifts over nothing, the right still down.
+        #[test]
+        fn a_primary_gone_unheard_is_off_whatever_else_is_down() {
+            let mut app = app();
+            let (scroll, a, b) = two_buttons(&mut app);
+            paced(&mut app);
+            let mouse = PointerId::Mouse;
+            let (left, right) = (PointerButton::Primary, PointerButton::Secondary);
+            let mut fingers = mouse_drag(&mut app, left, a, dy(-10.0));
+            fingers.frame(&mut app, &[(mouse, Up)]);
+            fingers.frame(&mut app, &[(mouse, Press(left, a))]);
+            assert_eq!(fling_speed(&app, scroll), 0.0, "caught");
+            assert!(held(&app, a), "held by the catch");
+            fingers.frame(&mut app, &[(mouse, Press(right, b))]);
+            // The list moves out from under the mouse: picking sends the
+            // left's lift nowhere.
+            fingers.frame(&mut app, &[(mouse, Away)]);
+            fingers.frame(&mut app, &[(mouse, Release(left))]);
+            assert!(!held(&app, a), "let go");
         }
     }
 }
