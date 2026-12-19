@@ -137,8 +137,9 @@ fit:
   isn't refused (#54). The two systems that forget them are also placed
   before `PickingSystems::ProcessInput`, which the rest of `Ready` need
   not be: a drag records the pointer that drives it, and a new touch's
-  first drag must start from a forgotten state (#53). Focus on a node moved under a fade, or onto a page off
-  the keys, late in the previous frame must be let go before Enter
+  first drag must start from a forgotten state (#53). Focus on a node
+  moved under a fade, or onto a page off the keys, late in the previous
+  frame must be let go before Enter
   reaches it (#41, #47). A control put in a scroll is set to activate
   on a tap by observers as it comes there, not by a system (see
   `hold-back-what-others-write`). A game's write to the cursor of a
@@ -156,7 +157,11 @@ fit:
   the events, which `Ready`, before all of picking's `Hover` set, is too
   early for, and `Input`, after it, too late. The phase is ordered
   against picking's two systems themselves, not put in picking's
-  `Hover` set, so it doesn't take on that set's run condition.
+  `Hover` set, so it doesn't take on that set's run condition. With
+  hover turned off in `PickingSettings` it still runs, and may refuse
+  a control by a stale hover map for a frame; that is harmless, as
+  `pointer_events`, in the same set, doesn't run either, and sends
+  nothing to refuse.
 - **`Parts` before `VisualStates`.** The visual state follows `Checked` and
   `InteractionDisabled`, which the parts' checks and locks write. When
   they ran after the looks, a new choice drew its chosen chip unchosen for
@@ -231,7 +236,10 @@ not part of a frame and are in no phase.
   schedule. A second test puts a pair of probes, sharing a resource of
   their own, on either side of each phase boundary and each Bevy set a
   phase is placed against, and fails if the schedule leaves a pair
-  unordered or runs it the other way round.
+  unordered or runs it the other way round. `Hovered` is placed against
+  two of picking's systems, not sets, which no probe can be put in: a
+  third test reads the schedule's graph for a path from the hover maps
+  to the phase and from the phase to the pointer events.
 - About twenty pairwise orderings and six sets are gone. What is left
   inside phases is a short list of chains, each with its reason in the
   code.
