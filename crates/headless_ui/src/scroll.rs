@@ -4986,6 +4986,33 @@ mod tests {
                 assert_eq!(activated(&app), 0, "whole kit: {whole_kit}");
             }
         }
+
+        /// A right click released in the frame the mouse leaves the
+        /// control toggles nothing: picking sends the release, and the
+        /// click with it, to what the pointer hovered the frame before,
+        /// which is what is refused.
+        ///
+        /// Wrong-answer: the release refused where the pointer hovers now,
+        /// which is nothing, so the click reaches the checkbox (Bevy's
+        /// checkbox toggles whether or not it is pressed).
+        /// Ruled-out-by: the checkbox unchanged.
+        #[test]
+        fn another_buttons_release_as_it_leaves_toggles_nothing() {
+            let mut app = app();
+            let checkbox = app
+                .world_mut()
+                .spawn((bevy::ui_widgets::Checkbox, TapToActivate, Node::default()))
+                .id();
+            hear_changes(&mut app);
+            app.update();
+            let mouse = PointerId::Mouse;
+            let mut fingers = Fingers::new(&mut app, &[mouse]);
+            let right = PointerButton::Secondary;
+            fingers.frame(&mut app, &[(mouse, Press(right, checkbox))]);
+            fingers.frame(&mut app, &[]);
+            fingers.frame(&mut app, &[(mouse, Away), (mouse, Release(right))]);
+            assert_eq!(heard(&app), (0, 0, 0), "a right click toggles nothing");
+        }
     }
 
     /// A scroll's hold taken off the control by anyone, not only by the
