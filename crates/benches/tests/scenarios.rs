@@ -91,7 +91,8 @@ fn every_row_fades_for_as_long_as_it_is_timed() {
 }
 
 /// The pull keeps the top edge lit, by another amount each frame, while the
-/// list stays where it is.
+/// list stays where it is. Only the glow's gradient is written: the glow,
+/// a child of the list, is not laid out again.
 #[test]
 fn the_edge_glows_anew_every_frame() {
     for kit in Kit::ALL {
@@ -112,7 +113,7 @@ fn the_edge_glows_anew_every_frame() {
             assert!(before > 0.0 && now > 0.0, "{kit:?}, frame {frame}");
             assert_ne!(now, before, "{kit:?}, frame {frame}");
             let written = ["Node", "BackgroundGradient"].map(|name| changes.get(name).copied());
-            assert_eq!(written, [Some(1); 2], "{kit:?}: {changes:?}");
+            assert_eq!(written, [None, Some(1)], "{kit:?}: {changes:?}");
         }
         assert_eq!(rect(&screen.app, row), at, "{kit:?}");
     }
