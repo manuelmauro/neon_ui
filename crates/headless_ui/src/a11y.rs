@@ -95,11 +95,17 @@ impl Record for HeldHidden {
         &mut self.holders
     }
 
-    fn take_over(node: &mut EntityWorldMut, holders: Holders) -> Self {
+    fn record(node: &EntityWorldMut, holders: Holders) -> Self {
         let without = node
-            .get_mut::<AccessibilityNode>()
-            .is_some_and(|mut a11y| hide(&mut a11y));
+            .get::<AccessibilityNode>()
+            .is_some_and(|a11y| a11y.is_hidden());
         HeldHidden { without, holders }
+    }
+
+    fn hold(node: &mut EntityWorldMut) {
+        if let Some(mut a11y) = node.get_mut::<AccessibilityNode>() {
+            hide(&mut a11y);
+        }
     }
 
     fn put_back(self, node: &mut EntityWorldMut) {
