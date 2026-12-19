@@ -283,7 +283,11 @@ pub(super) fn release_target(pan: f32, dx: f32, vx: f32, page: usize, last: usiz
 
 /// A page of a [`Carousel`], its child: which page it is, counted from 0.
 /// The carousel places it, shows or hides it, and shields it; leave its
-/// `UiTransform`'s translation and its `Visibility` to the carousel.
+/// `UiTransform`'s translation, its `Visibility` and its grid cell
+/// (`Node::grid_row` and `grid_column`) to the carousel. Taken out of its
+/// carousel, or no longer a page, it has them back as a node is spawned
+/// with them (not moved, shown as its parent is, placed where layout
+/// puts it), and so has a copy of it that is no page.
 ///
 /// While the page is off the keys (any page but the committed one, once
 /// the pan is half way to it, and until then the page nearest the pan on
@@ -341,9 +345,14 @@ pub struct CarouselFocus;
 /// [`FadeOut`](crate::anim::FadeOut) around the carousel holds it off the
 /// pointer with nothing to fight. A page is given its shield in
 /// [`UiPhase::Structure`], before it is laid out or picked, so that a
-/// page copied whole keeps the one copied with it. A page taken out of
-/// its carousel has its shield hidden, and a node no longer a
-/// [`CarouselPage`] loses it, so either takes taps as any node does.
+/// page copied whole keeps the one copied with it. There, too, every
+/// shield is over exactly one page, its only one: a page taken out of
+/// its carousel has its shield hidden, kept for a carousel it may be
+/// put back in, and any other shield is despawned (one over a node no
+/// longer a [`CarouselPage`], which loses it at once as well, or a copy
+/// that is none, or a node a shield was moved onto, or a second over a
+/// page). A node that is no page of a carousel takes taps as any node
+/// does.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct CarouselShield;
@@ -355,9 +364,20 @@ pub struct CarouselShield;
 #[reflect(Resource, Clone, Default)]
 pub struct ReducedMotion(pub bool);
 
-/// A page off the keys: everything on it is ([`OnParkedPage`]).
+/// A page off the keys: everything on it is ([`OnParkedPage`]). The
+/// carousel's, by its rule, so not copied: a copy that is a page of a
+/// carousel is parked as it is placed, and one that is no page would
+/// have nothing let go of it.
 #[derive(Component, Clone, Copy, Debug)]
+#[component(clone_behavior = Ignore)]
 struct Parked;
+
+/// A page the carousel has placed: what it wrote to it (its translation,
+/// visibility and grid cell) is given back ([`give_back`]) as it leaves
+/// its carousel or is no longer a page. Copied with the page, so that a
+/// copy that is no page has them back too.
+#[derive(Component, Clone, Copy, Debug)]
+struct Placed;
 
 /// A node on a page off the keys, of any carousel: the carousel holds
 /// its keys off it ([`Keys`]), so that neither Tab nor the arrows reach
@@ -473,14 +493,21 @@ fn place_now(page: Entity, commands: &mut Commands) {
     });
 }
 
-/// A node no longer a page is no page off the keys, and has no shield.
+/// A node no longer a page is no page off the keys, has back what the
+/// carousel wrote to it, and has no shield, at once (`Structure` makes
+/// sure of it besides, see [`CarouselShield`]).
 fn unmark_page(
     remove: On<Remove<CarouselPage>>,
     children: Query<&Children>,
     shields: Query<(), With<CarouselShield>>,
+    mut placed: Query<(&mut Node, &mut UiTransform, &mut Visibility), With<Placed>>,
     mut commands: Commands,
 ) {
     commands.entity(remove.entity).try_remove::<Parked>();
+    if let Ok((node, transform, visibility)) = placed.get_mut(remove.entity) {
+        give_back(node, transform, visibility);
+        commands.entity(remove.entity).try_remove::<Placed>();
+    }
     for &kid in children.get(remove.entity).into_iter().flatten() {
         if shields.contains(kid) {
             commands.entity(kid).try_despawn();
@@ -822,9 +849,25 @@ type Pages<'w, 's> = Query<
         &'static mut UiTransform,
         &'static mut Visibility,
         Has<Parked>,
+        Has<Placed>,
         Option<&'static Children>,
     ),
 >;
+
+/// What the carousel wrote to a page, given back as a node is spawned
+/// with it: not moved, shown as its parent is, and placed where layout
+/// puts it, not in the carousel's one cell. Once, as the node stops
+/// being [`Placed`], so the writes are no change but that one.
+fn give_back(
+    mut node: Mut<Node>,
+    mut transform: Mut<UiTransform>,
+    mut visibility: Mut<Visibility>,
+) {
+    node.grid_row = GridPlacement::default();
+    node.grid_column = GridPlacement::default();
+    transform.translation = UiTransform::default().translation;
+    visibility.set_if_neq(Visibility::Inherited);
+}
 
 /// Whether placing the pages gives a page that has no shield one.
 ///
@@ -844,12 +887,28 @@ enum Shields {
     Left,
 }
 
+/// Nodes placed as pages that are no longer pages.
+type Unmarked<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Node,
+        &'static mut UiTransform,
+        &'static mut Visibility,
+    ),
+    (With<Placed>, Without<CarouselPage>, Without<CarouselShield>),
+>;
+
 /// What placing the pages reads and writes.
 #[derive(SystemParam)]
 struct Placing<'w, 's> {
     carousels: Query<'w, 's, (&'static Carousel, &'static Pager)>,
     pages: Pages<'w, 's>,
     shields: Query<'w, 's, &'static mut Visibility, (With<CarouselShield>, Without<CarouselPage>)>,
+    /// Every shield, and what it is over.
+    over: Query<'w, 's, (Entity, Option<&'static ChildOf>), With<CarouselShield>>,
+    unmarked: Unmarked<'w, 's>,
     commands: Commands<'w, 's>,
 }
 
@@ -868,15 +927,44 @@ fn place_pages_now(mut placing: Placing) {
 /// Places each page as far off as the pan is from it, hides it once off
 /// the carousel, shields all but the committed page from taps (one shield
 /// a page, made as `making` says), and parks all but the page with the
-/// keys, off them.
+/// keys, off them. A page taken out of its carousel has back what the
+/// carousel wrote to it.
+///
+/// In `Structure` (`Shields::Made`) it makes sure besides that every
+/// shield is over one page, that page's first, and that a node no longer
+/// a page has back what the carousel wrote to it, however it came to be
+/// one (a copy of a page, or the page itself): not as it comes, as a
+/// page copied whole has its own shield only once the copy is done
+/// ([`Shields`]).
 fn place(placing: &mut Placing, making: Shields) {
     let Placing {
         carousels,
         pages,
         shields,
+        over,
+        unmarked,
         commands,
     } = placing;
-    for (entity, page, parent, mut node, mut transform, mut visibility, parked, kids) in
+    if making == Shields::Made {
+        for (shield, parent) in over.iter() {
+            let first = parent
+                .and_then(|parent| pages.get(parent.parent()).ok())
+                .and_then(|(.., kids)| {
+                    kids.into_iter()
+                        .flatten()
+                        .copied()
+                        .find(|&kid| shields.contains(kid))
+                });
+            if first != Some(shield) {
+                commands.entity(shield).try_despawn();
+            }
+        }
+        for (entity, node, transform, visibility) in unmarked.iter_mut() {
+            give_back(node, transform, visibility);
+            commands.entity(entity).remove::<Placed>();
+        }
+    }
+    for (entity, page, parent, mut node, mut transform, mut visibility, parked, placed, kids) in
         pages.iter_mut()
     {
         let shield = kids
@@ -887,16 +975,23 @@ fn place(placing: &mut Placing, making: Shields) {
         let Some(Ok((carousel, pager))) = parent.map(|parent| carousels.get(parent.parent()))
         else {
             // Taken from its carousel: on the keys and the pointer as
-            // anything else. Its shield stays, hidden, for a carousel it
-            // may be put back in.
+            // anything else, and laid out as the game set it. Its shield
+            // stays, hidden, for a carousel it may be put back in.
             if let Some(mut shield) = shield.and_then(|shield| shields.get_mut(shield).ok()) {
                 shield.set_if_neq(Visibility::Hidden);
+            }
+            if placed {
+                give_back(node, transform, visibility);
+                commands.entity(entity).remove::<Placed>();
             }
             if parked {
                 commands.entity(entity).remove::<Parked>();
             }
             continue;
         };
+        if !placed {
+            commands.entity(entity).insert(Placed);
+        }
         let placement = Placement::of(page.0, carousel.pan(), pager.page);
         let keyed = page.0 == keyed_page(carousel, pager);
         // All in the carousel's one cell.
