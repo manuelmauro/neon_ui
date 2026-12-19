@@ -2075,4 +2075,85 @@ mod tests {
         ring_and_fade_go(&mut app, part);
         assert_eq!(outline(&app, part), Some(blue));
     }
+
+    /// When, in a fade over two nodes, a game's observer despawns one.
+    #[derive(Clone, Copy, Debug)]
+    enum Despawned {
+        /// As its keys are taken off.
+        KeysTakenOff,
+        /// At the first change to it at all: an observer of any insert.
+        AnyInsert,
+        /// As its keys are put back, once the fade is taken away.
+        KeysPutBack,
+    }
+
+    /// A node a game despawns from its observer of what the fade does to
+    /// it, as the fade takes it over or lets it go, is left gone, and the
+    /// fade goes on: the node beside it fades, and comes back as it was
+    /// once the fade is taken away, on the keys and the pointer again.
+    ///
+    /// Wrong answer: a hold or a let go that goes on with the node gone,
+    /// which panics the app, or one that stops at it and leaves the rest
+    /// of the fade undone. Ruled out by: the frames run, and the node
+    /// beside off the pointer and the keys while faded, then back.
+    #[test]
+    fn a_node_despawned_by_the_game_as_a_fade_holds_it_leaves_the_fade_going() {
+        use bevy::input_focus::tab_navigation::TabIndex;
+        fn despawn(entity: Entity, node: Entity, commands: &mut Commands) {
+            if entity == node {
+                commands.entity(node).try_despawn();
+            }
+        }
+        for when in [
+            Despawned::KeysTakenOff,
+            Despawned::AnyInsert,
+            Despawned::KeysPutBack,
+        ] {
+            let mut app = app();
+            let world = app.world_mut();
+            let root = world.spawn(Node::default()).id();
+            let keys = || (TabIndex(1), BackgroundColor(Color::WHITE), ChildOf(root));
+            let gone = world.spawn(keys()).id();
+            let kept = world.spawn(keys()).id();
+            let observe = |world: &mut World| match when {
+                Despawned::KeysTakenOff => {
+                    world.add_observer(move |e: On<Remove<TabIndex>>, mut c: Commands| {
+                        despawn(e.entity, gone, &mut c);
+                    });
+                }
+                Despawned::AnyInsert => {
+                    world.add_observer(move |e: On<Insert<()>>, mut c: Commands| {
+                        despawn(e.entity, gone, &mut c);
+                    });
+                }
+                Despawned::KeysPutBack => {
+                    world.add_observer(move |e: On<Insert<TabIndex>>, mut c: Commands| {
+                        despawn(e.entity, gone, &mut c);
+                    });
+                }
+            };
+            if !matches!(when, Despawned::KeysPutBack) {
+                observe(world);
+            }
+            app.update();
+            app.world_mut()
+                .entity_mut(root)
+                .insert(FadeOut::new(0.2, AfterFade::Stay));
+            app.update();
+            if matches!(when, Despawned::KeysPutBack) {
+                observe(app.world_mut());
+            }
+            app.update();
+            let node = app.world().entity(kept);
+            assert_eq!(node.get::<TabIndex>(), None, "{when:?}: off the keys");
+            assert_eq!(node.get::<Pickable>(), Some(&Pickable::IGNORE), "{when:?}");
+            assert!(alpha(&app, kept) < 1.0, "{when:?}: fading");
+            unfade(&mut app, root);
+            assert!(app.world().get_entity(gone).is_err(), "{when:?}: despawned");
+            let node = app.world().entity(kept);
+            assert_eq!(node.get::<TabIndex>(), Some(&TabIndex(1)), "{when:?}: keys");
+            assert_eq!(node.get::<Pickable>(), None, "{when:?}: on the pointer");
+            assert_eq!(alpha(&app, kept), 1.0, "{when:?}: back");
+        }
+    }
 }

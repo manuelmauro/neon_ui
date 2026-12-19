@@ -1416,3 +1416,38 @@ fn a_fade_and_the_carousel_each_keep_a_node_from_screen_readers() {
         [true, false, true]
     );
 }
+
+/// A key a game despawns from its observer of the key's tab index taken
+/// off, as its page goes out of the tab order, is left gone, and the
+/// carousel goes on: the key beside it on that page is out of the tab
+/// order, and back once the page is committed.
+///
+/// Wrong answer: a carousel whose hold goes on with the key gone, which
+/// panics the app, or stops its walk of the page there. Ruled out by:
+/// the frames run, and Tab past the page's other key, then to it.
+#[test]
+fn a_key_despawned_as_its_page_goes_out_of_the_tab_order_leaves_the_rest_held() {
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    let gone = key(app.world_mut(), k.pages[0]);
+    app.world_mut().add_observer(
+        move |remove: On<Remove<TabIndex>>, mut commands: Commands| {
+            if remove.entity == gone {
+                commands.entity(gone).try_despawn();
+            }
+        },
+    );
+    app.update();
+    toward_page_1(&mut app, k.carousel);
+    assert!(app.world().get_entity(gone).is_err(), "despawned");
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[1], k.after, k.before].map(Some)
+    );
+    app.world_mut().get_mut::<Pager>(k.carousel).unwrap().page = 0;
+    ui_testkit::frames(&mut app, 60);
+    assert_eq!(
+        tab_cycle(&mut app, k.before),
+        [k.keys[0], k.after].map(Some)
+    );
+}
