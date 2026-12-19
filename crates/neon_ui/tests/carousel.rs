@@ -157,7 +157,7 @@ fn placed(app: &mut App, carousel: Entity, index: usize) -> (f32, bool) {
 }
 
 /// Whether page `index` takes input: its button in the tab order (with
-/// its tab index), the page unshielded.
+/// its tab index), and no shield shown over the page.
 fn takes_input(app: &mut App, carousel: Entity, index: usize) -> bool {
     let entity = page_entity(app, carousel, index);
     let tabbed = {
@@ -165,13 +165,25 @@ fn takes_input(app: &mut App, carousel: Entity, index: usize) -> bool {
         app.world().get::<TabIndex>(button) == Some(&TabIndex(0))
     };
     let world = app.world_mut();
-    let shield = world
+    let shields: Vec<Visibility> = world
         .query_filtered::<(&ChildOf, &Visibility), With<CarouselShield>>()
         .iter(world)
-        .find(|(parent, _)| parent.parent() == entity)
+        .filter(|(parent, _)| parent.parent() == entity)
         .map(|(_, visibility)| *visibility)
-        .unwrap();
-    tabbed && shield == Visibility::Hidden
+        .collect();
+    assert!(!shields.is_empty(), "page {index} has a shield");
+    tabbed && shields.iter().all(|&shield| shield == Visibility::Hidden)
+}
+
+/// How many shields page `index` of `carousel` has.
+fn shields(app: &mut App, carousel: Entity, index: usize) -> usize {
+    let page = page_entity(app, carousel, index);
+    let world = app.world_mut();
+    world
+        .query_filtered::<&ChildOf, With<CarouselShield>>()
+        .iter(world)
+        .filter(|parent| parent.parent() == page)
+        .count()
 }
 
 fn focused(app: &App) -> Option<Entity> {
@@ -607,9 +619,12 @@ fn an_inner_carousel_keeps_its_swipes() {
 ///
 /// Wrong answers: the copied pages' keys as the copy's records kept them
 /// with no holder to let go, so the copy's page with the keys has none
-/// (ruled out by its button's tab index); and the copy's turn reaching
+/// (ruled out by its button's tab index); the copy's turn reaching
 /// the carousel it was copied from (ruled out by its page 0 on the keys
-/// and page 1 off them after).
+/// and page 1 off them after); and a copied page given a shield of its
+/// own besides the one copied with it, as Bevy copies a page before its
+/// children, of which only one follows the pan (ruled out by one shield
+/// on each page, and by the copy's page 1 unshielded once turned to).
 #[test]
 fn a_carousel_copied_whole_is_a_carousel_as_spawned() {
     let mut app = app();
@@ -623,6 +638,9 @@ fn a_carousel_copied_whole_is_a_carousel_as_spawned() {
     lay_out(&mut app, copy, WIDTH);
     app.update();
     for index in 0..3 {
+        for of in [copy, carousel] {
+            assert_eq!(shields(&mut app, of, index), 1, "page {index} of {of}");
+        }
         let on = index == 0;
         assert_eq!(takes_input(&mut app, copy, index), on, "copy, page {index}");
         assert_eq!(takes_input(&mut app, carousel, index), on, "page {index}");
