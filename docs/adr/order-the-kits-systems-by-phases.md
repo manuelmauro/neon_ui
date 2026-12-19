@@ -84,7 +84,7 @@ The phases, in the order they run:
 | `VisualStates` | `Update` | quick taps settle, and every `VisualState` is worked out |
 | `Behaviour` | `Update` | what widgets do: popups open and close, carousels move, scrolls fling, fades tick, labels and displays show their values |
 | `Looks` | `Update`, the kits' last | how widgets show what they now are: skins ease, content is painted, the palette's shared parts are lit, controls are named to screen readers |
-| `Structure` | `PostUpdate`, before `UiSystems::Prepare` and `VisibilityPropagate` | the tree and layout inputs: nodes spawned, despawned or reparented, skins dressed, pages and popups placed, the text scale and safe area applied |
+| `Structure` | `PostUpdate`, before `UiSystems::Prepare`, `UiSystems::Stack` and `VisibilityPropagate` | the tree and layout inputs: nodes spawned, despawned or reparented, skins dressed, pages and popups placed, the text scale and safe area applied |
 | `FocusRings` | `PostUpdate`, after `MenuFocusSystem`, before `InputFocusSystems::FocusChangeEvents` and `UiSystems::Layout` | focus that can't stay (under a fade, on a page off the keys) is let go, then focus rings are drawn |
 | `BeforeLayout` | `PostUpdate`, in `UiSystems::Layout`, before `ui_layout_system` | the last word over what layout reads that the kit holds at a value: a game's writes to a focus ring's outline are held back, and the rings restyled |
 | *Layout* | Bevy's `ui_layout_system`, in `UiSystems::Layout` | |
@@ -158,6 +158,13 @@ fit:
   layout has run, as Bevy has it for anything layout reads, and nothing
   else writes the outline before layout does. It is a phase of its own,
   so that the hold, too, is in exactly one.
+- **`Structure` before `UiSystems::Stack`.** Bevy builds its UI stack,
+  the order picking and drawing go by, in a set it orders against none
+  of its others, so it may run before `Structure`, and leave out what
+  `Structure` spawns until the next frame. A carousel page built while
+  it slides out is given its shield in `Structure` (#62), and a press in
+  the next frame reached the page under it, not the shield (pinned by
+  `a_page_built_again_while_it_slides_out_is_shielded_at_once`).
 - **`place_popups`, `scroll_into_view` and `glow_edges` in `Structure`.**
   The first two read the last frame's layout and write layout inputs
   before this frame's. A popup still shows first in the same frame as
