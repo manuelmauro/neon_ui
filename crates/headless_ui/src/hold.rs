@@ -1757,4 +1757,137 @@ mod tests {
             assert_eq!(has(&app, kind, beside), held, "{kind:?}: beside held");
         }
     }
+
+    /// Has holder `which` (0 or 1) of `kind` hold `node`, or let go of it.
+    fn holding_nth(app: &mut App, kind: Kind, which: usize, node: Entity, on: bool) {
+        match kind {
+            Kind::Off => holding::<A, B, C>(app, node, which, on),
+            Kind::On => holding::<L0, L1, L2>(app, node, which, on),
+            Kind::At => holding::<S0, S1, S1>(app, node, which, on),
+        }
+    }
+
+    /// Whether `node` has a record of what `kind` holds.
+    fn recorded(app: &App, kind: Kind, node: Entity) -> bool {
+        let node = app.world().entity(node);
+        match kind {
+            Kind::Off => node.contains::<Held<TabIndex>>(),
+            Kind::On => node.contains::<Held<InteractionDisabled>>(),
+            Kind::At => node.contains::<Held<Shade>>(),
+        }
+    }
+
+    /// What a node of `kind` has before it is held, and while it is, for a
+    /// test that tells the two apart: a tab index of 3 held off; no lock,
+    /// held on; a shade of 3 held at 0.
+    fn had_and_held(kind: Kind) -> (Option<u8>, Option<u8>) {
+        match kind {
+            Kind::Off => (Some(3), None),
+            Kind::On => (None, Some(1)),
+            Kind::At => (Some(3), Some(0)),
+        }
+    }
+
+    /// A game's write in place, from its observer of a holder landing, of
+    /// what the holder holds is the node's own: it is the node's once the
+    /// holder lets go, of each kind that has a value to write. One beside
+    /// it, held alike and not written, has its own back.
+    ///
+    /// Wrong answer: a node recorded as its holder lands, before the
+    /// game's observer of the landing runs, so that its write is lost.
+    /// Ruled out by: the game's 9 after, not the 3 the node had.
+    #[test]
+    fn a_write_in_place_as_the_holder_lands_is_the_nodes_after() {
+        for kind in [Kind::Off, Kind::At] {
+            let mut app = app();
+            let node = spawn_with(&mut app, kind, Some(3));
+            let beside = spawn_with(&mut app, kind, Some(3));
+            let world = app.world_mut();
+            match kind {
+                Kind::Off => {
+                    world.add_observer(move |e: On<Insert<A>>, mut tabs: Query<&mut TabIndex>| {
+                        if e.entity == node {
+                            tabs.get_mut(node).unwrap().0 = 9;
+                        }
+                    })
+                }
+                _ => world.add_observer(move |e: On<Insert<S0>>, mut shades: Query<&mut Shade>| {
+                    if e.entity == node {
+                        shades.get_mut(node).unwrap().0 = 9;
+                    }
+                }),
+            };
+            world.flush();
+            for entity in [node, beside] {
+                holding_nth(&mut app, kind, 0, entity, true);
+            }
+            app.update();
+            assert_eq!(
+                has(&app, kind, node),
+                had_and_held(kind).1,
+                "{kind:?}: held"
+            );
+            for entity in [node, beside] {
+                holding_nth(&mut app, kind, 0, entity, false);
+            }
+            assert_eq!(has(&app, kind, node), Some(9), "{kind:?}: the game's");
+            assert_eq!(has(&app, kind, beside), Some(3), "{kind:?}: beside");
+        }
+    }
+
+    /// A holder a game puts back on from its observer of the holder being
+    /// taken off holds on, of each kind: the node stays held, and has
+    /// what it had back once the holder is taken off again.
+    ///
+    /// Wrong answer: a holder put back that finds the record it left and
+    /// records the node anew, held, so that what it had is lost. Ruled
+    /// out by: what the node had, after.
+    #[test]
+    fn a_holder_put_back_as_it_is_taken_off_holds_on() {
+        #[derive(Resource)]
+        struct Once;
+        for kind in KINDS {
+            let mut app = app();
+            let (had, held) = had_and_held(kind);
+            let node = spawn_with(&mut app, kind, had);
+            fn put_back<H: Component + Default>(
+                entity: Entity,
+                node: Entity,
+                once: &Option<Res<Once>>,
+                c: &mut Commands,
+            ) {
+                if entity == node && once.is_some() {
+                    c.remove_resource::<Once>();
+                    c.entity(node).insert(H::default());
+                }
+            }
+            let world = app.world_mut();
+            match kind {
+                Kind::Off => world.add_observer(
+                    move |e: On<Remove<A>>, o: Option<Res<Once>>, mut c: Commands| {
+                        put_back::<A>(e.entity, node, &o, &mut c);
+                    },
+                ),
+                Kind::On => world.add_observer(
+                    move |e: On<Remove<L0>>, o: Option<Res<Once>>, mut c: Commands| {
+                        put_back::<L0>(e.entity, node, &o, &mut c);
+                    },
+                ),
+                Kind::At => world.add_observer(
+                    move |e: On<Remove<S0>>, o: Option<Res<Once>>, mut c: Commands| {
+                        put_back::<S0>(e.entity, node, &o, &mut c);
+                    },
+                ),
+            };
+            world.flush();
+            holding_nth(&mut app, kind, 0, node, true);
+            app.world_mut().insert_resource(Once);
+            holding_nth(&mut app, kind, 0, node, false);
+            app.update();
+            assert_eq!(has(&app, kind, node), held, "{kind:?}: held on");
+            holding_nth(&mut app, kind, 0, node, false);
+            assert_eq!(has(&app, kind, node), had, "{kind:?}: let go");
+            assert!(!recorded(&app, kind, node), "{kind:?}: no record");
+        }
+    }
 }
