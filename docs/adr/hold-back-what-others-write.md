@@ -73,8 +73,11 @@ The Bevy 0.20.1 facts the design relies on:
   unconditionally, whatever else requires them (`world_mut.rs`,
   `register_contributed_bundle_info`).
 - **Ticks.** An observer runs at the tick the world is at, which the
-  change that ran it was made at; a hook is no system at all. So a write
-  in place either makes lands at the tick of the change that set it off.
+  change that ran it was made at, and moves the world's tick on as it
+  starts (`increment_change_tick`, as every system does); a hook is no
+  system at all. So a write in place either makes lands at the tick of
+  the change that set it off, and a hook that runs after an observer of
+  the same change finds the world at a later tick.
 - **Entity cloning.** `EntityCloner` (`clone_entities.rs`), and every
   call built on it (`clone_and_spawn`, `clone_with_opt_out`,
   `clone_components`, `move_components`, their commands), picks how to
@@ -83,14 +86,22 @@ The Bevy 0.20.1 facts the design relies on:
   given the source's value), else its default, which is `Clone` for a
   component that derives both, and otherwise reflection, which skips a
   type the app doesn't register. A component that implements
-  `Component` by hand gets the default only. What it copies is written
-  in one insert on the target, at the world's change tick, with the
-  requirements of what it copies (`insert_by_ids`), running hooks and
-  observers as any insert does. On an entity that has a component
-  already, the copy replaces it: its `on_discard` hook runs on the old
-  value, then its `on_insert` on the new, and neither `on_add` nor
-  `on_remove`. A move takes what it copies off the source after, as a
-  removal.
+  `Component` by hand gets the default only. A `Custom` function is
+  given the source's component alone, not the rest of the source, nor
+  what the clone was told to leave out; it can queue a step of its own
+  (`ComponentCloneCtx::queue_deferred`), which Bevy runs with the whole
+  world once every component is read, and before the copy is written
+  or, in a move, anything is taken off the source. What it copies is
+  written in one insert on the target, at the world's change tick, with
+  the requirements of what it copies (`insert_by_ids`), running hooks
+  and observers as any insert does. What the clone leaves out is left
+  out of that insert: a component denied (`deny`, which denies what
+  requires it too), one an opt-in clone doesn't allow, and, with
+  `InsertMode::Keep`, one the target has already. On an entity that has
+  a component already, the copy replaces it: its `on_discard` hook runs
+  on the old value, then its `on_insert` on the new, and neither
+  `on_add` nor `on_remove`. A move takes what it copies off the source
+  after, as a removal.
 
 ## Decision
 
@@ -160,23 +171,34 @@ It holds by construction:
   game wrote meanwhile as a write while held (`Kind::hold_again`); with
   none, what it says is put back. The record is off the node before
   anything is put back, so a put back isn't seen as a write.
-- **A copy is the node as its writers set it.** A node copied by Bevy's
+- **A copy is the node as the game set it.** A node copied by Bevy's
   entity cloning keeps the invariant on the copy by one rule, which the
   record and `hold::holder!` give every kind and every holder:
   - Each record is copied by a clone behaviour of its own
-    (`copy_record`): one that holds the node is copied as what it keeps,
-    with no holders; one that doesn't hold it yet isn't, so a holder
-    copied with it brings a new one, which records the copy as it is.
-    The copy lends nothing until the command flush the clone makes, so
+    (`copy_record`): one that holds the node, or a copy not yet holding,
+    is copied, with no holders; one that doesn't hold it yet isn't, so a
+    holder copied with it brings a new one, which records the copy as it
+    is. What the copy keeps is read on the node as the clone copies it,
+    in the step the clone behaviour queues (`copy_from`), where it is
+    exact: a node held is looked at first, as the kit's next look would
+    (`Kind::look`), so that a write it hadn't seen there is seen by its
+    change tick, which the copy doesn't have; and a copy not yet holding
+    keeps what it will (`Copy::kept`).
+  - The copy lends nothing until the command flush the clone makes, so
     no observer of the clone takes what it wrote for a write while held.
-  - Then (`copy_now`, queued by the record's `on_insert` hook) the copy
-    is held by the holders copied with it, keeping what the node's
-    record kept, and is held as the node is. What the clone wrote that
-    the record doesn't say yet (it changed at the tick the copy landed
-    at) is a write the node had that wasn't seen there yet, told by its
-    value as with a value put on (`Kind::copied`): a value held at
-    something else, a hidden flag shown. With no holder copied, the copy
-    is let go of there and then, and has what the record kept put back.
+    Then (`copy_now`, queued by the record's `on_insert` hook, with the
+    tick the record was written at) what the copied record kept is the
+    copy's where the clone wrote what it keeps, as it was told to
+    (`Kind::came_with`): a component held on or at a value the clone
+    wrote, an accessibility node. A value written in place on the copy
+    as it lands, by a game's observer of the clone, is the copy's own,
+    told by its value. Where the clone wrote nothing of it (a deny, an
+    opt-in clone that doesn't allow it, `InsertMode::Keep` over what the
+    node has), the node keeps its own: what its own record kept, if one
+    held it, or what it has.
+  - The copy is held by the holders that came with it, and by the
+    node's own. With none it is never held: what it keeps is put back
+    there and then, and no holder is told of, since none came or went.
   - A holder the kit puts on by a rule of its own is not copied
     (`ComponentCloneBehavior::Ignore`, the macro's default): what it holds
     for is the node's place or state in the kit, which the copy has only
@@ -425,10 +447,14 @@ The limits of what a write can be seen as:
 - A clone that leaves a node's record out copies what the node shows
   while held, as it would of a node no hold knows of: an opt-in clone
   that allows a held component (a `TabIndex`, an `AccessibilityNode`)
-  but no holder of it, whose requirements would bring the record. An
+  but no holder of it, whose requirements would bring the record; and
+  one with `InsertMode::Keep` over a held node, which keeps that node's
+  record and takes what else it copies for a write while held. An
   opt-out clone that denies a holder still copies the record, and the
-  copy is let go of as it lands.
-
+  copy is never held.
+- A component held off is not on the node, so no clone's filter or
+  insert mode sees it: the copy has the game's with the record, though
+  the clone denies it, or keeps what the node it lands on has.
 - A key a game takes off a held node can't be seen, because the node has
   none, so the one from before comes back. A key that comes with a
   component a game puts on a held node because that component requires

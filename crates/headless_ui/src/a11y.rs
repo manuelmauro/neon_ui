@@ -87,6 +87,17 @@ impl Thing for HiddenFlag {
     type Kind = Self;
 }
 
+impl HiddenFlag {
+    /// Records a node held found `shown` as shown by someone else: the
+    /// kit only ever hides it. Says whether it was.
+    fn see_shown(&mut self, shown: bool) -> bool {
+        if shown {
+            self.without = false;
+        }
+        shown
+    }
+}
+
 /// A node's hidden flag held: the node's one record of it, shared by
 /// every holder that holds it there.
 type HeldHidden = Record<HiddenFlag>;
@@ -97,9 +108,9 @@ impl Kind for HiddenFlag {
             .add_systems(PostUpdate, hide_again.in_set(UiPhase::AfterLayout));
     }
 
-    fn record(node: &EntityWorldMut) -> Self {
-        let without = node
-            .get::<AccessibilityNode>()
+    fn record(world: &World, node: Entity) -> Self {
+        let without = world
+            .get::<AccessibilityNode>(node)
             .is_some_and(|a11y| a11y.is_hidden());
         HiddenFlag { without }
     }
@@ -119,20 +130,35 @@ impl Kind for HiddenFlag {
         Ok(())
     }
 
-    /// An accessibility node the clone wrote shown was shown by a write
-    /// on the node that [`hide_again`] hadn't seen there yet: recorded.
-    /// The copy is hidden, as the node is.
-    fn copied(node: &mut EntityWorldMut, landed: Tick) -> Result<(), Gone> {
-        let shown = node
-            .get_ref::<AccessibilityNode>()
-            .is_some_and(|a11y| a11y.last_changed() == landed && !a11y.is_hidden());
-        if shown
-            && let Some(mut record) = node.get_mut::<HeldHidden>()
+    /// A node held that is shown was shown by someone else, which
+    /// [`hide_again`] hasn't seen yet.
+    fn look(node: &mut EntityWorldMut) {
+        let Some(shown) = node
+            .get::<AccessibilityNode>()
+            .map(|a11y| !a11y.is_hidden())
+        else {
+            return;
+        };
+        if let Some(mut record) = node.get_mut::<HeldHidden>()
             && let Some(held) = record.held_mut()
         {
-            held.without = false;
+            held.see_shown(shown);
         }
-        Self::hold(node)
+    }
+
+    /// The flag came with the copy's accessibility node, if the clone
+    /// wrote one; one a game's observer showed as it landed is the copy's
+    /// own write.
+    fn came_with(copy: &mut Self, world: &World, node: Entity, landed: Tick) -> bool {
+        let Some(a11y) = world
+            .entity(node)
+            .get_ref::<AccessibilityNode>()
+            .filter(|a11y| a11y.last_changed() == landed)
+        else {
+            return false;
+        };
+        copy.see_shown(!a11y.is_hidden());
+        true
     }
 
     /// A write in place, which runs no one's code.
@@ -181,8 +207,8 @@ fn hide_again(
     for (mut record, mut a11y) in &mut written {
         if !a11y.is_hidden()
             && let Some(held) = record.held_mut()
+            && held.see_shown(true)
         {
-            held.without = false;
             a11y.set_hidden();
         }
     }
@@ -764,5 +790,40 @@ mod tests {
             .remove::<HiddenFromScreenReaders>();
         app.update();
         assert!(!hidden(&app, shown), "shown once unmarked");
+    }
+
+    /// A marked node the game hid, copied over a node shown to screen
+    /// readers by a clone that leaves the accessibility node out, marks
+    /// it, and the node is hidden while marked and shown once unmarked:
+    /// its own accessibility node, which the clone left as it was.
+    ///
+    /// Wrong answer: the marked node's flag put on the other's own
+    /// accessibility node, which the clone was told to leave alone, so
+    /// that it is hidden once unmarked (ruled out by it shown).
+    #[test]
+    fn a_mark_copied_without_its_accessibility_node_leaves_the_others() {
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        let mut shut = AccessibilityNode::from(accesskit::Node::new(Role::Button));
+        shut.set_hidden();
+        let marked = app
+            .world_mut()
+            .spawn((Node::default(), shut, HiddenFromScreenReaders))
+            .id();
+        let shown = app
+            .world_mut()
+            .spawn((Node::default(), bevy::ui_widgets::Button))
+            .id();
+        app.update();
+        bevy::ecs::entity::EntityCloner::build_opt_out(app.world_mut())
+            .deny::<AccessibilityNode>()
+            .clone_entity(marked, shown);
+        app.world_mut().flush();
+        app.update();
+        assert!(hidden(&app, shown), "hidden while marked");
+        app.world_mut()
+            .entity_mut(shown)
+            .remove::<HiddenFromScreenReaders>();
+        app.update();
+        assert!(!hidden(&app, shown), "its own, shown, once unmarked");
     }
 }
