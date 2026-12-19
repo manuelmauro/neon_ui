@@ -7,7 +7,7 @@ use bevy::{
         ButtonState, InputPlugin,
         keyboard::{Key, KeyboardInput},
     },
-    input_focus::{FocusedInput, InputFocus, InputFocusPlugin},
+    input_focus::{FocusCause, FocusedInput, InputFocus, InputFocusPlugin},
     picking::{
         backend::HitData,
         events::{Pointer, PointerPress},
@@ -21,7 +21,8 @@ use bevy::{
 use neon_ui::{
     NeonUiPlugin,
     controls::{ChoiceChanged, DropdownChevron, DropdownLabel, DropdownOptions, NeonDropdown},
-    headless::{DROPDOWN_Z, Dropdown, DropdownOption, DropdownPopup, PopupOf},
+    headless::{DROPDOWN_Z, Dropdown, DropdownOption, DropdownPopup},
+    popup::PopupOf,
     skin::{self, Skin},
     theme,
 };
@@ -474,6 +475,70 @@ fn an_open_popup_goes_with_its_dropdown() {
             .count(),
         0
     );
+}
+
+/// A popup of the dropdown that is not its list, a game's tooltip, say,
+/// is left alone: kept while the dropdown is closed, beside the list once
+/// it opens and as it closes, and when the dropdown loses its `Dropdown`.
+///
+/// Wrong answer: every popup of the dropdown taken for its list, so the
+/// tooltip goes while the dropdown is closed, or the list never opens
+/// beside it. Ruled out against the list, which opens and goes.
+#[test]
+fn a_dropdown_leaves_other_popups_alone() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    let tip = app
+        .world_mut()
+        .spawn((Node::default(), PopupOf(dropdown)))
+        .id();
+    app.update();
+    app.update();
+    assert!(app.world().get_entity(tip).is_ok(), "kept while closed");
+    activate(&mut app, dropdown);
+    app.update();
+    assert_eq!(popups(&mut app), 1, "the list opens beside it");
+    assert_eq!(shown(&mut app).len(), 3);
+    activate(&mut app, dropdown);
+    assert_eq!(popups(&mut app), 0);
+    assert!(app.world().get_entity(tip).is_ok(), "kept as the list goes");
+    activate(&mut app, dropdown);
+    assert_eq!(popups(&mut app), 1);
+    app.world_mut().entity_mut(dropdown).remove::<Dropdown>();
+    app.update();
+    assert_eq!(popups(&mut app), 0);
+    assert!(
+        app.world().get_entity(tip).is_ok(),
+        "kept as the dropdown goes"
+    );
+}
+
+/// Focus in a popup of something in the list (a game's tooltip on an
+/// option, say) is in the dropdown's popup: as the dropdown closes, it
+/// goes back to the dropdown, as from an option.
+///
+/// Wrong answer: only what is in the list's own hierarchy counts as in
+/// it, so focus is left on the tooltip, which goes with the list.
+#[test]
+fn focus_in_a_popup_of_the_list_goes_back_as_it_closes() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    activate(&mut app, dropdown);
+    let row = shown(&mut app)[0].1;
+    let tip = app.world_mut().spawn((Node::default(), PopupOf(row))).id();
+    let link = app.world_mut().spawn((Node::default(), ChildOf(tip))).id();
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(link, FocusCause::Navigated);
+    app.update();
+    assert_eq!(focused(&app), Some(link));
+    activate(&mut app, dropdown);
+    assert!(!state(&app, dropdown).open);
+    assert!(
+        app.world().get_entity(tip).is_err(),
+        "it goes with the list"
+    );
+    assert_eq!(focused(&app), Some(dropdown));
 }
 
 /// The dropdown's text is in the game's fonts, so the fallbacks a game

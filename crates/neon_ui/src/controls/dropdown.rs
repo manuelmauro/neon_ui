@@ -9,9 +9,10 @@ use bevy::{
 
 use crate::{
     headless::{
-        Dropdown, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
-        DropdownPopupSpawned, DropdownPopups, DropdownSystems, SelectedOption,
+        Dropdown, DropdownLayer, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
+        DropdownPopupSpawned, DropdownSystems, SelectedOption,
     },
+    popup::Popups,
     scroll::{HeldByScroll, NeonScroll, TapToActivate},
     skin::{self, SkinStripe},
     theme::{self, Tint, tinted},
@@ -461,11 +462,7 @@ fn sync_dropdowns(
 type NewOptions<'w, 's> = Query<
     'w,
     's,
-    (
-        &'static DropdownOptions,
-        &'static Dropdown,
-        &'static DropdownPopups,
-    ),
+    (&'static DropdownOptions, &'static Dropdown, &'static Popups),
     (With<NeonDropdown>, Changed<DropdownOptions>),
 >;
 
@@ -474,6 +471,7 @@ type NewOptions<'w, 's> = Query<
 /// dropdown marks the selected one.
 fn relabel_popups(
     dropdowns: NewOptions,
+    layers: Query<(), With<DropdownLayer>>,
     children: Query<&Children>,
     lists: Query<(), With<DropdownList>>,
     rows: Query<(), With<DropdownOption>>,
@@ -481,7 +479,7 @@ fn relabel_popups(
     mut commands: Commands,
 ) {
     for (options, dropdown, popups) in &dropdowns {
-        for layer in popups.iter() {
+        for layer in popups.iter().filter(|&layer| layers.contains(layer)) {
             let Some(list) = children
                 .iter_descendants(layer)
                 .find(|&e| lists.contains(e))

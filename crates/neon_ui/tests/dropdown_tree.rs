@@ -9,7 +9,8 @@ use bevy::{input_focus::InputFocus, picking::Pickable, prelude::*, ui_widgets::A
 use neon_ui::{
     NeonUiPlugin,
     controls::{DropdownChevron, DropdownLabel, NeonDropdown},
-    headless::{DropdownList, DropdownOption, DropdownPopup, PopupOf, SelectedOption},
+    headless::{DropdownList, DropdownOption, DropdownPopup, SelectedOption},
+    popup::PopupOf,
 };
 use support::{Align::*, Column, Line, Row, fixed};
 

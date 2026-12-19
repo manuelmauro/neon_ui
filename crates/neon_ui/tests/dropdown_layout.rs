@@ -5,7 +5,8 @@ use bevy::{camera::RenderTargetInfo, input_focus::InputFocus, prelude::*, ui_wid
 use neon_ui::{
     NeonUiPlugin,
     controls::NeonDropdown,
-    headless::{DropdownOption, DropdownPopup, PopupOf},
+    headless::{DropdownOption, DropdownPopup},
+    popup::PopupOf,
 };
 use ui_testkit::{frames, layout_app, one, rect};
 
@@ -81,4 +82,46 @@ fn a_popup_follows_its_dropdowns_camera() {
         app.world().get::<UiTargetCamera>(layer).map(|c| c.0),
         Some(other)
     );
+}
+
+/// Any popup that is a root is drawn by its owner's UI camera, not only a
+/// dropdown's, and follows it as it changes; one with a parent is drawn
+/// by its parent's, as Bevy has it.
+///
+/// Wrong answer: each widget follows the camera for its own popups, so a
+/// game's popup is drawn by the window's camera. Ruled out by the popup
+/// that has a parent, left as Bevy draws it.
+#[test]
+fn every_popup_follows_its_owners_camera() {
+    let mut app = layout_app(400, 300, NeonUiPlugin);
+    let camera = |order| Camera { order, ..default() };
+    let first = app.world_mut().spawn((Camera2d, camera(1))).id();
+    let second = app.world_mut().spawn((Camera2d, camera(2))).id();
+    let screen = app
+        .world_mut()
+        .spawn((Node::default(), UiTargetCamera(first)))
+        .id();
+    let owner = app
+        .world_mut()
+        .spawn((Node::default(), ChildOf(screen)))
+        .id();
+    let popup = app
+        .world_mut()
+        .spawn((Node::default(), PopupOf(owner)))
+        .id();
+    let host = app.world_mut().spawn(Node::default()).id();
+    let parented = app
+        .world_mut()
+        .spawn((Node::default(), PopupOf(owner), ChildOf(host)))
+        .id();
+    frames(&mut app, 3);
+    let drawn_by = |app: &App, e| app.world().get::<UiTargetCamera>(e).map(|c| c.0);
+    assert_eq!(drawn_by(&app, popup), Some(first));
+    assert_eq!(drawn_by(&app, parented), None);
+    app.world_mut()
+        .entity_mut(screen)
+        .insert(UiTargetCamera(second));
+    frames(&mut app, 3);
+    assert_eq!(drawn_by(&app, popup), Some(second));
+    assert_eq!(drawn_by(&app, parented), None);
 }

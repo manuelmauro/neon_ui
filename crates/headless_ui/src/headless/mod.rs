@@ -52,8 +52,8 @@ pub use carousel::{
 };
 pub use choice::{Choice, ChoiceChanged, ChoiceOption};
 pub use dropdown::{
-    DROPDOWN_Z, Dropdown, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
-    DropdownPopupSpawned, DropdownPopups, DropdownSystems, OpenDropdowns, PopupOf, SelectedOption,
+    DROPDOWN_Z, Dropdown, DropdownLayer, DropdownList, DropdownOption, DropdownPlacement,
+    DropdownPopup, DropdownPopupSpawned, DropdownSystems, OpenDropdowns, SelectedOption,
     dropdown_self_update,
 };
 pub use pager::{
