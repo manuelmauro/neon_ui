@@ -4413,5 +4413,62 @@ mod tests {
             touches.frame(&mut app, &[(touch, Down(first)), (touch, Up)]);
             assert_eq!(activated(&app), 1, "a quick tap");
         }
+
+        /// A finger on `on` dragging `dx` dp slowly, 4 dp a frame at 60
+        /// frames a second (240 dp/s, no flick), then held still past the
+        /// flick window, and lifted.
+        fn slow_swipe(app: &mut App, on: Entity, dx: f32) {
+            paced(app);
+            let f1 = finger(1);
+            let mut fingers = Fingers::new(app, &[f1]);
+            fingers.frame(app, &[(f1, Down(on))]);
+            for _ in 0..(dx.abs() / 4.0) as usize {
+                fingers.frame(app, &[(f1, self::dx(4.0 * dx.signum()))]);
+            }
+            for _ in 0..10 {
+                fingers.frame(app, &[]);
+            }
+            fingers.frame(app, &[(f1, Up)]);
+        }
+
+        /// A carousel let go a quarter of a page on commits by its pan, to
+        /// the page nearest, as it moves with the finger; with motion
+        /// reduced, its pages cut and it turns as a pager's swipe does,
+        /// once the swipe has gone far enough.
+        ///
+        /// Wrong-answer: the carousel's way is taken with motion reduced,
+        /// and the pager's with full motion (the test reversed).
+        /// Ruled-out-by: 100 dp of 400 left on page 0 with full motion,
+        /// and turned to page 1 with motion reduced (past the swipe's 48
+        /// dp).
+        #[test]
+        fn a_carousel_let_go_commits_by_its_pan_unless_motion_is_reduced() {
+            use crate::headless::ReducedMotion;
+            for (reduced, turned) in [(false, 0), (true, 1)] {
+                let mut app = app();
+                app.insert_resource(ReducedMotion(reduced));
+                let (carousel, first) = self::carousel(&mut app);
+                slow_swipe(&mut app, first, -100.0);
+                assert_eq!(page(&app, carousel), turned, "reduced: {reduced}");
+            }
+        }
+
+        /// A carousel on a 2× display, 800 px wide, is 400 dp: let go
+        /// 220 dp on, past half a page, it commits to the next.
+        ///
+        /// Wrong-answer: its width in pixels, not dp (or divided by the
+        /// display's scale, or with it added).
+        /// Ruled-out-by: page 1, not page 0, as 220 dp is past half of
+        /// 400 but short of half of 800, 1600 or 800.5.
+        #[test]
+        fn a_carousel_commits_in_dp_at_any_display_scale() {
+            let mut app = app();
+            let (carousel, first) = self::carousel(&mut app);
+            let mut node = app.world_mut().get_mut::<ComputedNode>(carousel).unwrap();
+            node.size = Vec2::new(800.0, 600.0);
+            node.inverse_scale_factor = 0.5;
+            slow_swipe(&mut app, first, -220.0);
+            assert_eq!(page(&app, carousel), 1);
+        }
     }
 }
