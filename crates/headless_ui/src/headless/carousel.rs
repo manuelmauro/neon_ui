@@ -341,7 +341,9 @@ pub struct CarouselFocus;
 /// [`FadeOut`](crate::anim::FadeOut) around the carousel holds it off the
 /// pointer with nothing to fight. A page is given its shield in
 /// [`UiPhase::Structure`], before it is laid out or picked, so that a
-/// page copied whole keeps the one copied with it.
+/// page copied whole keeps the one copied with it. A page taken out of
+/// its carousel has its shield hidden, and a node no longer a
+/// [`CarouselPage`] loses it, so either takes taps as any node does.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct CarouselShield;
@@ -471,9 +473,19 @@ fn place_now(page: Entity, commands: &mut Commands) {
     });
 }
 
-/// A node no longer a page is no page off the keys.
-fn unmark_page(remove: On<Remove<CarouselPage>>, mut commands: Commands) {
+/// A node no longer a page is no page off the keys, and has no shield.
+fn unmark_page(
+    remove: On<Remove<CarouselPage>>,
+    children: Query<&Children>,
+    shields: Query<(), With<CarouselShield>>,
+    mut commands: Commands,
+) {
     commands.entity(remove.entity).try_remove::<Parked>();
+    for &kid in children.get(remove.entity).into_iter().flatten() {
+        if shields.contains(kid) {
+            commands.entity(kid).try_despawn();
+        }
+    }
 }
 
 /// Takes what is on a page that hands the keys on off them.
@@ -867,9 +879,19 @@ fn place(placing: &mut Placing, making: Shields) {
     for (entity, page, parent, mut node, mut transform, mut visibility, parked, kids) in
         pages.iter_mut()
     {
+        let shield = kids
+            .into_iter()
+            .flatten()
+            .copied()
+            .find(|&kid| shields.contains(kid));
         let Some(Ok((carousel, pager))) = parent.map(|parent| carousels.get(parent.parent()))
         else {
-            // Taken from its carousel: on the keys as anything else.
+            // Taken from its carousel: on the keys and the pointer as
+            // anything else. Its shield stays, hidden, for a carousel it
+            // may be put back in.
+            if let Some(mut shield) = shield.and_then(|shield| shields.get_mut(shield).ok()) {
+                shield.set_if_neq(Visibility::Hidden);
+            }
             if parked {
                 commands.entity(entity).remove::<Parked>();
             }
@@ -887,11 +909,6 @@ fn place(placing: &mut Placing, making: Shields) {
             transform.translation = placement.translation();
         }
         visibility.set_if_neq(placement.visibility());
-        let shield = kids
-            .into_iter()
-            .flatten()
-            .copied()
-            .find(|&kid| shields.contains(kid));
         match shield.and_then(|shield| shields.get_mut(shield).ok()) {
             Some(mut shield) => {
                 shield.set_if_neq(placement.shield_visibility());

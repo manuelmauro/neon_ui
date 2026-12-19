@@ -350,7 +350,9 @@ How each is kept to its rule:
   (`UiSystems::Stack`) and so before a pointer can reach it, not as it
   comes: a page copied whole is copied
   before its children, and a shield given it as it landed would be a
-  second once its own was copied.
+  second once its own was copied. A page taken out of its carousel has
+  its shield hidden, and a node no longer a page loses its shield, so
+  neither is left under one it can't be tapped through.
 - **A copy** of a node is held by the mark if the node is marked, and by
   the kit's holders as their rules find it, as a node spawned there is:
   a copy on a page off the keys is held as it lands there, and one with
