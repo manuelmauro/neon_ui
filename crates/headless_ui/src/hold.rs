@@ -309,11 +309,12 @@ pub(crate) trait Kind: Default + Send + Sync + 'static {
     /// node despawned.
     fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone>;
 
-    /// Holds `node` again, whose record is back on it, holding, after a
-    /// while off it under its holders ([`settle`]), when nothing saw
-    /// others' writes: what the node has now is seen as a write while
-    /// held, as the kind's observers would have seen the last of them,
-    /// and the node is held back. [`Gone`] if that left it despawned.
+    /// Holds `node` again, whose record is back on it after a while off it
+    /// under its holders ([`settle`]), when nothing saw others' writes:
+    /// what the node has now is seen as a write while held, as the kind's
+    /// observers would have seen the last of them, and the node is held
+    /// back. A record not holding has nothing to hold again. [`Gone`] if
+    /// that left the node despawned.
     fn hold_again(node: &mut EntityWorldMut) -> Result<(), Gone>;
 
     /// Called as the holders of it on `node` change: the first takes the
@@ -539,13 +540,11 @@ fn hold_node_now<K: Kind>(node: &mut EntityWorldMut) -> Result<(), Gone> {
 }
 
 /// Holds `entity` again, whose record a holder took back from aside
-/// ([`Kind::hold_again`]), unless it is gone or its record is off again.
+/// ([`Kind::hold_again`]), unless it is gone.
 fn hold_again_now<K: Kind>(world: &mut World, entity: Entity) -> Result<(), Gone> {
     match world.get_entity_mut(entity) {
-        Ok(mut node) if node.get::<Record<K>>().is_some_and(|r| r.holders.holding) => {
-            K::hold_again(&mut node)
-        }
-        _ => Ok(()),
+        Ok(mut node) => K::hold_again(&mut node),
+        Err(_) => Ok(()),
     }
 }
 
@@ -809,22 +808,19 @@ impl<T: Holdable> Kind for Whole<T> {
     /// and is given it again. A value written in place is seen by its
     /// change tick, at the next [`hold_back`].
     fn hold_again(node: &mut EntityWorldMut) -> Result<(), Gone> {
-        let found = node.get::<T>().cloned();
-        match (T::HELD, found) {
-            (HeldAs::Off, Some(found)) => {
-                if let Some(mut record) = node.get_mut::<Held<T>>() {
-                    record.kind.without = Some(found);
-                }
-                hold_node::<T>(node)
-            }
-            (HeldAs::On(_) | HeldAs::At { .. }, None) => {
-                if let Some(mut record) = node.get_mut::<Held<T>>() {
-                    record.kind.without = None;
-                }
-                hold_node::<T>(node)
-            }
-            _ => Ok(()),
-        }
+        let without = match (T::HELD, node.get::<T>()) {
+            (HeldAs::Off, Some(found)) => Some(found.clone()),
+            (HeldAs::On(_) | HeldAs::At { .. }, None) => None,
+            _ => return Ok(()),
+        };
+        let Some(mut record) = node.get_mut::<Held<T>>() else {
+            return Ok(());
+        };
+        let Some(held) = record.held_mut() else {
+            return Ok(());
+        };
+        held.without = without;
+        hold_node::<T>(node)
     }
 
     fn holders_changed(node: &mut EntityWorldMut) {
