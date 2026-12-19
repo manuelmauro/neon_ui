@@ -1,5 +1,5 @@
 ---
-source: crates/neon_ui/tests/carousel_layout.rs
+source: tests/carousel_layout.rs
 expression: both
 ---
 at rest:
