@@ -17,7 +17,7 @@
 //! the mark, a fade over the node, a carousel page off the keys, holds it
 //! set, and the node is met only once none does.
 
-use crate::hold::{self, Holder, Holders, Holds, Record};
+use crate::hold::{self, Gone, Holder, Holders, Holds, Record};
 use crate::schedule::UiPhase;
 use bevy::{a11y::AccessibilityNode, ecs::component::ComponentId, prelude::*};
 
@@ -95,20 +95,30 @@ impl Record for HeldHidden {
         &mut self.holders
     }
 
-    fn take_over(node: &mut EntityWorldMut, holders: Holders) -> Self {
+    fn record(node: &EntityWorldMut, holders: Holders) -> Self {
         let without = node
-            .get_mut::<AccessibilityNode>()
-            .is_some_and(|mut a11y| hide(&mut a11y));
+            .get::<AccessibilityNode>()
+            .is_some_and(|a11y| a11y.is_hidden());
         HeldHidden { without, holders }
     }
 
-    fn put_back(self, node: &mut EntityWorldMut) {
+    /// A write in place, which runs no one's code.
+    fn hold(node: &mut EntityWorldMut) -> Result<(), Gone> {
+        if let Some(mut a11y) = node.get_mut::<AccessibilityNode>() {
+            hide(&mut a11y);
+        }
+        Ok(())
+    }
+
+    /// A write in place, which runs no one's code.
+    fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone> {
         if !self.without
             && let Some(mut a11y) = node.get_mut::<AccessibilityNode>()
             && a11y.is_hidden()
         {
             a11y.clear_hidden();
         }
+        Ok(())
     }
 }
 
@@ -121,7 +131,7 @@ impl Holds for HiddenFlag {
             .add_systems(PostUpdate, hide_again.in_set(UiPhase::AfterLayout));
     }
 
-    fn seize(node: &mut EntityWorldMut, holder: ComponentId) {
+    fn seize(node: &mut EntityWorldMut, holder: ComponentId) -> Result<(), Gone> {
         // A public mark holds it, so a game without the kit's plugin
         // can: say so in every build, not hide what it sees half.
         assert!(
@@ -129,16 +139,17 @@ impl Holds for HiddenFlag {
             "a node is hidden from screen readers without the kit: \
              `HiddenFromScreenReaders` needs `HeadlessUiPlugin`"
         );
-        hold::seize_record::<HeldHidden>(node, holder);
+        hold::seize_record::<HeldHidden>(node, holder)
     }
 
-    fn release(node: &mut EntityWorldMut, holder: ComponentId) {
-        hold::release_record::<HeldHidden>(node, holder);
+    fn release(node: &mut EntityWorldMut, holder: ComponentId) -> Result<(), Gone> {
+        hold::release_record::<HeldHidden>(node, holder)
     }
 }
 
-/// Hides `a11y`, and says whether it was hidden already.
-fn hide(a11y: &mut AccessibilityNode) -> bool {
+/// Hides `a11y`, and says whether it was hidden already: one that was is
+/// not written, so not marked changed.
+fn hide(a11y: &mut Mut<AccessibilityNode>) -> bool {
     if a11y.is_hidden() {
         return true;
     }
@@ -486,5 +497,35 @@ mod tests {
         app.update();
         assert!(hidden(&app, decoration), "the decoration");
         assert!(!hidden(&app, image), "the image");
+    }
+
+    /// A node already hidden that a holder takes over is not written: a
+    /// reader of its changes, Bevy's accessibility tree among them, sees
+    /// none. One shown, taken over beside it, is hidden, and seen so.
+    ///
+    /// Wrong answer: a hold that opens the node's accessibility node to
+    /// write whether or not it hides it, which marks it changed. Ruled
+    /// out by: no change on the hidden node, and one on the shown node.
+    #[test]
+    fn a_node_hidden_already_is_taken_over_unwritten() {
+        #[derive(Resource, Default)]
+        struct Written(Vec<Entity>);
+        fn written(nodes: Query<Entity, Changed<AccessibilityNode>>, mut seen: ResMut<Written>) {
+            seen.0.extend(&nodes);
+        }
+        let mut app = App::new();
+        hold::register::<H0>(&mut app);
+        app.init_resource::<Written>().add_systems(Update, written);
+        let shown = app.world_mut().spawn(button()).id();
+        let mut node = button();
+        node.set_hidden();
+        let shut = app.world_mut().spawn(node).id();
+        app.update();
+        app.world_mut().resource_mut::<Written>().0.clear();
+        holding(&mut app, shut, 0, true);
+        holding(&mut app, shown, 0, true);
+        app.update();
+        assert_eq!(app.world().resource::<Written>().0, [shown]);
+        assert!(hidden(&app, shut) && hidden(&app, shown));
     }
 }

@@ -1660,6 +1660,40 @@ mod tests {
         assert_eq!(scrolled(&app, scroll), 3.0, "past the slop: it scrolls");
     }
 
+    /// A control a game despawns as a drag on it becomes a scroll, from
+    /// its observer of the press taken off it, is passed by: the drag
+    /// scrolls on, and ends, holding nothing.
+    ///
+    /// Wrong answer: the scroll's hold, which takes the press off first,
+    /// holding the control as if it were still there, which panics. Ruled
+    /// out by: the control gone, the scroll scrolled by the drag and by
+    /// the rest of it, and no hold left.
+    #[test]
+    fn a_control_despawned_as_a_scroll_takes_its_drag_is_passed_by() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        app.world_mut().entity_mut(button).insert(Pressed);
+        app.world_mut()
+            .add_observer(move |remove: On<Remove<Pressed>>, mut commands: Commands| {
+                if remove.entity == button {
+                    commands.entity(button).try_despawn();
+                }
+            });
+        drag(&mut app, button, -30.0);
+        assert!(app.world().get_entity(button).is_err(), "gone");
+        let first = scrolled(&app, scroll);
+        assert!(first > 0.0, "scrolled");
+        drag(&mut app, scroll, -10.0);
+        assert_eq!(scrolled(&app, scroll), first + 10.0, "scrolls on");
+        end_drag_on(&mut app, scroll);
+        let held = app
+            .world_mut()
+            .query::<&HeldByScroll>()
+            .iter(app.world())
+            .count();
+        assert_eq!(held, 0);
+    }
+
     /// A drag of exactly the slop is a scroll.
     #[test]
     fn a_drag_of_the_slop_scrolls() {
