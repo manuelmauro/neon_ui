@@ -346,8 +346,9 @@ How each is kept to its rule:
   `PreUpdate` before keys are sent, as the fade lets go of focus under
   it. Pointer input is left to the carousel's own shields, entities it
   spawns and owns, which follow the committed page at once. A page is
-  given its shield in `Structure`, before it is laid out and so before a
-  pointer can reach it, not as it comes: a page copied whole is copied
+  given its shield in `Structure`, before it is laid out and stacked
+  (`UiSystems::Stack`) and so before a pointer can reach it, not as it
+  comes: a page copied whole is copied
   before its children, and a shield given it as it landed would be a
   second once its own was copied.
 - **A copy** of a node is held by the mark if the node is marked, and by
