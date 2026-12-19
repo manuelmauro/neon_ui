@@ -4254,6 +4254,77 @@ mod tests {
             assert!(fling_speed(&app, scroll) > 0.0, "flings");
         }
 
+        /// A list's drag isn't handed to a finger on a swipe inside it that
+        /// has the gesture: that finger is the swipe's, which carries its
+        /// drag on with it as both areas' fingers lift in one frame. The
+        /// list's fingers are seen to before the swipes', always.
+        ///
+        /// Wrong-answer: an area hands its drag to any finger left inside
+        /// it that no other area has the gesture under yet, so the list,
+        /// seen first, takes the finger the swipe was about to.
+        /// Ruled-out-by: the list's drag ended and the swipe following the
+        /// third finger, the page not turned by the first finger's lift.
+        #[test]
+        fn a_list_is_not_handed_a_finger_on_a_swipe_inside_it_with_the_gesture() {
+            let mut app = app();
+            app.world_mut().commands().spawn_scene(bsn! {
+                @Scroll
+                Children [
+                    PageSwipe
+                    Node
+                    Children [
+                        Pager { page: 1, pages: 3 }
+                        --
+                        @plain_button("ON THE PAGES")
+                    ]
+                    --
+                    @plain_button("BELOW")
+                ]
+            });
+            app.update();
+            app.update();
+            let world = app.world_mut();
+            let list = world
+                .query_filtered::<Entity, With<Scroll>>()
+                .single(world)
+                .unwrap();
+            let area = world
+                .query_filtered::<Entity, With<PageSwipe>>()
+                .single(world)
+                .unwrap();
+            let pager = world
+                .query_filtered::<Entity, With<Pager>>()
+                .single(world)
+                .unwrap();
+            let on_pages = world.get::<Children>(area).unwrap()[1];
+            let below = world.get::<Children>(list).unwrap()[1];
+            let mut node = world.get_mut::<ComputedNode>(list).unwrap();
+            node.size = Vec2::new(200.0, 200.0);
+            node.content_size = Vec2::new(200.0, 400.0);
+            node.inverse_scale_factor = 1.0;
+            let (f1, f2, f3) = (finger(1), finger(2), finger(3));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2, f3]);
+            fingers.frame(&mut app, &[(f1, Down(on_pages))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            fingers.frame(&mut app, &[(f2, Down(below))]);
+            fingers.frame(&mut app, &[(f2, dy(-30.0))]);
+            let gesture = |app: &App| {
+                (
+                    app.world().get::<ScrollDrag>(list).unwrap().gesture(),
+                    swipe(app, area).gesture(),
+                )
+            };
+            let (held_by_list, swiping) = gesture(&app);
+            assert_eq!(held_by_list.map(|f| f.pointer), Some(f2), "the list");
+            assert_eq!(swiping.map(|f| f.pointer), Some(f1), "the swipe");
+            fingers.frame(&mut app, &[(f3, Down(on_pages))]);
+            fingers.frame(&mut app, &[(f1, Up), (f2, Up)]);
+            let (held_by_list, swiping) = gesture(&app);
+            assert_eq!(held_by_list, None, "the list's drag ended");
+            assert_eq!(swiping.map(|f| f.pointer), Some(f3), "the swipe's goes on");
+            assert_eq!(page(&app, pager), 1, "nothing turned");
+        }
+
         /// Two areas' fingers lifting in one frame: the outer area's drag
         /// isn't handed to a finger inside an inner area with the gesture,
         /// whichever area is seen to first, though that area only takes
