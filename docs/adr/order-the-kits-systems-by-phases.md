@@ -106,7 +106,12 @@ The rules every phase keeps:
   in `Last`).
 - Each field has one owner, which writes it only when it really changes.
 - Keep invariants in structure: relationships, required components and
-  children, not systems that patch them up.
+  children, not systems that patch them up. The one sanctioned sweep is
+  the drag areas' (`grip::let_go_of_strays`, see
+  `follow-one-finger-per-drag-area`): a control several areas can hold
+  is let go once none claims it, which no structure says, as a holder is
+  counted per kind and `hold-back-what-others-write` rejects a
+  relationship per hold.
 - The phases are public, so a game orders its own systems against them.
   A system that changes a kit's widget from code (a carousel's page, a
   dropdown's choice, options or open state, a control disabled) goes

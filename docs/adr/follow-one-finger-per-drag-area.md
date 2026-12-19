@@ -103,6 +103,11 @@ Rejected:
 - **Each area lets go of what it held.** Simple within one area, wrong
   across two: the first to drop a shared control enabled it while the
   other still held it under a finger.
+- **Each area a holder of its own.** Holders are counted per component
+  kind, so a holder per area would need a relationship from each area's
+  hold to the control, which `hold-back-what-others-write` rejects
+  (`Add` and `Remove` observers miscounting, an entity per hold). The
+  grips count their claims instead, and the sweep asks them.
 
 ## Consequences
 
