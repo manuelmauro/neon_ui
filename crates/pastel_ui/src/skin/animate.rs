@@ -6,10 +6,10 @@ use bevy::prelude::*;
 use headless_ui::{
     interaction::VisualState,
     paint::{ContentInk, ContentPainter, Ink},
-    redraw::ImageRedraw,
+    redraw::{ImageRedraw, ImageRedrawItem},
 };
 
-use super::{EDGE_WIDTH, Shade, Skin, SkinIcon};
+use super::{EDGE_WIDTH, Look, Shade, Skin, SkinIcon};
 use crate::{
     pattern::{PatternFill, PatternLayer, pattern_layer},
     theme::{Palette, Tint, themed},
@@ -21,14 +21,22 @@ use crate::{
 #[require(VisualState, ContentInk)]
 pub struct SkinState(pub(super) Option<Shade>);
 
-/// The layer a skin prints its pattern on.
-#[derive(Component, Clone, Copy, Debug)]
+/// The layer a skin prints its pattern on, for as long as there is one:
+/// it goes with the layer, however that goes.
+#[derive(Component, Debug)]
+#[relationship_target(relationship = PatternOf)]
 pub(super) struct SkinPattern(Entity);
+
+/// The widget a pattern layer is printed for.
+#[derive(Component, Debug)]
+#[relationship(relationship_target = SkinPattern)]
+pub(super) struct PatternOf(Entity);
 
 /// The sheet every skinned widget is drawn as: a fill in a thin ink frame
 /// ([`EDGE_WIDTH`]) with the skin's corners, a shadow under it and room to
-/// lift and tilt. Colours come from the [`Skin`]; a skin that prints a
-/// pattern gets a layer for it under the widget's content.
+/// lift and tilt. Colours come from the [`Skin`], and the corners too,
+/// cut whenever it is put on or changed; a skin that prints a pattern
+/// gets a layer for it under the widget's content.
 pub fn skinned(skin: Skin) -> impl Scene {
     let idle = skin.idle;
     let fill = themed(move |p| BackgroundColor(idle.resolve(p).fill));
@@ -37,10 +45,7 @@ pub fn skinned(skin: Skin) -> impl Scene {
     let transform = themed(move |p| idle.resolve(p).transform());
     bsn! {
         skin
-        Node {
-            border: UiRect::all(px(EDGE_WIDTH)),
-            border_radius: {skin.border_radius()},
-        }
+        Node { border: UiRect::all(px(EDGE_WIDTH)) }
         @{fill}
         @{edge}
         @{shadow}
@@ -100,31 +105,81 @@ impl Default for SkinEasing {
     }
 }
 
-/// Gives a widget whose skin prints a pattern the layer to print it on,
-/// first among its children so it lies under them.
-pub(super) fn print_patterns(
-    insert: On<Insert<Skin>>,
-    widgets: Query<(&Skin, Has<SkinPattern>)>,
+/// A widget [`dress_skins`] cuts and prints, as its skin was put on or
+/// changed, or as it has no layer.
+type DressQuery<'w> = (
+    Entity,
+    Ref<'w, Skin>,
+    &'w VisualState,
+    &'w SkinState,
+    &'w mut Node,
+    Option<&'w SkinPattern>,
+);
+
+/// Widgets whose skin was put on or changed, or that have no layer.
+type Undressed = Or<(Changed<Skin>, Without<SkinPattern>)>;
+
+/// The pattern layers skins print on.
+type Layers<'w, 's> = Query<'w, 's, (ImageRedraw, &'static mut PatternLayer), Without<SkinIcon>>;
+
+/// Prints `layer` with the pattern of `look`, the one a widget shows or
+/// eases to, at its scale. A look without one keeps the pattern printed,
+/// for the ink to fade it out.
+fn reprint(look: &Look, image: &mut ImageRedrawItem, layer: &mut Mut<PatternLayer>) {
+    if let Some(PatternFill { pattern, scale, .. }) = look.pattern {
+        image.retexture(pattern.handle());
+        if layer.scale != scale {
+            layer.scale = scale;
+        }
+    }
+}
+
+/// Cuts every widget whose [`Skin`] was put on or changed with the skin's
+/// corners, and prints it with the pattern of the look it shows
+/// ([`reprint`]). One whose skin prints a pattern and has no layer for
+/// it, yet or any more, gets one, first among its children so it lies
+/// under them, in the ink of the look it shows.
+///
+/// Run after the looks are eased, before the fades, so a layer is printed
+/// in the ink just eased to and fades with a fading node from its first
+/// frame; and again before the UI is laid out, so a widget is drawn as its
+/// skin says in the frame the skin is put on or changed, however late, and
+/// however it was: a skin changed in place is no insert, and no observer
+/// of one sees it.
+pub(super) fn dress_skins(
+    mut widgets: Query<DressQuery, Undressed>,
+    mut layers: Layers,
+    palette: Res<Palette>,
     mut commands: Commands,
 ) {
-    let Ok((skin, printed)) = widgets.get(insert.entity) else {
-        return;
-    };
-    let Some(fill) = skin.pattern().filter(|_| !printed) else {
-        return;
-    };
-    // Printed in the resting look's ink, none if it prints nothing.
-    let ink = skin
-        .idle
-        .pattern
-        .map_or(Tint::color(Color::NONE), |p| p.ink);
-    let layer = commands
-        .spawn_scene(pattern_layer(PatternFill { ink, ..fill }))
-        .id();
-    commands
-        .entity(insert.entity)
-        .insert_children(0, &[layer])
-        .insert(SkinPattern(layer));
+    for (entity, skin, state, shown, mut node, printed) in &mut widgets {
+        let corners = skin.border_radius();
+        if skin.is_changed() && node.border_radius != corners {
+            node.border_radius = corners;
+        }
+        let look = skin.look(*state);
+        if let Some(SkinPattern(layer)) = printed {
+            if let Ok((mut image, mut layer)) = layers.get_mut(*layer) {
+                reprint(&look, &mut image, &mut layer);
+            }
+            continue;
+        }
+        // A look with none prints the skin's, in no ink until a look with
+        // one fades it in.
+        let Some(fill) = look.pattern.or(skin.pattern()) else {
+            continue;
+        };
+        // In the ink it is shown in, or is about to be.
+        let ink = shown.0.unwrap_or_else(|| look.resolve(&palette)).pattern;
+        let layer = commands
+            .spawn_scene(pattern_layer(PatternFill {
+                ink: Tint::color(ink),
+                ..fill
+            }))
+            .insert(PatternOf(entity))
+            .id();
+        commands.entity(entity).insert_children(0, &[layer]);
+    }
 }
 
 type SkinQuery<'w> = (
@@ -146,7 +201,7 @@ pub(super) fn animate_skins(
     time: Res<Time>,
     mut widgets: Query<SkinQuery>,
     // Disjoint from the icons the painter tints.
-    mut layers: Query<(ImageRedraw, &mut PatternLayer), Without<SkinIcon>>,
+    mut layers: Layers,
     mut painter: ContentPainter,
     (palette, easing): (Res<Palette>, Res<SkinEasing>),
 ) {
@@ -185,13 +240,7 @@ pub(super) fn animate_skins(
             && let Ok((mut image, mut layer)) = layers.get_mut(*layer)
         {
             image.tint(shade.pattern);
-            // A look printed with another pattern prints with it.
-            if let Some(PatternFill { pattern, scale, .. }) = look.pattern {
-                image.retexture(pattern.handle());
-                if layer.scale != scale {
-                    layer.scale = scale;
-                }
-            }
+            reprint(&look, &mut image, &mut layer);
         }
         let content = Ink {
             text: shade.text,

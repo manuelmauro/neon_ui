@@ -2,13 +2,18 @@
 //! touch targets, sit on the shared headless parts, and their skins ease,
 //! lift and print their patterns.
 
+use bevy::reflect::tuple_struct::GetTupleStructField;
 use bevy::{
     input_focus::{InputFocus, InputFocusVisible},
     prelude::*,
     ui::{Checked, InteractionDisabled},
     ui_widgets::{Activate, Button, ModalDialog, RadioButton},
 };
-use headless_ui::interaction::{Interactive, VisualState};
+use headless_ui::{
+    anim::{AfterFade, FadeOut},
+    children::ReplaceChildrenExt,
+    interaction::{Interactive, VisualState},
+};
 use pastel_ui::{
     PastelUiPlugin,
     containers::{PastelModal, screen_root},
@@ -150,6 +155,54 @@ fn a_chosen_option_takes_the_chosen_skin() {
         .map(|e| *app.world().get::<Skin>(e).unwrap())
         .collect();
     assert_eq!(skins, [skin::CHIP_OFF, skin::CHIP_ON]);
+}
+
+/// A choice is drawn as it is set from the frame it spawns: its chosen
+/// option in the chosen skin, the others not, and every option of a
+/// locked choice disabled.
+///
+/// Wrong answer: options checked and locked after the looks are worked
+/// out in a frame, which draws the chosen option unchosen and the locked
+/// ones enabled, and eases them over in the frames after.
+#[test]
+fn a_choice_is_drawn_as_it_is_set_from_the_start() {
+    let mut app = app();
+    let palette = *app.world().resource::<Palette>();
+    let options = || vec!["Tea".into(), "Coffee".into()];
+    let spawn = |app: &mut App, choice: Choice| {
+        app.world_mut()
+            .commands()
+            .spawn_scene(bsn! { @PastelChoice { @options: options() } })
+            .insert(choice)
+            .id()
+    };
+    let open = spawn(
+        &mut app,
+        Choice {
+            selected: 1,
+            disabled: false,
+        },
+    );
+    let locked = spawn(
+        &mut app,
+        Choice {
+            selected: 1,
+            disabled: true,
+        },
+    );
+    app.update();
+    let chips = |app: &App, choice: Entity| -> Vec<skin::Shade> {
+        let children = app.world().get::<Children>(choice).unwrap();
+        children.iter().map(|chip| shown(app, chip)).collect()
+    };
+    assert_eq!(
+        chips(&app, open),
+        [skin::CHIP_OFF.idle, skin::CHIP_ON.idle].map(|look| look.resolve(&palette)),
+    );
+    assert_eq!(
+        chips(&app, locked),
+        [skin::CHIP_OFF.disabled, skin::CHIP_ON.disabled].map(|look| look.resolve(&palette)),
+    );
 }
 
 /// A skin that prints a pattern prints it on a layer under the widget's
@@ -311,29 +364,251 @@ fn inner_corners(app: &App, node: Entity) -> [Vec2; 4] {
     std::array::from_fn(|i| (outer[i] - insets[i]).max(Vec2::ZERO))
 }
 
-/// A skin's layer is printed in the ink of the skin's resting look as soon
-/// as the skin is put on, before the widget first eases: none at all for a
-/// skin that prints only under a finger.
+/// A widget drawn in `skin`, spawned as the next frame starts.
+fn skinned(app: &mut App, skin: Skin, bundle: impl Bundle) -> Entity {
+    app.world_mut()
+        .commands()
+        .spawn_scene(bsn! { @skin::skinned(skin) })
+        .insert(bundle)
+        .id()
+}
+
+/// A skin's layer is printed, in the frame the skin is put on, as the
+/// look the widget shows: its resting look's ink, none at all for a skin
+/// that prints only under a finger, and for a widget disabled from the
+/// start its disabled look's pattern, scale and ink. It stays so in the
+/// frames after.
 ///
-/// Wrong answers: one ink for every layer; and a skin's first pattern's
-/// ink, which would print a resting button with its hover dots.
+/// Wrong answers: one ink for every layer; a skin's first pattern's ink,
+/// which would print a resting button with its hover dots; the resting
+/// look's ink whatever the widget's state, which keeps the disabled
+/// button's stripes in their resting ink; and the disabled look's ink on
+/// the skin's first pattern, which prints the dots of the disabled look
+/// as the resting look's stripes.
 #[test]
-fn a_skin_prints_in_its_resting_ink_from_the_start() {
+fn a_skin_prints_its_look_from_the_start() {
     let mut app = app();
     let palette = *app.world().resource::<Palette>();
-    for skin in [skin::BUTTON_FORWARD, skin::BUTTON] {
-        let widget = app.world_mut().spawn((Node::default(), skin)).id();
-        app.world_mut().flush();
-        let layer = app.world().get::<Children>(widget).unwrap()[0];
-        assert_eq!(
-            app.world().get::<ImageNode>(layer).unwrap().color,
-            skin.idle.resolve(&palette).pattern
-        );
+    let dotted = Skin {
+        disabled: skin::Look {
+            pattern: Some(PatternFill::new(Pattern::Dots, Tint::TEXT.with_alpha(0.1)).scaled(12.0)),
+            ..skin::DISABLED
+        },
+        ..skin::BUTTON_FORWARD
+    };
+    let disabled = skinned(&mut app, dotted, InteractionDisabled);
+    let widgets = [skin::BUTTON_FORWARD, skin::BUTTON].map(|skin| {
+        (
+            skinned(&mut app, skin, ()),
+            skin.idle,
+            skin.idle.pattern.or(skin.pattern()).unwrap(),
+        )
+    });
+    let printed = [(disabled, dotted.disabled, dotted.disabled.pattern.unwrap())];
+    for frame in 0..5 {
+        app.update();
+        for (widget, look, fill) in widgets.into_iter().chain(printed) {
+            let layer = app.world().get::<Children>(widget).unwrap()[0];
+            let image = app.world().get::<ImageNode>(layer).unwrap();
+            let when = format!("{widget}, frame {frame}");
+            assert_eq!(image.color, look.resolve(&palette).pattern, "{when}");
+            assert_eq!(image.image, fill.pattern.handle(), "{when}");
+            let scale = app.world().get::<PatternLayer>(layer).unwrap().scale;
+            assert_eq!(scale, fill.scale, "{when}");
+        }
     }
     assert_eq!(
         skin::BUTTON.idle.resolve(&palette).pattern,
         Color::NONE,
         "the control: a skin that prints nothing at rest"
+    );
+    let (resting, disabled) = (
+        dotted.idle.pattern.unwrap(),
+        dotted.disabled.pattern.unwrap(),
+    );
+    assert_ne!(
+        resting.ink.resolve(&palette),
+        disabled.ink.resolve(&palette)
+    );
+    assert_ne!(resting.pattern, disabled.pattern);
+    assert_ne!(resting.scale, disabled.scale);
+}
+
+/// A widget whose skin is changed in place is cut with the new skin's
+/// corners, and its pattern's layer with the inside of them, in the frame
+/// of the change.
+///
+/// Wrong answer: corners taken from the skin only as the widget spawns,
+/// which leave a button made round with its 14 dp corners, and its
+/// pattern cut with them.
+#[test]
+fn a_widget_takes_the_corners_of_a_new_skin() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        bsn_list! {
+            @PastelTextButton { @label: "Pour", @skin: skin::BUTTON }
+            Node { width: px(200), height: px(60) }
+        },
+    );
+    let button = all::<With<Button>>(&mut app)[0];
+    let round = skin::BUTTON.with_radius(theme::RADIUS_PILL);
+    *app.world_mut().get_mut::<Skin>(button).unwrap() = round;
+    app.update();
+    let node = app.world().get::<Node>(button).unwrap();
+    assert_eq!(
+        node.border_radius,
+        BorderRadius::all(px(theme::RADIUS_PILL))
+    );
+    // Round ends: half its 60 dp height, 60 px at scale 2.
+    assert_eq!(corners(&app, button), [Vec2::splat(60.0); 4]);
+    let layer = app.world().get::<Children>(button).unwrap()[0];
+    assert_eq!(corners(&app, layer), inner_corners(&app, button));
+}
+
+/// The look a widget shows: between two looks while it eases.
+fn shown(app: &App, widget: Entity) -> skin::Shade {
+    let state = app.world().get::<skin::SkinState>(widget).unwrap();
+    state
+        .get_field::<Option<skin::Shade>>(0)
+        .copied()
+        .flatten()
+        .unwrap()
+}
+
+/// A widget whose skin is changed in place to one that prints a pattern
+/// gets a layer to print it on, in the frame of the change, in the ink
+/// the widget shows as it eases there.
+///
+/// Wrong answers: a layer given only as a skin is put on, which a skin
+/// changed in place never is: the quiet arrow made a forward button would
+/// print no stripes; and one printed in the new look's ink, which shows
+/// the stripes at once while the rest of the widget eases in.
+#[test]
+fn a_widget_changed_to_a_patterned_skin_prints_it() {
+    let mut app = app();
+    let widget = skinned(&mut app, skin::QUIET, ());
+    frames(&mut app, 2);
+    assert!(
+        app.world().get::<Children>(widget).is_none(),
+        "the control: a quiet skin prints nothing"
+    );
+    *app.world_mut().get_mut::<Skin>(widget).unwrap() = skin::BUTTON_FORWARD;
+    app.update();
+    let layer = app.world().get::<Children>(widget).unwrap()[0];
+    let palette = *app.world().resource::<Palette>();
+    let image = app.world().get::<ImageNode>(layer).unwrap();
+    let fill = skin::BUTTON_FORWARD.idle.pattern.unwrap();
+    assert_eq!(image.image, fill.pattern.handle());
+    assert_eq!(image.color, shown(&app, widget).pattern);
+    let ink = skin::BUTTON_FORWARD.idle.resolve(&palette).pattern;
+    assert!(
+        (0.0..ink.alpha()).contains(&image.color.alpha()) && image.color.alpha() > 0.0,
+        "on its way in: {:?}",
+        image.color
+    );
+    assert_eq!(
+        app.world().get::<PatternLayer>(layer).unwrap().scale,
+        fill.scale
+    );
+}
+
+/// A widget whose skin is changed in place to one printed with another
+/// pattern prints the new one, at its scale, in the frame of the change,
+/// though its colours are the same.
+///
+/// Wrong answer: a layer given a new pattern only as the widget's colours
+/// change, which keeps the stripes of the skin it had.
+#[test]
+fn a_widget_changed_to_another_pattern_prints_it() {
+    let mut app = app();
+    let widget = skinned(&mut app, skin::BUTTON_FORWARD, ());
+    frames(&mut app, 2);
+    let stripes = skin::BUTTON_FORWARD.idle.pattern.unwrap();
+    let dots = PatternFill {
+        pattern: Pattern::Dots,
+        scale: 14.0,
+        ..stripes
+    };
+    let dotted = Skin {
+        idle: skin::Look {
+            pattern: Some(dots),
+            ..skin::BUTTON_FORWARD.idle
+        },
+        ..skin::BUTTON_FORWARD
+    };
+    let layer = app.world().get::<Children>(widget).unwrap()[0];
+    let ink = app.world().get::<ImageNode>(layer).unwrap().color;
+    *app.world_mut().get_mut::<Skin>(widget).unwrap() = dotted;
+    app.update();
+    let image = app.world().get::<ImageNode>(layer).unwrap();
+    assert_eq!(image.image, Pattern::Dots.handle());
+    assert_eq!(image.color, ink, "the control: the same ink");
+    assert_eq!(app.world().get::<PatternLayer>(layer).unwrap().scale, 14.0);
+}
+
+/// A layer printed under a fading node fades with it from the frame it is
+/// printed: on a widget put there, and on one there whose skin is changed
+/// to one that prints.
+///
+/// Wrong answer: a layer printed after the fades have run in a frame,
+/// which shows its full ink for that frame under a node faded away.
+/// Ruled out beside a widget printed outside the fade, in full ink.
+#[test]
+fn a_layer_printed_under_a_fade_fades_with_it() {
+    let mut app = app();
+    let faded = app
+        .world_mut()
+        .spawn((Node::default(), FadeOut::new(0.0, AfterFade::Stay)))
+        .id();
+    let quiet = skinned(&mut app, skin::QUIET, ChildOf(faded));
+    frames(&mut app, 2);
+    let ink = |app: &App, widget: Entity| {
+        let layer = app.world().get::<Children>(widget).unwrap()[0];
+        app.world().get::<ImageNode>(layer).unwrap().color
+    };
+    let put = skinned(&mut app, skin::BUTTON_FORWARD, ChildOf(faded));
+    let outside = skinned(&mut app, skin::BUTTON_FORWARD, ());
+    app.update();
+    assert_eq!(ink(&app, put).alpha(), 0.0, "put under the fade");
+    assert!(ink(&app, outside).alpha() > 0.0, "the control: no fade");
+    *app.world_mut().get_mut::<Skin>(quiet).unwrap() = skin::BUTTON_FORWARD;
+    app.update();
+    assert_eq!(ink(&app, quiet).alpha(), 0.0, "changed under the fade");
+}
+
+/// A printed widget whose children are replaced is printed again in the
+/// frame they are, under its new content.
+///
+/// Wrong answer: a widget that remembers it was given a layer, and never
+/// prints again once the layer goes with the children it was among.
+#[test]
+fn a_widget_whose_children_are_replaced_is_printed_again() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        bsn_list! {
+            @PastelTextButton { @label: "Pour", @skin: skin::BUTTON_FORWARD }
+        },
+    );
+    let button = all::<With<Button>>(&mut app)[0];
+    let old = app.world().get::<Children>(button).unwrap()[0];
+    let label: Box<dyn Scene> = Box::new(bsn! { Text("Brew") });
+    app.world_mut()
+        .commands()
+        .replace_children(button, vec![label]);
+    app.update();
+    let children = app.world().get::<Children>(button).unwrap();
+    assert!(app.world().get_entity(old).is_err(), "the old layer went");
+    assert_eq!(children.len(), 2);
+    let layer = children[0];
+    assert!(app.world().get::<PatternLayer>(layer).is_some());
+    assert!(app.world().get::<Text>(children[1]).is_some());
+    let image = app.world().get::<ImageNode>(layer).unwrap();
+    let palette = *app.world().resource::<Palette>();
+    assert_eq!(
+        image.color,
+        skin::BUTTON_FORWARD.idle.resolve(&palette).pattern
     );
 }
 

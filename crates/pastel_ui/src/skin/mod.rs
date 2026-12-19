@@ -13,7 +13,7 @@
 //! [`CHIP_ON`] and [`CHIP_OFF`]; [`DISABLED`] is the disabled look they
 //! share.
 
-use bevy::prelude::*;
+use bevy::{prelude::*, ui::UiSystems};
 use headless_ui::interaction::{InteractionSystems, VisualState};
 
 mod animate;
@@ -81,14 +81,15 @@ impl Skin {
     }
 
     /// The pattern of the first of its looks that has one: what its
-    /// pattern layer is printed with. Looks without one fade it out.
+    /// pattern layer is printed with while it shows a look without one,
+    /// which fades it out.
     pub fn pattern(&self) -> Option<crate::pattern::PatternFill> {
         [self.idle, self.hover, self.press, self.disabled]
             .iter()
             .find_map(|look| look.pattern)
     }
 
-    pub(crate) fn border_radius(&self) -> BorderRadius {
+    fn border_radius(&self) -> BorderRadius {
         BorderRadius::all(px(self.radius))
     }
 }
@@ -101,11 +102,13 @@ impl Plugin for SkinPlugin {
             .register_type::<SkinEasing>()
             .register_type::<Skin>()
             .register_type::<SkinState>()
-            .add_observer(animate::print_patterns)
             .add_systems(
                 Update,
-                animate::animate_skins.in_set(InteractionSystems::Looks),
-            );
+                (animate::animate_skins, animate::dress_skins)
+                    .chain()
+                    .in_set(InteractionSystems::Looks),
+            )
+            .add_systems(PostUpdate, animate::dress_skins.before(UiSystems::Prepare));
     }
 }
 
