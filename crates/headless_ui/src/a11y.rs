@@ -147,8 +147,9 @@ impl Holds for HiddenFlag {
     }
 }
 
-/// Hides `a11y`, and says whether it was hidden already.
-fn hide(a11y: &mut AccessibilityNode) -> bool {
+/// Hides `a11y`, and says whether it was hidden already: one that was is
+/// not written, so not marked changed.
+fn hide(a11y: &mut Mut<AccessibilityNode>) -> bool {
     if a11y.is_hidden() {
         return true;
     }
@@ -496,5 +497,35 @@ mod tests {
         app.update();
         assert!(hidden(&app, decoration), "the decoration");
         assert!(!hidden(&app, image), "the image");
+    }
+
+    /// A node already hidden that a holder takes over is not written: a
+    /// reader of its changes, Bevy's accessibility tree among them, sees
+    /// none. One shown, taken over beside it, is hidden, and seen so.
+    ///
+    /// Wrong answer: a hold that opens the node's accessibility node to
+    /// write whether or not it hides it, which marks it changed. Ruled
+    /// out by: no change on the hidden node, and one on the shown node.
+    #[test]
+    fn a_node_hidden_already_is_taken_over_unwritten() {
+        #[derive(Resource, Default)]
+        struct Written(Vec<Entity>);
+        fn written(nodes: Query<Entity, Changed<AccessibilityNode>>, mut seen: ResMut<Written>) {
+            seen.0.extend(&nodes);
+        }
+        let mut app = App::new();
+        hold::register::<H0>(&mut app);
+        app.init_resource::<Written>().add_systems(Update, written);
+        let shown = app.world_mut().spawn(button()).id();
+        let mut node = button();
+        node.set_hidden();
+        let shut = app.world_mut().spawn(node).id();
+        app.update();
+        app.world_mut().resource_mut::<Written>().0.clear();
+        holding(&mut app, shut, 0, true);
+        holding(&mut app, shown, 0, true);
+        app.update();
+        assert_eq!(app.world().resource::<Written>().0, [shown]);
+        assert!(hidden(&app, shut) && hidden(&app, shown));
     }
 }
