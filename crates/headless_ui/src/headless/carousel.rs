@@ -286,7 +286,12 @@ pub struct CarouselFocus;
 
 /// Over a page of a [`Carousel`]: takes the page's taps while it slides
 /// in or out, not committed, and lets drags go on to the swipe. The
-/// carousel spawns one in each page, as its child.
+/// carousel spawns one in each page, as its child, on the pointer (with a
+/// [`Pickable`], so it takes taps where picking needs one), and hides it
+/// over the committed page, which lets the taps through. It never writes
+/// the shield's `Pickable` again, so that a
+/// [`FadeOut`](crate::anim::FadeOut) around the carousel holds it off the
+/// pointer with nothing to fight.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct CarouselShield;
@@ -553,11 +558,14 @@ impl Placement {
         }
     }
 
-    fn shield(self) -> Pickable {
+    /// The visibility of the page's shield: shown over a page that is
+    /// not committed, to take its taps, and hidden over the committed one,
+    /// to let them through.
+    fn shield_visibility(self) -> Visibility {
         if self.on {
-            Pickable::IGNORE
+            Visibility::Hidden
         } else {
-            Pickable::default()
+            Visibility::Inherited
         }
     }
 }
@@ -583,7 +591,7 @@ type Pages<'w, 's> = Query<
 fn place_pages(
     carousels: Query<(&Carousel, &Pager)>,
     mut pages: Pages,
-    mut shields: Query<&mut Pickable, With<CarouselShield>>,
+    mut shields: Query<&mut Visibility, (With<CarouselShield>, Without<CarouselPage>)>,
     mut commands: Commands,
 ) {
     for (entity, page, parent, mut node, mut transform, mut visibility, tabs, parked, kids) in
@@ -609,10 +617,8 @@ fn place_pages(
             .copied()
             .find(|&kid| shields.contains(kid));
         match shield.and_then(|shield| shields.get_mut(shield).ok()) {
-            Some(mut pickable) => {
-                if *pickable != placement.shield() {
-                    *pickable = placement.shield();
-                }
+            Some(mut shield) => {
+                shield.set_if_neq(placement.shield_visibility());
             }
             None => {
                 commands.spawn((
@@ -624,7 +630,8 @@ fn place_pages(
                         ..default()
                     },
                     ZIndex(i32::MAX),
-                    placement.shield(),
+                    Pickable::default(),
+                    placement.shield_visibility(),
                     ChildOf(entity),
                 ));
             }
@@ -671,10 +678,10 @@ mod tests {
         let first = Placement::of(0, 0.25, 0);
         assert_eq!(first.translation().x, Val::Percent(-25.0));
         assert_eq!(first.visibility(), Visibility::Inherited);
-        assert!(first.on && first.shield() == Pickable::IGNORE);
+        assert!(first.on && first.shield_visibility() == Visibility::Hidden);
         let second = Placement::of(1, 0.25, 0);
         assert_eq!(second.translation().x, Val::Percent(75.0));
-        assert!(!second.on && second.shield() == Pickable::default());
+        assert!(!second.on && second.shield_visibility() == Visibility::Inherited);
         assert_eq!(Placement::of(1, 0.0, 0).visibility(), Visibility::Hidden);
         let gone = Placement::of(0, 1.0, 1);
         assert_eq!(gone.translation().x, Val::Percent(-100.0));

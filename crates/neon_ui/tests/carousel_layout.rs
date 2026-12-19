@@ -5,13 +5,20 @@ mod support;
 
 use std::fmt::Write;
 
-use bevy::{input_focus::tab_navigation::TabGroup, picking::Pickable, prelude::*};
+use bevy::{
+    input::touch::TouchPhase,
+    input_focus::tab_navigation::TabGroup,
+    picking::{Pickable, events::PointerPress},
+    prelude::*,
+    ui::picking_backend::{UiPickingCamera, UiPickingSettings},
+};
 use neon_ui::{
     NeonUiPlugin,
+    anim::{AfterFade, FadeOut},
     headless::{Carousel, CarouselFocus, CarouselPage, CarouselShield, PageSwipe, Pager},
 };
 use support::Line;
-use ui_testkit::rect;
+use ui_testkit::{rect, touch};
 
 /// An app laying out its UI in a 400 × 300 dp window at scale 2.
 fn app() -> App {
@@ -109,17 +116,21 @@ fn tree(app: &App, carousel: Entity) -> String {
             "Node".to_owned()
         };
         let mut notes = Vec::new();
-        if e.get::<Visibility>() == Some(&Visibility::Hidden) {
-            notes.push("hidden".to_owned());
-        }
         if e.contains::<CarouselShield>() {
+            // What Bevy's UI picking goes by: whether it is drawn, and its
+            // `Pickable`.
+            let takes = e.get::<InheritedVisibility>().is_some_and(|v| v.get())
+                && e.get::<Pickable>().is_none_or(|p| p.is_hoverable);
             notes.push(
-                match e.get::<Pickable>() {
-                    Some(&Pickable::IGNORE) => "lets taps through",
-                    _ => "takes taps",
+                if takes {
+                    "takes taps"
+                } else {
+                    "lets taps through"
                 }
                 .to_owned(),
             );
+        } else if e.get::<Visibility>() == Some(&Visibility::Hidden) {
+            notes.push("hidden".to_owned());
         }
         if e.contains::<CarouselPage>() && e.get::<TabGroup>().is_some_and(|tabs| tabs.modal) {
             notes.push("out of the tab order".to_owned());
@@ -167,4 +178,158 @@ fn the_tree_at_rest_and_panning() {
     )
     .unwrap();
     insta::assert_snapshot!(both);
+}
+
+/// Every entity a press reached, the first frame it lands and as it
+/// bubbles up.
+#[derive(Resource, Default)]
+struct Pressed(Vec<Entity>);
+
+/// Presses the middle of what page `index` of `pages` shows, and gives
+/// what the press reached.
+fn press_on(app: &mut App, pages: [Entity; 3], index: usize) -> Vec<Entity> {
+    let shown = rect(app, pages[index]).intersect(rect(app, carousel_of(app, pages)));
+    assert!(!shown.is_empty(), "page {index} shows");
+    press_at(app, shown.center())
+}
+
+/// Presses `at`, and gives what the press reached.
+fn press_at(app: &mut App, at: Vec2) -> Vec<Entity> {
+    if !app.world().contains_resource::<Pressed>() {
+        app.init_resource::<Pressed>().add_observer(
+            |press: On<PointerPress>, mut pressed: ResMut<Pressed>| pressed.0.push(press.entity),
+        );
+    }
+    touch(app, TouchPhase::Started, at);
+    app.update();
+    touch(app, TouchPhase::Ended, at);
+    app.update();
+    std::mem::take(&mut app.world_mut().resource_mut::<Pressed>().0)
+}
+
+fn carousel_of(app: &App, pages: [Entity; 3]) -> Entity {
+    app.world().get::<ChildOf>(pages[0]).unwrap().parent()
+}
+
+/// The shield over `page`.
+fn shield(app: &App, page: Entity) -> Entity {
+    let world = app.world();
+    world
+        .get::<Children>(page)
+        .unwrap()
+        .iter()
+        .find(|&kid| world.entity(kid).contains::<CarouselShield>())
+        .unwrap()
+}
+
+/// Sets `carousel` on its way to page 1, the first page still showing.
+fn toward_page_1(app: &mut App, carousel: Entity) {
+    app.world_mut().get_mut::<Pager>(carousel).unwrap().page = 1;
+    for _ in 0..6 {
+        app.update();
+    }
+    let pan = app.world().get::<Carousel>(carousel).unwrap().pan();
+    assert!(pan > 0.2 && pan < 0.8, "on its way: {pan}");
+}
+
+/// A press on the page sliding out while the carousel settles on another,
+/// the carousel fading, reaches nothing under the fade: not the page's
+/// shield, nor the carousel it would bubble to, but goes through to what
+/// the carousel is on. Without the fade it lands on the shield.
+///
+/// Wrong answer: a fade that takes the shields off the pointer as it
+/// begins, with the first page committed and its shield letting taps
+/// through, and leaves the carousel to shield the page as it is no
+/// longer committed: ruled out by committing the second page after the
+/// fade began.
+#[test]
+fn a_press_on_a_page_sliding_out_reaches_nothing_while_the_carousel_fades() {
+    for fading in [false, true] {
+        let mut app = app();
+        let (carousel, pages) = carousel(&mut app);
+        if fading {
+            app.world_mut()
+                .entity_mut(carousel)
+                .insert(FadeOut::new(10.0, AfterFade::Stay));
+        }
+        toward_page_1(&mut app, carousel);
+        let reached = press_on(&mut app, pages, 0);
+        if fading {
+            let root = app.world().get::<ChildOf>(carousel).unwrap().parent();
+            assert_eq!(reached[..1], [root], "through to what is under it");
+        } else {
+            let shield = shield(&app, pages[0]);
+            assert_eq!(reached[..3], [shield, pages[0], carousel]);
+        }
+    }
+}
+
+/// The frame a fade is taken away from a carousel that committed another
+/// page while it faded, the pages take taps as they are now: the page
+/// committed since takes them, the one before is shielded.
+///
+/// Wrong answer: a fade that puts back how each shield took the pointer
+/// when the fade began, which the carousel corrects only later in the
+/// frame, after the press has been picked: ruled out by pressing in the
+/// first frame after the fade is gone, on both pages.
+#[test]
+fn a_fade_taken_away_leaves_the_pages_shielded_as_they_are_now() {
+    let mut app = app();
+    let (carousel, pages) = carousel(&mut app);
+    app.world_mut()
+        .entity_mut(carousel)
+        .insert(FadeOut::new(10.0, AfterFade::Stay));
+    toward_page_1(&mut app, carousel);
+    app.world_mut().entity_mut(carousel).remove::<FadeOut>();
+    app.update();
+    assert_eq!(press_on(&mut app, pages, 1)[..2], [pages[1], carousel]);
+    let shield = shield(&app, pages[0]);
+    assert_eq!(press_on(&mut app, pages, 0)[..1], [shield]);
+}
+
+/// Where Bevy's UI picking takes only nodes marked [`Pickable`] (and
+/// cameras marked [`UiPickingCamera`]), a page sliding out is shielded
+/// all the same: a press on it lands on its shield, not on the page the
+/// game marked.
+///
+/// Wrong answer: a shield that takes taps only by having no `Pickable`,
+/// which this setting skips.
+#[test]
+fn a_page_sliding_out_is_shielded_where_picking_needs_markers() {
+    let mut app = app();
+    app.insert_resource(UiPickingSettings {
+        require_markers: true,
+    });
+    let camera = ui_testkit::one::<Camera2d>(&mut app);
+    app.world_mut().entity_mut(camera).insert(UiPickingCamera);
+    let (carousel, pages) = carousel(&mut app);
+    for entity in pages.into_iter().chain([carousel]) {
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(Pickable::default());
+    }
+    toward_page_1(&mut app, carousel);
+    let shield = shield(&app, pages[0]);
+    assert_eq!(press_on(&mut app, pages, 0)[..1], [shield]);
+}
+
+/// A page off the carousel is hidden, its shield with it: in a carousel
+/// that doesn't clip its pages, a press beside it, where the next page
+/// would lie, reaches neither the page nor its shield.
+///
+/// Wrong answer: a shield shown over a page that isn't committed whether
+/// or not the page is (`Visibility::Visible`), so it takes taps where its
+/// hidden page lies.
+#[test]
+fn a_press_where_a_hidden_page_lies_reaches_none_of_it() {
+    let mut app = app();
+    let (_, pages) = carousel(&mut app);
+    let beside = rect(&app, pages[1]);
+    assert_eq!(beside.min.x, 350.0, "beside the carousel, in the window");
+    let shield = shield(&app, pages[1]);
+    let reached = press_at(&mut app, Vec2::new(375.0, 20.0));
+    assert!(
+        !reached.contains(&shield) && !reached.contains(&pages[1]),
+        "{reached:?}"
+    );
 }
