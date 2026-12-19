@@ -375,6 +375,38 @@ fn a_page_no_longer_the_carousels_takes_taps() {
     }
 }
 
+/// A page taken out of its carousel keeps its shield, hidden, and put
+/// back while it slides out has that one shown again: the same shield,
+/// and only one.
+///
+/// Wrong answer: a shield despawned as its page leaves the carousel,
+/// and a new one made in `Structure` once it is back, so that a page
+/// put back after `Structure` is unshielded for a frame. Ruled out by
+/// the shield's entity, and the one shield over the page.
+#[test]
+fn a_page_put_back_in_its_carousel_keeps_its_shield() {
+    let mut app = app();
+    let (carousel, pages) = carousel(&mut app);
+    toward_page_1(&mut app, carousel);
+    let shield = shield(&app, pages[0]);
+    let root = app.world().get::<ChildOf>(carousel).unwrap().parent();
+    app.world_mut().entity_mut(pages[0]).insert(ChildOf(root));
+    app.update();
+    let visibility = |app: &App| *app.world().get::<Visibility>(shield).unwrap();
+    assert_eq!(visibility(&app), Visibility::Hidden, "out: hidden");
+    app.world_mut()
+        .entity_mut(pages[0])
+        .insert(ChildOf(carousel));
+    app.update();
+    let world = app.world();
+    let over = world.get::<Children>(pages[0]).unwrap().iter();
+    let over: Vec<_> = over
+        .filter(|&kid| world.entity(kid).contains::<CarouselShield>())
+        .collect();
+    assert_eq!(over, [shield], "the one it had");
+    assert_eq!(visibility(&app), Visibility::Inherited, "back: shown");
+}
+
 /// Where Bevy's UI picking takes only nodes marked [`Pickable`] (and
 /// cameras marked [`UiPickingCamera`]), a page sliding out is shielded
 /// all the same: a press on it lands on its shield, not on the page the
