@@ -953,4 +953,36 @@ mod tests {
         assert!(!hidden(&app, copy), "the copy shown once unmarked");
         assert!(hidden(&app, other), "the other's own, hidden");
     }
+
+    /// A marked node the game shows to screen readers, copied onto a held
+    /// node with no accessibility node by an opt-in clone that allows the
+    /// mark and the accessibility node, gives it the node's, shown once
+    /// every holder lets go of it.
+    ///
+    /// Wrong answer: the accessibility node as the marked node shows it,
+    /// hidden, written onto the held node, whose record the clone leaves as
+    /// it has one, recorded as it came (ruled out by shown after).
+    #[test]
+    fn a_mark_allowed_onto_a_held_node_brings_the_flag_as_the_game_had_it() {
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        let marked = app
+            .world_mut()
+            .spawn((Node::default(), button(), HiddenFromScreenReaders))
+            .id();
+        let other = app.world_mut().spawn(Node::default()).id();
+        holding(&mut app, other, 1, true);
+        app.update();
+        bevy::ecs::entity::EntityCloner::build_opt_in(app.world_mut())
+            .allow::<(HiddenFromScreenReaders, AccessibilityNode)>()
+            .clone_entity(marked, other);
+        app.world_mut().flush();
+        app.update();
+        assert!(hidden(&app, other), "hidden, marked and held");
+        app.world_mut()
+            .entity_mut(other)
+            .remove::<HiddenFromScreenReaders>();
+        holding(&mut app, other, 1, false);
+        app.update();
+        assert!(!hidden(&app, other), "shown, as the marked node's");
+    }
 }

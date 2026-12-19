@@ -194,7 +194,10 @@ pub(crate) trait Holder: Component {
 ///   not all: no rule would let go of a copy of a page off the keys put
 ///   nowhere.
 /// - `game`: one the game puts on is the game's, and copied as any of its
-///   components, so that it holds the copy as it holds the node.
+///   components, so that it holds the copy as it holds the node. Copied,
+///   it tells the kit so ([`copy_holder`]): an opt-in clone that allows it
+///   onto a node that holds already brings no record, as that node has
+///   one, and what else it copies lands over that record.
 macro_rules! holder {
     ($holder:ident, $holds:ty, kit) => {
         $crate::hold::holder!(@impl $holder, $holds, Mutable, Ignore);
@@ -203,10 +206,10 @@ macro_rules! holder {
         $crate::hold::holder!(@impl $holder, $holds, Immutable, Ignore);
     };
     ($holder:ident, $holds:ty, game) => {
-        $crate::hold::holder!(@impl $holder, $holds, Mutable, clone::<Self>());
+        $crate::hold::holder!(@impl $holder, $holds, Mutable, Custom($crate::hold::copy_holder::<Self>));
     };
     ($holder:ident, $holds:ty, game, immutable) => {
-        $crate::hold::holder!(@impl $holder, $holds, Immutable, clone::<Self>());
+        $crate::hold::holder!(@impl $holder, $holds, Immutable, Custom($crate::hold::copy_holder::<Self>));
     };
     (@impl $holder:ident, $holds:ty, $mutability:ident, $($clone:tt)+) => {
         impl ::bevy::ecs::component::Component for $holder {
@@ -254,6 +257,9 @@ pub(crate) trait Holds {
     /// Counts `holder` out on `entity`, which it is just leaving, in each
     /// record: from its `on_remove` hook ([`released`]).
     fn uncount(world: &mut DeferredWorld, entity: Entity, holder: ComponentId);
+    /// Tells the kit of each that a clone of `node` copied a holder of it
+    /// onto `copy` ([`copy_holder`]).
+    fn report(world: &mut World, node: Entity, copy: Entity, moving: bool);
 }
 
 /// One thing held on a node: a whole component ([`Holdable`]), or a field
@@ -288,6 +294,10 @@ impl<T: Thing> Holds for T {
     fn uncount(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
         uncount::<T::Kind>(world, entity, holder);
     }
+
+    fn report(world: &mut World, node: Entity, copy: Entity, moving: bool) {
+        report::<T::Kind>(world, node, copy, moving, Report::Holder);
+    }
 }
 
 /// What a few holds hold, each in turn.
@@ -308,6 +318,10 @@ macro_rules! holds_all {
 
             fn uncount(world: &mut DeferredWorld, entity: Entity, holder: ComponentId) {
                 $($held::uncount(world, entity, holder);)+
+            }
+
+            fn report(world: &mut World, node: Entity, copy: Entity, moving: bool) {
+                $($held::report(world, node, copy, moving);)+
             }
         }
     };
@@ -591,10 +605,13 @@ enum Report {
     Record,
     /// A stand-in ([`Stand`]).
     Stand,
+    /// A holder the game put on ([`copy_holder`]).
+    Holder,
 }
 
 /// Has the kit hear of a clone of `node` onto `copy` that copies what of
-/// the kit's tells of `K`: its record, or a stand-in. Bevy runs this after
+/// the kit's tells of `K`: its record, a stand-in, or a holder the game put
+/// on. Bevy runs this after
 /// reading what it copies and before it writes the copy, or takes anything
 /// off the node in a move, in the order it read them, which an opt-out
 /// clone takes from the node's components and an opt-in clone from what
@@ -654,7 +671,28 @@ fn report<K: Kind>(world: &mut World, node: Entity, copy: Entity, moving: bool, 
             }
         }
         Report::Stand => pending.copied.offered = true,
+        Report::Holder => {}
     }
+}
+
+/// How Bevy's entity cloning copies a holder the game puts on
+/// ([`holder!`]): as it is, and it tells the kit of each thing it holds
+/// that it was copied ([`report`]). An opt-in clone that allows it brings
+/// the records it requires only onto a node that lacks them: onto a node
+/// held already, what the clone writes of what it holds lands over that
+/// node's record ([`land_over`]).
+pub(crate) fn copy_holder<H: Holder + Clone>(
+    source: &SourceComponent,
+    ctx: &mut ComponentCloneCtx,
+) {
+    let Some(holder) = source.read::<H>() else {
+        return;
+    };
+    ctx.write_target_component(holder.clone());
+    let (node, copy, moving) = (ctx.source(), ctx.target(), ctx.moving());
+    ctx.queue_deferred(move |world: &mut World, _: &mut dyn EntityMapper| {
+        H::Holds::report(world, node, copy, moving);
+    });
 }
 
 /// What the record of `K` on `node` keeps, as the game set the node
@@ -701,9 +739,11 @@ impl<K: Kind> Default for Copies<K> {
     }
 }
 
-/// Lands a copy whose record never landed on `copy`, though a stand-in of
-/// the copied node's came with it ([`report`]): Bevy's `InsertMode::Keep`
-/// kept the record of the node, which has one. At the first command flush
+/// Lands a copy whose record never landed on `copy`, though a stand-in or a
+/// game's holder of the copied node's came with it ([`report`]): Bevy's
+/// `InsertMode::Keep`, or an opt-in clone that brings what a holder
+/// requires only where it lacks it, kept the record of the node, which has
+/// one. At the first command flush
 /// after the clone reads the node: the one that ends its write, after
 /// every observer of it; in a move, the one Bevy makes as it takes off the
 /// node what it moves, before it writes. A node a record holds keeps what a
@@ -3950,6 +3990,49 @@ mod tests {
             app.update();
             assert_eq!(has(&app, kind, target), game_has(kind), "{kind:?}");
             assert_eq!(has(&app, kind, node), game_has(kind), "{kind:?}: the node");
+        }
+    }
+
+    /// A node the game's holder holds, copied onto a held node by an
+    /// opt-in clone that allows that holder and what it holds, gives the
+    /// other what the node has as the game set it, once every holder lets
+    /// go of it: a lock, a shade of 5 where the game gave the node one,
+    /// and the other's own (none, a shade of 7) where it gave none, though
+    /// the node shows one held.
+    ///
+    /// Wrong answer: what the node shows held, written by the clone, taken
+    /// for the game's on the other, whose record the clone leaves, as the
+    /// other has one (ruled out by 5, not 0; and by none and 7, not a lock
+    /// and 0).
+    #[test]
+    fn a_game_holder_allowed_onto_a_held_node_brings_the_node_as_the_game_set_it() {
+        let other = |kind| match kind {
+            Kind::On => None,
+            _ => Some(7),
+        };
+        for kind in [Kind::On, Kind::At] {
+            for game in [true, false] {
+                let mut app = app();
+                let given = game.then(|| game_has(kind)).flatten();
+                let node = spawn_with(&mut app, kind, given);
+                holding_copied(&mut app, kind, node, true);
+                let target = spawn_with(&mut app, kind, other(kind));
+                holding_nth(&mut app, kind, 1, target, true);
+                app.update();
+                let mut cloner = EntityCloner::build_opt_in(app.world_mut());
+                match kind {
+                    Kind::On => cloner.allow::<(CopiedL, InteractionDisabled)>(),
+                    _ => cloner.allow::<(CopiedS, Shade)>(),
+                };
+                cloner.clone_entity(node, target);
+                app.world_mut().flush();
+                app.update();
+                holding_copied(&mut app, kind, target, false);
+                holding_nth(&mut app, kind, 1, target, false);
+                app.update();
+                let want = if game { given } else { other(kind) };
+                assert_eq!(has(&app, kind, target), want, "{kind:?} game {game}");
+            }
         }
     }
 }
