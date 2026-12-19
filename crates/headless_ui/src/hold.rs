@@ -362,24 +362,24 @@ pub(crate) trait Kind: Clone + Send + Sync + 'static {
 
     /// What the record of `node`, a copy landed there, keeps of it, as a
     /// clone of the copied node as the game set it would have left it
-    /// ([`copy_now`]): part by part, the copied node's own ([`Copy::of`])
+    /// ([`copy_now`]): part by part, the copied node's own ([`Copied::of`])
     /// where the clone copied it, as it was told to, and the node's own
-    /// from before ([`Copy::before`]) where it didn't. What the clone
-    /// copied is told by what it wrote, at [`Copy::landed`], where the
+    /// from before ([`Copied::before`]) where it didn't. What the clone
+    /// copied is told by what it wrote, at [`Copied::landed`], where the
     /// hold leaves a part on both nodes as the game has it, and by the
-    /// part's stand-in ([`Copy::offered`]) where the hold hides it from
+    /// part's stand-in ([`Copied::offered`]) where the hold hides it from
     /// the clone's filter. A write made on the copy as it landed, by a
     /// game's observer of the clone, is the copy's own: it lands at the
     /// clone's own tick, and is told by its value. None if there is
     /// nothing to keep: no record held the node, and the clone copied
     /// none of it, so the node is as the clone left it.
-    fn copied(copy: Copy<Self>, world: &World, node: Entity) -> Option<Self>;
+    fn copied(copy: Copied<Self>, world: &World, node: Entity) -> Option<Self>;
 
     /// Called as a copy lands on `node`, from its record's hook, before
     /// any observer of the clone: what is to be done to the copy there and
     /// then, in place, so that no one sees it otherwise (the fade's
     /// colours, as the clone wrote them, are made the node's fade's).
-    fn landing(_copy: &mut Copy<Self>, _world: &mut DeferredWorld, _node: Entity) {}
+    fn landing(_copy: &mut Copied<Self>, _world: &mut DeferredWorld, _node: Entity) {}
 
     /// Forgets in `kept`, what the record of `node` in `world` kept,
     /// what Bevy's entity cloning moved off the node with the record
@@ -461,7 +461,7 @@ enum Stage<K> {
     Copying,
     /// A copy, landed: the copy is held by it, or let go of, at the
     /// command flush the clone makes ([`copy_now`]).
-    Copied(Copy<K>),
+    Copied(Copied<K>),
     /// Holding the node, keeping what the kind keeps of it.
     Holding(K),
 }
@@ -469,7 +469,7 @@ enum Stage<K> {
 /// A copy of a held node's record, landed on a node ([`Stage::Copied`]):
 /// what a kind needs to tell what the copy keeps ([`Kind::copied`]).
 #[derive(Clone, Debug)]
-pub(crate) struct Copy<K> {
+pub(crate) struct Copied<K> {
     /// What the copied node's record kept, every write seen: the copied
     /// node as the game set it.
     pub(crate) of: K,
@@ -580,13 +580,17 @@ fn copy_from<K: Kind>(world: &mut World, node: Entity, copy: Entity, moving: boo
     let Some(before) = as_the_game_set(world, copy) else {
         return;
     };
+    // The clone writes the copy at the tick it is at: the record's own
+    // tick tells it exactly as it lands ([`landed`]).
+    let landed = world.read_change_tick();
     world.resource_mut::<Copies<K>>().0.insert(
         copy,
-        Pending {
+        Copied {
             of,
             before,
             held,
             offered: false,
+            landed,
         },
     );
     if moving {
@@ -614,21 +618,12 @@ fn as_the_game_set<K: Kind>(world: &mut World, node: Entity) -> Option<K> {
     )
 }
 
-/// A record of `K` being copied onto a node, kept aside from when the
-/// clone reads it until the copy lands ([`Copies`]).
-struct Pending<K> {
-    of: K,
-    before: K,
-    held: bool,
-    offered: bool,
-}
-
 /// What the records of `K` being copied keep, by the copy they are
 /// copied onto, from when the clone reads them ([`copy_from`]) until the
 /// copy lands ([`landed`]); and the nodes a record was moved off, until
 /// it is taken back ([`take_orphan`]).
 #[derive(Resource)]
-struct Copies<K: Kind>(EntityHashMap<Pending<K>>, EntityHashSet);
+struct Copies<K: Kind>(EntityHashMap<Copied<K>>, EntityHashSet);
 
 impl<K: Kind> Default for Copies<K> {
     fn default() -> Self {
@@ -641,7 +636,7 @@ impl<K: Kind> Default for Copies<K> {
 /// as it would on the node as the game set it. With the record copied too,
 /// which Bevy reads before the stand-in, a table component before a
 /// sparse one ([`Own`]), that is what the copy keeps once it lands
-/// ([`Copy::offered`]): none here. Without, on a copy a record holds,
+/// ([`Copied::offered`]): none here. Without, on a copy a record holds,
 /// Bevy's `InsertMode::Keep` left that record alone, as the copy has one:
 /// what the copied node keeps of it, as the game set it, to be written on
 /// the copy as a clone of that would, a write while held.
@@ -716,23 +711,12 @@ fn landed<K: Kind>(mut world: DeferredWorld, context: HookContext) {
     else {
         return;
     };
-    let Pending {
-        of,
-        before,
-        held,
-        offered,
-    } = world
+    let mut copy = world
         .resource_mut::<Copies<K>>()
         .0
         .remove(&entity)
         .expect("a copy's record lands after what it keeps is read");
-    let mut copy = Copy {
-        of,
-        before,
-        held,
-        offered,
-        landed,
-    };
+    copy.landed = landed;
     K::landing(&mut copy, &mut world, entity);
     let orphan = take_orphan::<K>(&mut world, entity);
     let mut record = world
@@ -1347,8 +1331,8 @@ impl<T: Holdable> Kind for Whole<T> {
     /// its own from before. What the clone wrote is the kit's own, at its
     /// tick, unless a game's observer wrote another as it landed
     /// ([`Whole::see_put_on`]).
-    fn copied(copy: Copy<Self>, world: &World, node: Entity) -> Option<Self> {
-        let Copy {
+    fn copied(copy: Copied<Self>, world: &World, node: Entity) -> Option<Self> {
+        let Copied {
             of,
             before,
             held,
@@ -1412,7 +1396,7 @@ type HeldAt<T> = (Entity, &'static mut Held<T>, &'static mut T, Has<Own<T>>);
 /// tell to allow it, copies none, as of a `T` it isn't told to allow. The
 /// clone writes nothing of it ([`own_copied`]): copied, it says only that
 /// the copy has the game's `T`, as the record that came with it, or the
-/// copy's own record, keeps ([`Copy::offered`], [`stand_in_copied`]).
+/// copy's own record, keeps ([`Copied::offered`], [`stand_in_copied`]).
 ///
 /// Sparse, so that Bevy reads it after the records, which are in tables,
 /// and goes on and off a node without moving its table. It goes on only

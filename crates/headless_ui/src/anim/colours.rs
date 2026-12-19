@@ -18,7 +18,7 @@ use bevy::{
 };
 
 use crate::{
-    hold::{Copy, Gone, Held, Kind, Record, Thing, stand_in_copied, there},
+    hold::{Copied, Gone, Held, Kind, Record, Thing, stand_in_copied, there},
     redraw::{ImageRedraw, ImageRedrawItem},
 };
 
@@ -245,11 +245,11 @@ impl Kind for ColourTracks {
     /// the colours the clone wrote are dimmed as far as the node's own
     /// are, before anyone sees them, so that the node's fade goes on from
     /// there for them all ([`ColourTracks::merge`]).
-    fn landing(copy: &mut Copy<Self>, world: &mut DeferredWorld, node: Entity) {
+    fn landing(copy: &mut Copied<Self>, world: &mut DeferredWorld, node: Entity) {
         copy.of = ColourTracks::merge(copy, world, node);
     }
 
-    fn copied(copy: Copy<Self>, _world: &World, _node: Entity) -> Option<Self> {
+    fn copied(copy: Copied<Self>, _world: &World, _node: Entity) -> Option<Self> {
         Some(copy.of)
     }
 }
@@ -262,7 +262,7 @@ impl ColourTracks {
     /// fade's alpha if a fade held the node, or else the copied node's.
     /// The colours the clone wrote are dimmed there, past change detection:
     /// the clone marked them as written already.
-    fn merge(copy: &Copy<Self>, world: &mut DeferredWorld, node: Entity) -> Self {
+    fn merge(copy: &Copied<Self>, world: &mut DeferredWorld, node: Entity) -> Self {
         let left = if copy.held {
             copy.before.left
         } else {

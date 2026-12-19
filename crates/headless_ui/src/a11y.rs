@@ -17,7 +17,7 @@
 //! the mark, a fade over the node, a carousel page off the keys, holds it
 //! set, and the node is met only once none does.
 
-use crate::hold::{self, Copy, Gone, Kind, Record, Thing};
+use crate::hold::{self, Copied, Gone, Kind, Record, Thing};
 use crate::schedule::UiPhase;
 use bevy::{
     a11y::AccessibilityNode,
@@ -148,8 +148,8 @@ impl Kind for HiddenFlag {
     /// copy, by a game's observer as it landed. Only the kit hides it, so
     /// that is exact, and the node needs no look as it is copied. With no
     /// accessibility node written, the node keeps its own flag.
-    fn copied(copy: Copy<Self>, world: &World, node: Entity) -> Option<Self> {
-        let Copy {
+    fn copied(copy: Copied<Self>, world: &World, node: Entity) -> Option<Self> {
+        let Copied {
             mut of,
             before,
             held,
