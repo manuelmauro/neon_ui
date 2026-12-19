@@ -3,16 +3,16 @@
 
 use bevy::{
     prelude::*,
-    ui::InteractionDisabled,
     ui_widgets::{Button, ValueChange},
 };
 
 use crate::{
     headless::{
-        Dropdown, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
-        DropdownPopupSpawned, DropdownPopups, DropdownSystems, SelectedOption,
+        Dropdown, DropdownLayer, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
+        DropdownPopupSpawned, SelectedOption,
     },
-    scroll::{HeldByScroll, NeonScroll, TapToActivate},
+    popup::Popups,
+    scroll::{NeonScroll, TapToActivate},
     skin::{self, SkinStripe},
     theme::{self, Tint, tinted},
 };
@@ -72,9 +72,11 @@ pub struct NeonDropdown {
     /// The index of the chosen option.
     pub selected: usize,
     /// Whether the dropdown is locked: it doesn't open, and shows dimmed,
-    /// its option still shown. Locking an open dropdown closes it. It adds
-    /// `InteractionDisabled`, and takes away only the one it added: one the
-    /// game adds itself stays.
+    /// its option still shown. Locking an open dropdown closes it. It is
+    /// kept in step with the headless [`Dropdown::disabled`], as `selected`
+    /// and `open` are, whichever side was set last leading; that holds
+    /// `InteractionDisabled` on the dropdown, alongside a lock of the
+    /// game's own (see [`crate::headless::Dropdown`]).
     pub disabled: bool,
     /// Whether its popup is open.
     pub open: bool,
@@ -104,18 +106,14 @@ pub struct DropdownLabel;
 #[reflect(Component, Clone, Default)]
 pub struct DropdownChevron;
 
-/// The chosen option and openness a [`NeonDropdown`] and its [`Dropdown`]
-/// last agreed on: whichever differs from it since was changed, and the
-/// other follows. And the lock `disabled` last put on.
+/// The chosen option, openness and lock a [`NeonDropdown`] and its
+/// [`Dropdown`] last agreed on: whichever differs from it since was
+/// changed, and the other follows.
 #[derive(Component, Clone, Copy, Debug, Default)]
 struct Agreed {
     selected: usize,
     open: bool,
-    /// Whether `disabled` was last seen set, and its lock put on.
-    locked: bool,
-    /// Whether the lock put on added `InteractionDisabled`, which goes
-    /// with it; otherwise it was the game's, and stays.
-    owns_lock: bool,
+    disabled: bool,
 }
 
 /// An option row of a [`NeonDropdown`]'s popup, lit by its
@@ -376,8 +374,6 @@ type ChangedDropdowns<'w, 's> = Query<
         &'static mut Dropdown,
         &'static mut Agreed,
         &'static DropdownOptions,
-        Has<InteractionDisabled>,
-        Has<HeldByScroll>,
     ),
     Or<(
         Changed<NeonDropdown>,
@@ -397,8 +393,7 @@ fn sync_dropdowns(
     mut chevrons: Query<&mut UiTransform, With<DropdownChevron>>,
     mut commands: Commands,
 ) {
-    for (entity, mut dropdown, mut headless, mut agreed, options, has_lock, held) in &mut dropdowns
-    {
+    for (entity, mut dropdown, mut headless, mut agreed, options) in &mut dropdowns {
         // Whichever side changed a field since they last agreed leads; the
         // game's change, on this side, wins a tie.
         let wanted = if dropdown.selected != agreed.selected {
@@ -411,16 +406,27 @@ fn sync_dropdowns(
             .len()
             .checked_sub(1)
             .map_or(wanted, |last| wanted.min(last));
+        let disabled = if dropdown.disabled != agreed.disabled {
+            dropdown.disabled
+        } else {
+            headless.disabled
+        };
         let open = if dropdown.open != agreed.open {
             dropdown.open
         } else {
             headless.open
-        } && !dropdown.disabled;
+        } && !disabled;
         set(&mut dropdown.selected, selected);
         set(&mut dropdown.open, open);
+        set(&mut dropdown.disabled, disabled);
         set(&mut headless.selected, selected);
         set(&mut headless.open, open);
-        (agreed.selected, agreed.open) = (selected, open);
+        set(&mut headless.disabled, disabled);
+        *agreed = Agreed {
+            selected,
+            open,
+            disabled,
+        };
         if selected != wanted {
             commands.trigger(ChoiceChanged {
                 entity,
@@ -439,21 +445,6 @@ fn sync_dropdowns(
                 set(&mut transform.rotation, chevron_turn(open));
             }
         }
-        // The lock follows `disabled` as it changes, and takes away only
-        // an `InteractionDisabled` it added. A scroll's hold shares it: a
-        // lock put on during one is told to it by the insert, and owned.
-        if dropdown.disabled && !agreed.locked {
-            let owns = !has_lock || held;
-            if owns {
-                commands.entity(entity).insert(InteractionDisabled);
-            }
-            (agreed.locked, agreed.owns_lock) = (true, owns);
-        } else if !dropdown.disabled && agreed.locked {
-            if agreed.owns_lock && has_lock {
-                commands.entity(entity).remove::<InteractionDisabled>();
-            }
-            (agreed.locked, agreed.owns_lock) = (false, false);
-        }
     }
 }
 
@@ -461,11 +452,7 @@ fn sync_dropdowns(
 type NewOptions<'w, 's> = Query<
     'w,
     's,
-    (
-        &'static DropdownOptions,
-        &'static Dropdown,
-        &'static DropdownPopups,
-    ),
+    (&'static DropdownOptions, &'static Dropdown, &'static Popups),
     (With<NeonDropdown>, Changed<DropdownOptions>),
 >;
 
@@ -474,6 +461,7 @@ type NewOptions<'w, 's> = Query<
 /// dropdown marks the selected one.
 fn relabel_popups(
     dropdowns: NewOptions,
+    layers: Query<(), With<DropdownLayer>>,
     children: Query<&Children>,
     lists: Query<(), With<DropdownList>>,
     rows: Query<(), With<DropdownOption>>,
@@ -481,7 +469,7 @@ fn relabel_popups(
     mut commands: Commands,
 ) {
     for (options, dropdown, popups) in &dropdowns {
-        for layer in popups.iter() {
+        for layer in popups.iter().filter(|&layer| layers.contains(layer)) {
             let Some(list) = children
                 .iter_descendants(layer)
                 .find(|&e| lists.contains(e))
@@ -517,13 +505,10 @@ fn relabel_popups(
     }
 }
 
-/// Where the dropdowns relabel their button and open popups.
-#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct DropdownLabelling;
-
 /// Dropdowns and their headless parts agree, and show it, and open popups
-/// take in new options, before the headless part opens, closes or updates
-/// their popups.
+/// take in new options, as the parts' phase: before the states follow the
+/// lock, and before the headless part opens, closes or updates their
+/// popups.
 pub(super) fn plugin(app: &mut App) {
     app.register_type::<NeonDropdown>()
         .register_type::<DropdownOptions>()
@@ -533,9 +518,10 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(unlight_unselected)
         .add_systems(
             Update,
+            // A row added for a new option is marked selected if it is
+            // the choice the sync has just moved into the options' range.
             (sync_dropdowns, relabel_popups)
                 .chain()
-                .in_set(DropdownLabelling)
-                .before(DropdownSystems),
+                .in_set(headless_ui::schedule::UiPhase::Parts),
         );
 }

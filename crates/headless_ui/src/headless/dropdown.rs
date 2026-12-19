@@ -1,5 +1,6 @@
 //! [`Dropdown`]: one of a list of options, picked from a popup it opens.
 
+use crate::schedule::UiPhase;
 use accesskit::{NodeId, Role};
 use bevy::{
     a11y::AccessibilityNode,
@@ -8,11 +9,16 @@ use bevy::{
     input_focus::{AcquireFocus, FocusCause, FocusedInput, InputFocus, InputFocusVisible},
     picking::{Pickable, events::PointerPress},
     prelude::*,
-    ui::{ComputedUiTargetCamera, InteractionDisabled, UiSystems},
+    ui::InteractionDisabled,
     ui_widgets::{Activate, ValueChange},
 };
 
-use crate::safe_area::SafeAreaRoot;
+use crate::{
+    anim::Faded,
+    hold,
+    popup::{PopupOf, Popups, UiTree},
+    safe_area::SafeAreaRoot,
+};
 
 /// How high an open dropdown's popup is drawn: over the rest of the UI,
 /// modals and overlays a little above it included.
@@ -24,20 +30,27 @@ pub const DROPDOWN_Z: i32 = 100;
 ///
 /// An [`Activate`] on the dropdown (a tap, or Enter or Space while it has
 /// focus) opens it, or closes it; so does an arrow key while it has focus
-/// and is closed, and so does setting [`Dropdown::open`]. With
-/// [`InteractionDisabled`] it doesn't open, and an open one closes; so does
+/// and is closed, and so does setting [`Dropdown::open`]. Locked, with
+/// [`InteractionDisabled`] (which [`Dropdown::disabled`] holds on it), it
+/// doesn't open, and an open one closes; so does
 /// one hidden, by `Visibility::Hidden` or `Display::None` on it or around
 /// it. While it is laid out to no size its popup hides, and takes no
 /// presses.
 ///
-/// Open, it spawns its popup as a UI root of its own, tied to it with
-/// [`PopupOf`], drawn at [`DROPDOWN_Z`] over the whole window: a press on
-/// it, outside the options, closes the popup. In it is an area kept inside
-/// the safe area, and the dropdown triggers [`DropdownPopupSpawned`] for
-/// a look to fill it: with a [`DropdownPopup`] frame holding a
-/// [`DropdownList`] column of [`DropdownOption`] buttons, one per option.
-/// The frame is hidden until placed by the dropdown (see
-/// [`DropdownPlacement`]), and scrolls if taller than the room it has.
+/// Open, it spawns its popup as a UI root of its own, a
+/// [`DropdownLayer`] tied to it with [`PopupOf`], drawn at [`DROPDOWN_Z`]
+/// over the whole window by the dropdown's UI camera: no panel or scroll
+/// around the dropdown clips it, and presses and keys in it don't go up
+/// through the dropdown and what is around it. It is under the dropdown
+/// all the same for a fade, which fades it and makes it inert with the
+/// dropdown. It goes when the popup closes, with its dropdown, and when
+/// the entity loses its `Dropdown`. A press on it, outside the options,
+/// closes the popup. In it is an area kept inside the safe area, and the
+/// dropdown triggers [`DropdownPopupSpawned`] for a look to fill it: with
+/// a [`DropdownPopup`] frame holding a [`DropdownList`] column of
+/// [`DropdownOption`] buttons, one per option. The frame is hidden until
+/// placed by the dropdown (see [`DropdownPlacement`]), and scrolls if
+/// taller than the room it has.
 ///
 /// Keyboard focus moves to the selected option, scrolled into view once
 /// the popup is placed; the arrow keys, Home and End move it. A press in
@@ -59,9 +72,10 @@ pub const DROPDOWN_Z: i32 = 100;
 /// To assistive technology (through its `AccessibilityNode`, as Bevy's
 /// headless widgets do it) the dropdown is a combo box, expanded while
 /// open and then controlling its popup's [`DropdownList`], a list box;
-/// each option is a list box option, the selected one selected. Options a look adds to or takes from the open
-/// popup are taken in, focus going to the selected one if its own option
-/// went; despawning the popup while `open` stays set builds it again.
+/// each option is a list box option, the selected one selected. Options a
+/// look adds to or takes from the open popup are taken in, focus going to
+/// the selected one if its own option went; despawning the popup while
+/// `open` stays set builds it again.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 #[require(DropdownPlacement)]
@@ -70,6 +84,40 @@ pub struct Dropdown {
     pub selected: usize,
     /// Whether its popup is open.
     pub open: bool,
+    /// Whether it is locked: it holds `InteractionDisabled` on the
+    /// dropdown while set, by the rule of [`crate::hold`]. A lock the game
+    /// puts on the dropdown itself, or takes off, meanwhile or at any
+    /// time, is the dropdown's once nothing in the kit holds it locked.
+    pub disabled: bool,
+}
+
+/// A dropdown whose [`Dropdown::disabled`] is set: held locked.
+#[derive(Debug, Default)]
+pub(crate) struct LockedDropdown;
+
+hold::holder!(LockedDropdown, InteractionDisabled, kit);
+
+/// Locks each new or changed dropdown that is `disabled`, and lets go of
+/// each that no longer is.
+fn lock_dropdowns(
+    dropdowns: Query<(Entity, &Dropdown, Has<LockedDropdown>), Changed<Dropdown>>,
+    mut commands: Commands,
+) {
+    for (entity, dropdown, held) in &dropdowns {
+        if dropdown.disabled != held {
+            commands
+                .entity(entity)
+                .queue_silenced(hold::holding::<LockedDropdown>(dropdown.disabled));
+        }
+    }
+}
+
+/// Lets go of the lock of a node that is no longer a dropdown, as it
+/// stops being one.
+fn unlock_undropped(remove: On<Remove<Dropdown>>, mut commands: Commands) {
+    commands
+        .entity(remove.entity)
+        .queue_silenced(hold::holding::<LockedDropdown>(false));
 }
 
 /// Where a [`Dropdown`]'s popup goes, in dp: under the dropdown, `gap`
@@ -100,20 +148,25 @@ impl Default for DropdownPlacement {
     }
 }
 
-/// The open popup of a [`Dropdown`], by the dropdown: a layer over the
-/// whole window (a press on it, outside the options, closes the popup).
-/// It is a UI root of its own, so no panel or scroll around the dropdown
-/// clips it; it goes when the popup closes, with its dropdown, and when
-/// the entity loses its [`Dropdown`]. It is drawn by the dropdown's UI
-/// camera, followed while it is open.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-#[relationship(relationship_target = DropdownPopups)]
-pub struct PopupOf(#[entities] pub Entity);
+/// The layer of an open [`Dropdown`]'s popup: the UI root it spawns over
+/// the whole window, tied to it with [`PopupOf`]. Of the dropdown's
+/// [`Popups`], these are its own; it leaves any other alone.
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Clone, Default)]
+pub struct DropdownLayer;
 
-/// The open popup of a [`Dropdown`], if any (see [`PopupOf`]).
-#[derive(Component, Debug, Default, PartialEq, Eq)]
-#[relationship_target(relationship = PopupOf, linked_spawn)]
-pub struct DropdownPopups(Vec<Entity>);
+/// The dropdown's own popup layers among `popups`: those with a
+/// [`DropdownLayer`].
+fn own_layers<'a>(
+    popups: Option<&'a Popups>,
+    layers: &'a Query<(), With<DropdownLayer>>,
+) -> impl Iterator<Item = Entity> + 'a {
+    popups
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|&popup| layers.contains(popup))
+}
 
 /// Triggered on a [`Dropdown`] when it spawns its popup, opening or built
 /// again: the look fills `area` with a [`DropdownPopup`]. Later changes
@@ -161,7 +214,9 @@ pub struct SelectedOption;
 
 /// The open [`Dropdown`]s, for a game's Back to close before it goes back:
 /// a platform's Back (Android's gesture or button) doesn't reach the
-/// focused popup the way Esc does.
+/// focused popup the way Esc does. A dropdown under a
+/// [`FadeOut`](crate::anim::FadeOut) is inert, and left out: on a screen
+/// on its way out, it is not what Back closes.
 ///
 /// ```ignore
 /// fn back(mut dropdowns: OpenDropdowns, mut commands: Commands) {
@@ -173,7 +228,7 @@ pub struct SelectedOption;
 /// ```
 #[derive(SystemParam)]
 pub struct OpenDropdowns<'w, 's> {
-    dropdowns: Query<'w, 's, &'static mut Dropdown>,
+    dropdowns: Query<'w, 's, &'static mut Dropdown, Without<Faded>>,
 }
 
 impl OpenDropdowns<'_, '_> {
@@ -195,11 +250,6 @@ impl OpenDropdowns<'_, '_> {
         closed
     }
 }
-
-/// The dropdowns' popups follow their state in this set, in `Update`: a
-/// look that changes a [`Dropdown`] each frame goes before it.
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct DropdownSystems;
 
 /// Sets a [`Dropdown`]'s selected option to the one its `ValueChange`
 /// reports: add it as an observer on a dropdown whose every pick is
@@ -262,14 +312,13 @@ fn open_with_arrows(
     }
 }
 
-/// The dropdown whose popup `entity` is in.
+/// The dropdown whose popup `entity` is in, the nearest round it.
 fn dropdown_of(
     entity: Entity,
-    parents: &Query<&ChildOf>,
-    popups: &Query<&PopupOf>,
+    tree: &UiTree,
+    popups: &Query<&PopupOf, With<DropdownLayer>>,
 ) -> Option<Entity> {
-    std::iter::once(entity)
-        .chain(parents.iter_ancestors(entity))
+    tree.up(entity)
         .find_map(|e| popups.get(e).ok())
         .map(|popup| popup.0)
 }
@@ -280,8 +329,8 @@ fn dropdown_of(
 fn pick_option(
     activate: On<Activate>,
     options: Query<&DropdownOption>,
-    parents: Query<&ChildOf>,
-    popups: Query<&PopupOf>,
+    tree: UiTree,
+    popups: Query<&PopupOf, With<DropdownLayer>>,
     mut dropdowns: Query<&mut Dropdown, Without<InteractionDisabled>>,
     mut focus: ResMut<InputFocus>,
     mut commands: Commands,
@@ -289,7 +338,7 @@ fn pick_option(
     let Ok(option) = options.get(activate.entity) else {
         return;
     };
-    let Some(source) = dropdown_of(activate.entity, &parents, &popups) else {
+    let Some(source) = dropdown_of(activate.entity, &tree, &popups) else {
         return;
     };
     let Ok(mut dropdown) = dropdowns.get_mut(source) else {
@@ -342,7 +391,7 @@ fn keep_focus_in_popup(
     mut acquire: On<AcquireFocus>,
     popups: Query<&PopupOf>,
     dropdowns: Query<&Dropdown>,
-    parents: Query<&ChildOf>,
+    (parents, tree): (Query<&ChildOf>, UiTree),
     children: Query<&Children>,
     options: Query<&DropdownOption>,
     mut focus: ResMut<InputFocus>,
@@ -360,7 +409,7 @@ fn keep_focus_in_popup(
         .chain(parents.iter_ancestors(target))
         .take_while(|&e| e != layer)
         .find(|&e| options.contains(e));
-    let inside = |e: Entity| e == layer || children.iter_descendants(layer).any(|d| d == e);
+    let inside = |e: Entity| tree.up(e).any(|e| e == layer);
     let to = if target == layer {
         entity
     } else if let Some(row) = row {
@@ -404,11 +453,12 @@ fn row_for(
 /// An entity that loses its [`Dropdown`] loses its popup too.
 fn remove_popups(
     remove: On<Remove<Dropdown>>,
-    popups: Query<&DropdownPopups>,
+    popups: Query<&Popups>,
+    layers: Query<(), With<DropdownLayer>>,
     mut commands: Commands,
 ) {
-    for &popup in popups.get(remove.entity).into_iter().flat_map(|p| &p.0) {
-        commands.entity(popup).try_despawn();
+    for layer in own_layers(popups.get(remove.entity).ok(), &layers) {
+        commands.entity(layer).try_despawn();
     }
 }
 
@@ -479,16 +529,15 @@ fn popup_keys(
     }
 }
 
-/// The dropdowns, with their popups, lock and camera.
+/// The dropdowns, with their popups and lock.
 type DropdownsWithPopups<'w, 's> = Query<
     'w,
     's,
     (
         Entity,
         &'static mut Dropdown,
-        Option<&'static DropdownPopups>,
+        Option<&'static Popups>,
         Has<InteractionDisabled>,
-        Option<&'static ComputedUiTargetCamera>,
     ),
 >;
 
@@ -520,10 +569,9 @@ fn is_shown(entity: Entity, nodes: &Shown, parents: &Query<&ChildOf>) -> bool {
     visible.unwrap_or(true)
 }
 
-/// What [`sync_popups`] reads of the open popups: their camera, their
-/// options and whether focus is on something still there.
+/// What [`sync_popups`] reads of the open popups: their options and
+/// whether focus is on something still there.
 type PopupParts<'w, 's> = (
-    Query<'w, 's, Option<&'static UiTargetCamera>, With<PopupOf>>,
     Query<'w, 's, &'static Children>,
     Query<'w, 's, (&'static DropdownOption, Has<SelectedOption>)>,
     Query<'w, 's, ()>,
@@ -531,30 +579,34 @@ type PopupParts<'w, 's> = (
 
 /// Opens or closes each dropdown's popup as its state asks. A locked or
 /// hidden dropdown closes. Focus inside a popup that closes goes back to
-/// its dropdown. An open popup follows its dropdown in place: its camera,
-/// its selected option, and focus, if it was on an option that went.
+/// its dropdown. An open popup follows its dropdown in place: its selected
+/// option, and focus, if it was on an option that went. (It follows its
+/// dropdown's camera as every popup does.)
 fn sync_popups(
     mut dropdowns: DropdownsWithPopups,
-    (nodes, parents): (Shown, Query<&ChildOf>),
-    (cameras, children, options, alive): PopupParts,
+    (nodes, parents, layers, tree): (
+        Shown,
+        Query<&ChildOf>,
+        Query<(), With<DropdownLayer>>,
+        UiTree,
+    ),
+    (children, options, alive): PopupParts,
     mut focus: ResMut<InputFocus>,
     mut commands: Commands,
 ) {
-    for (entity, mut dropdown, popups, locked, camera) in &mut dropdowns {
+    for (entity, mut dropdown, popups, locked) in &mut dropdowns {
         if dropdown.open && (locked || !is_shown(entity, &nodes, &parents)) {
             dropdown.open = false;
         }
-        let shown: &[Entity] = popups.map_or(&[], |popups| &popups.0);
+        let shown = || own_layers(popups, &layers);
         if !dropdown.open {
-            if shown.is_empty() {
+            if shown().next().is_none() {
                 continue;
             }
-            let refocus = focus.get().is_some_and(|focused| {
-                shown.iter().any(|&popup| {
-                    focused == popup || children.iter_descendants(popup).any(|e| e == focused)
-                })
-            });
-            for &popup in shown {
+            let refocus = focus
+                .get()
+                .is_some_and(|focused| tree.up(focused).any(|e| shown().any(|popup| e == popup)));
+            for popup in shown() {
                 commands.entity(popup).despawn();
             }
             if refocus {
@@ -562,22 +614,12 @@ fn sync_popups(
             }
             continue;
         }
-        let camera = camera.and_then(ComputedUiTargetCamera::get);
-        if shown.is_empty() {
+        if shown().next().is_none() {
             let selected = dropdown.selected;
-            commands.queue(move |world: &mut World| open_popup(world, entity, selected, camera));
+            commands.queue(move |world: &mut World| open_popup(world, entity, selected));
             continue;
         }
-        for &layer in shown {
-            // Worked out after it opened, or moved since.
-            if let Ok(drawn_by) = cameras.get(layer)
-                && drawn_by.map(|c| c.0) != camera
-            {
-                match camera {
-                    Some(camera) => commands.entity(layer).insert(UiTargetCamera(camera)),
-                    None => commands.entity(layer).remove::<UiTargetCamera>(),
-                };
-            }
+        for layer in shown() {
             for row in children.iter_descendants(layer) {
                 let Ok((option, marked)) = options.get(row) else {
                     continue;
@@ -604,7 +646,7 @@ fn sync_popups(
 
 /// Spawns the popup of `dropdown`, its option `selected` selected, has the
 /// look fill it, and moves focus into it.
-fn open_popup(world: &mut World, dropdown: Entity, selected: usize, camera: Option<Entity>) {
+fn open_popup(world: &mut World, dropdown: Entity, selected: usize) {
     if world.get_entity(dropdown).is_err() {
         return;
     }
@@ -617,10 +659,12 @@ fn open_popup(world: &mut World, dropdown: Entity, selected: usize, camera: Opti
         ..default()
     };
     // The whole window: a press here is outside the options.
-    let mut layer = world.spawn((whole.clone(), GlobalZIndex(DROPDOWN_Z), PopupOf(dropdown)));
-    if let Some(camera) = camera {
-        layer.insert(UiTargetCamera(camera));
-    }
+    let mut layer = world.spawn((
+        DropdownLayer,
+        whole.clone(),
+        GlobalZIndex(DROPDOWN_Z),
+        PopupOf(dropdown),
+    ));
     layer
         .observe(close_on_outside_press)
         .observe(keep_focus_in_popup)
@@ -760,7 +804,7 @@ type Placing<'w, 's> = (
         'w,
         's,
         (&'static PopupOf, &'static Children, &'static mut Visibility),
-        Without<DropdownPopup>,
+        (With<DropdownLayer>, Without<DropdownPopup>),
     >,
     Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform)>,
 );
@@ -786,7 +830,7 @@ type Described<'w, 's> = Query<
     (
         Entity,
         &'static Dropdown,
-        Option<&'static DropdownPopups>,
+        Option<&'static Popups>,
         Option<&'static mut AccessibilityNode>,
     ),
     Without<DropdownOption>,
@@ -807,16 +851,15 @@ type DescribedOptions<'w, 's> = Query<
 /// button's; anything else is given one.
 fn describe_dropdowns(
     mut dropdowns: Described,
+    layers: Query<(), With<DropdownLayer>>,
     children: Query<&Children>,
     lists: Query<(), With<DropdownList>>,
     mut options: DescribedOptions,
     mut commands: Commands,
 ) {
     for (entity, dropdown, popups, accessible) in &mut dropdowns {
-        let layers = popups.map_or(&[][..], |popups| &popups.0[..]);
-        let list = layers
-            .iter()
-            .flat_map(|&layer| children.iter_descendants(layer))
+        let list = own_layers(popups, &layers)
+            .flat_map(|layer| children.iter_descendants(layer))
             .find(|&e| lists.contains(e));
         let controls: Vec<NodeId> = list
             .map(|list| NodeId(list.to_bits()))
@@ -847,10 +890,7 @@ fn describe_dropdowns(
                 commands.entity(entity).insert(AccessibilityNode(node));
             }
         }
-        for row in layers
-            .iter()
-            .flat_map(|&layer| children.iter_descendants(layer))
-        {
+        for row in own_layers(popups, &layers).flat_map(|layer| children.iter_descendants(layer)) {
             let Ok((accessible, selected)) = options.get_mut(row) else {
                 continue;
             };
@@ -974,7 +1014,8 @@ type LaidOutFrames<'w, 's> = Query<
 
 /// Scrolls the option focus moved to into view in its popup, once the
 /// popup is laid out where it was placed: before that, layout has it at
-/// its whole height, and every option looks in view.
+/// its whole height, and every option looks in view. From where the last
+/// layout put the row, moved by what the popup has scrolled since.
 fn scroll_into_view(
     rows: Query<(Entity, &ComputedNode, &UiGlobalTransform, &ChildOf), With<ScrollIntoView>>,
     lists: Query<&ChildOf, With<DropdownList>>,
@@ -998,8 +1039,12 @@ fn scroll_into_view(
         let view_bottom = frame_at.translation.y + frame_node.size().y / 2.0
             - frame_node.border.max_inset.y
             - frame_node.padding.max_inset.y;
-        let row_top = row_at.translation.y - row_node.size().y / 2.0;
-        let row_bottom = row_at.translation.y + row_node.size().y / 2.0;
+        // The row as the scroll as it stands now will lay it out: it was
+        // laid out at the scroll layout used, and something (a fling) may
+        // have scrolled since.
+        let scrolled = position.y / scale - frame_node.scroll_position.y;
+        let row_top = row_at.translation.y - row_node.size().y / 2.0 - scrolled;
+        let row_bottom = row_at.translation.y + row_node.size().y / 2.0 - scrolled;
         let by = if row_top < view_top {
             row_top - view_top
         } else if row_bottom > view_bottom {
@@ -1016,10 +1061,13 @@ fn scroll_into_view(
 
 /// The dropdowns' observers and systems: popups follow their state in
 /// `Update`, where assistive technology is told of them too, and are
-/// placed, then focused options scrolled into view,
-/// after layout.
+/// placed, then focused options scrolled into view, before layout, from
+/// where the last layout put the dropdowns and their popups.
 pub(super) fn plugin(app: &mut App) {
-    app.register_type::<Dropdown>()
+    hold::watch::<LockedDropdown>(app);
+    app.add_plugins(crate::popup::PopupPlugin)
+        .register_type::<Dropdown>()
+        .register_type::<DropdownLayer>()
         .register_type::<DropdownPlacement>()
         .register_type::<DropdownPopup>()
         .register_type::<DropdownList>()
@@ -1031,17 +1079,30 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(open_with_arrows)
         .add_observer(pick_option)
         .add_observer(remove_popups)
+        .add_observer(unlock_undropped)
+        // Assistive technology is told of the popups as they now are, with
+        // the rows just spawned.
         .add_systems(
             Update,
-            (sync_popups, describe_dropdowns)
-                .chain()
-                .in_set(DropdownSystems),
+            (
+                // After the kits' dropdowns tell their parts of a lock
+                // (`Parts`), and before the states follow it, so it shows
+                // in the frame it is set.
+                lock_dropdowns
+                    .in_set(UiPhase::VisualStates)
+                    .before(crate::interaction::update_visual_states),
+                (sync_popups, describe_dropdowns)
+                    .chain()
+                    .in_set(UiPhase::Behaviour),
+            ),
         )
+        // An option is scrolled into view once its popup is laid out where
+        // it was placed.
         .add_systems(
             PostUpdate,
             (place_popups, scroll_into_view)
                 .chain()
-                .after(UiSystems::Layout),
+                .in_set(UiPhase::Structure),
         );
 }
 

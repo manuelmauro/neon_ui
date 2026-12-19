@@ -9,7 +9,8 @@ use bevy::{input_focus::InputFocus, picking::Pickable, prelude::*, ui_widgets::A
 use neon_ui::{
     NeonUiPlugin,
     controls::{DropdownChevron, DropdownLabel, NeonDropdown},
-    headless::{DropdownList, DropdownOption, DropdownPopup, PopupOf, SelectedOption},
+    headless::{DropdownList, DropdownOption, DropdownPopup, SelectedOption},
+    popup::PopupOf,
 };
 use support::{Align::*, Column, Line, Row, fixed};
 
@@ -138,8 +139,10 @@ const COLUMNS: [Column; 6] = [
 ];
 
 /// Frame by frame from the tap that opens it: when the popup is spawned,
-/// placed, laid out where it goes, scrolled to its choice and shown, and
-/// where the focus is; then a tap on the dropdown again closes it.
+/// placed, laid out where it goes, scrolled to its choice and shown (drawn:
+/// its visibility as Bevy propagated it that frame, which is what is
+/// drawn), and where the focus is; then a tap on the dropdown again
+/// closes it.
 #[test]
 fn the_popup_opens_frame_by_frame() {
     let mut app = app();
@@ -167,19 +170,16 @@ fn the_popup_opens_frame_by_frame() {
                 }
             });
         let popup = world
-            .query_filtered::<(Entity, &Visibility, &ScrollPosition), With<DropdownPopup>>()
+            .query_filtered::<(Entity, &InheritedVisibility, &ScrollPosition), With<DropdownPopup>>(
+            )
             .iter(world)
             .next()
-            .map(|(e, v, s)| (e, *v, s.y));
+            .map(|(e, v, s)| (e, v.get(), s.y));
         let (popup, scroll) = match popup {
             None => ("-".to_owned(), "-".to_owned()),
-            Some((e, visibility, y)) => {
+            Some((e, drawn, y)) => {
                 let at = ui_testkit::rect(&app, e);
-                let shown = if visibility == Visibility::Hidden {
-                    "hidden"
-                } else {
-                    "shown"
-                };
+                let shown = if drawn { "shown" } else { "hidden" };
                 (
                     format!(
                         "{shown} @ {},{} {}x{}",

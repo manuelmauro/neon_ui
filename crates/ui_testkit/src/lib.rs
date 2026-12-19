@@ -47,6 +47,13 @@ pub fn headless_app() -> App {
 /// its clock stepping a 60th of a second a frame, with Bevy's headless
 /// widgets and `plugins` (the kit, usually) added.
 pub fn layout_app<M>(width: u32, height: u32, plugins: impl Plugins<M>) -> App {
+    layout_app_at(width, height, 2.0, plugins)
+}
+
+/// A [`layout_app`] at `scale` physical pixels to the dp. At 2 every
+/// half dp is a whole pixel; at 1 or 1.5 Bevy rounds what lies between
+/// pixels, as it does on most screens.
+pub fn layout_app_at<M>(width: u32, height: u32, scale: f32, plugins: impl Plugins<M>) -> App {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -85,8 +92,10 @@ pub fn layout_app<M>(width: u32, height: u32, plugins: impl Plugins<M>) -> App {
     ));
     let mut camera = Camera::default();
     camera.computed.target_info = Some(RenderTargetInfo {
-        physical_size: UVec2::new(width * 2, height * 2),
-        scale_factor: 2.0,
+        physical_size: (UVec2::new(width, height).as_vec2() * scale)
+            .round()
+            .as_uvec2(),
+        scale_factor: scale,
     });
     world.spawn((Camera2d, camera));
     app

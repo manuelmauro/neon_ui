@@ -15,4 +15,5 @@ bevy.workspace = true
 wgpu-types = { version = "30", default-features = false }
 
 [dev-dependencies]
+accesskit.workspace = true
 ui_testkit.workspace = true

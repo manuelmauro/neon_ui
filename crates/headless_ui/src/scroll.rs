@@ -4,8 +4,9 @@
 //!
 //! On a touch screen a drag that starts on a control must scroll, not
 //! press it. The kit's controls activate on a tap anyway (see
-//! [`TapToActivate`]); one given `ActivateOnPress` loses it inside a
-//! scroll, as a drag couldn't start on it. Once a drag passes [`DRAG_SLOP`] the scroll
+//! [`TapToActivate`]); one given `ActivateOnPress` taps instead while it is
+//! inside a scroll, as a drag couldn't start on it, and activates on press
+//! again once out of it. Once a drag passes [`DRAG_SLOP`] the scroll
 //! takes the gesture, and the control under the finger lets go without
 //! activating; a drag that goes sideways is left to a swipe around the
 //! scroll (a [`PageSwipe`](crate::headless::PageSwipe)). Dragged past its top or bottom, the scroll lights that
@@ -15,13 +16,12 @@
 //! and lights the edge it runs into. A touch catches a fling: it stops
 //! the scroll, and doesn't press the control under it.
 
+use crate::schedule::UiPhase;
 use bevy::{
+    ecs::event::EventPattern,
     input::touch::{TouchInput, TouchPhase},
-    picking::{
-        PickingSystems,
-        events::{
-            PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll,
-        },
+    picking::events::{
+        PointerCancel, PointerDrag, PointerDragEnd, PointerPress, PointerRelease, PointerScroll,
     },
     prelude::*,
     ui::{Checked, InteractionDisabled, Pressed, UiScale},
@@ -32,6 +32,7 @@ use bevy::{
 };
 
 use crate::{
+    hold::{self, HeldAs, Holdable},
     interaction::TouchPress,
     overscroll::{Edge, Overscroll},
 };
@@ -168,66 +169,55 @@ fn scroll_range(node: &ComputedNode) -> f32 {
 #[reflect(Component, Clone, Default)]
 pub struct TapToActivate;
 
-/// A control a scroll or swipe took the gesture from: disabled until the
-/// drag ends, so the release doesn't activate it, but still looking
-/// enabled.
-///
-/// A hold shares `InteractionDisabled` with whoever locks the control, so
-/// it never takes a lock away: it holds only an enabled control, and a
-/// lock or unlock during the hold is kept for when it lets go.
-#[derive(Component, Clone, Copy, Default, Reflect)]
-#[reflect(Component, Clone, Default)]
-pub struct HeldByScroll {
-    /// Whether the control was locked during the hold, and stays disabled
-    /// when the hold lets go.
-    pub locked: bool,
+/// A control inside a scroll that would activate on press: held to
+/// activate on a tap instead, so that a drag can start on it, by the rule
+/// of [`crate::hold`], for exactly as long as it is inside a scroll. Its
+/// `ActivateOnPress` and its `TapToActivate`, and what the game writes to
+/// them meanwhile, are its own once it is out. Its `ActivateOnPress` is
+/// held off the control, so taking it away meanwhile does nothing that
+/// can be seen, and it is back once out: a control that should stop
+/// activating on press has it taken away once it is out of the scroll.
+#[derive(Debug, Default)]
+pub(crate) struct TapsInScroll;
+
+hold::holder!(TapsInScroll, (ActivateOnPress, TapToActivate), kit);
+
+/// Whether a control activates on press: it doesn't, held in a scroll.
+impl Holdable for ActivateOnPress {
+    const HELD: HeldAs<Self> = HeldAs::Off;
 }
+
+/// Whether a control activates on a tap: it does, held in a scroll.
+impl Holdable for TapToActivate {
+    const HELD: HeldAs<Self> = HeldAs::On(TapToActivate);
+}
+
+/// A control a scroll or swipe took the gesture from: held locked
+/// (`InteractionDisabled`) until the drag ends, so the release doesn't
+/// activate it, but still looking enabled.
+///
+/// The kit's own, put on only by the scroll and the swipe, and with no
+/// state. The lock is held by the rule of [`crate::hold`], shared with
+/// whoever else locks the control: the game, or a part of the kit (a
+/// stepper's key at its end, a locked choice). Its lock or unlock during
+/// the hold is the control's once the hold lets go, and the control looks
+/// disabled meanwhile only if it would be locked without the hold. Taken
+/// off by anyone, it lets go.
+#[derive(Debug)]
+pub struct HeldByScroll(());
+
+hold::holder!(HeldByScroll, InteractionDisabled, kit);
 
 /// Holds off `control`, the target of a gesture a scroll or swipe took:
-/// its release must not activate it. A locked control refuses it anyway,
-/// and isn't held.
-pub(crate) fn hold(mut control: EntityWorldMut) {
-    if control.contains::<InteractionDisabled>() {
-        return;
-    }
+/// its release must not activate it.
+pub(crate) fn hold_control(mut control: EntityWorldMut) {
     control.remove::<Pressed>();
-    // The marker before the hold, so the hold's own insert doesn't read
-    // as a lock (see `lock_held`).
-    control.insert(InteractionDisabled);
-    control.insert(HeldByScroll::default());
+    hold::hold_with(&mut control, HeldByScroll(()));
 }
 
-/// Lets go of a held control: enabled again, unless locked meanwhile.
-pub(crate) fn release(mut control: EntityWorldMut) {
-    if let Some(held) = control.take::<HeldByScroll>()
-        && !held.locked
-    {
-        control.remove::<InteractionDisabled>();
-    }
-}
-
-/// A control locked while held stays disabled when the hold lets go.
-fn lock_held(insert: On<Insert<InteractionDisabled>>, mut held: Query<&mut HeldByScroll>) {
-    if let Ok(mut held) = held.get_mut(insert.entity) {
-        held.locked = true;
-    }
-}
-
-/// A control unlocked while held is enabled when the hold lets go; until
-/// then the hold keeps it from activating.
-fn unlock_held(remove: On<Remove<InteractionDisabled>>, mut commands: Commands) {
-    let entity = remove.entity;
-    commands
-        .entity(entity)
-        .queue_silenced(|mut control: EntityWorldMut| {
-            // Gone: the hold let go (which removes `HeldByScroll` first), or the
-            // control was despawned.
-            if control.take::<HeldByScroll>().is_none() {
-                return;
-            }
-            control.insert(InteractionDisabled);
-            control.insert(HeldByScroll { locked: false });
-        });
+/// Lets go of a held control.
+pub(crate) fn release_control(mut control: EntityWorldMut) {
+    hold::let_go::<HeldByScroll>(&mut control);
 }
 
 /// Buttons, checkboxes and radio buttons: the controls a scroll knows of.
@@ -306,7 +296,7 @@ fn drag_scroll(
         if state.held.is_none()
             && let Some(control) = control_of(drag.original_event_target(), &parents, &controls)
         {
-            commands.entity(control).queue_silenced(hold);
+            commands.entity(control).queue_silenced(hold_control);
             state.held = Some(control);
         }
     }
@@ -367,9 +357,34 @@ fn end_drags(
             };
             overscroll.release();
             if let Some(control) = state.held.take() {
-                commands.entity(control).queue_silenced(release);
+                commands.entity(control).queue_silenced(release_control);
             }
             *state = ScrollDrag { fling, ..default() };
+        }
+    }
+}
+
+/// Lets go of each control that no scroll or swipe around it holds off
+/// any more: moved out from under the area that took its gesture, or
+/// that area no longer one. The drag's end reaches an area only through
+/// the control's ancestors, so for such a control it would never come;
+/// and the gesture is no longer the control's to refuse.
+fn let_go_of_strays(
+    held: Query<Entity, With<HeldByScroll>>,
+    parents: Query<&ChildOf>,
+    scrolls: Query<&ScrollDrag>,
+    swipes: Query<&crate::headless::PageSwipe>,
+    mut commands: Commands,
+) {
+    for control in &held {
+        let holds = path(control, &parents).any(|area| {
+            scrolls
+                .get(area)
+                .is_ok_and(|scroll| scroll.held == Some(control))
+                || swipes.get(area).is_ok_and(|swipe| swipe.holds(control))
+        });
+        if !holds {
+            commands.entity(control).queue_silenced(release_control);
         }
     }
 }
@@ -400,7 +415,7 @@ pub(crate) fn forget_lost_drags(
         }
         overscroll.release();
         if let Some(control) = state.held.take() {
-            commands.entity(control).queue_silenced(release);
+            commands.entity(control).queue_silenced(release_control);
         }
         *state = ScrollDrag {
             fling: state.fling,
@@ -448,7 +463,7 @@ fn catch_flings(
         if let Some(control) = control_of(press.entity, &parents, &controls)
             && let Ok(mut state) = scrolls.get_mut(scroll)
         {
-            commands.entity(control).queue_silenced(hold);
+            commands.entity(control).queue_silenced(hold_control);
             state.held = Some(control);
         }
     }
@@ -472,7 +487,7 @@ fn let_go_caught(
                 continue;
             }
             if let Some(control) = state.held.take() {
-                commands.entity(control).queue_silenced(release);
+                commands.entity(control).queue_silenced(release_control);
             }
         }
     }
@@ -529,23 +544,71 @@ fn fling_step(speed: f32, seconds: f32) -> (f32, f32) {
     (moved, if after.abs() < STOP { 0.0 } else { after })
 }
 
-/// Makes controls given `ActivateOnPress` inside a scroll activate on a
-/// tap instead: a drag must be able to start on them.
-pub(crate) fn tap_inside_scrolls(
-    added: Query<Entity, Added<ActivateOnPress>>,
-    parents: Query<&ChildOf>,
-    scrolls: Query<(), With<Scroll>>,
-    mut commands: Commands,
-) {
-    for entity in &added {
-        if parents.iter_ancestors(entity).any(|e| scrolls.contains(e)) {
-            commands
-                .entity(entity)
-                .remove::<ActivateOnPress>()
-                .insert(TapToActivate);
+/// Has every control at or under `root` that would activate on press tap
+/// instead while it is inside a scroll, and let go of each that is not
+/// ([`TapsInScroll`]). Inside a scroll is under one by `ChildOf`, which
+/// the drag that must start on it comes up through.
+fn tap_where_scrolled(world: &mut World, root: Entity) {
+    if world.get_entity(root).is_err() {
+        return;
+    }
+    let above = std::iter::successors(world.get::<ChildOf>(root), |c| world.get::<ChildOf>(c.0));
+    let in_scroll = above
+        .map(ChildOf::parent)
+        .any(|e| world.entity(e).contains::<Scroll>());
+    let mut stack = vec![(root, in_scroll)];
+    let mut turned = Vec::new();
+    while let Some((entity, in_scroll)) = stack.pop() {
+        let node = world.entity(entity);
+        let taps = node.contains::<TapsInScroll>();
+        if (taps || node.contains::<ActivateOnPress>()) && taps != in_scroll {
+            turned.push((entity, in_scroll));
+        }
+        let below = in_scroll || node.contains::<Scroll>();
+        if let Some(children) = node.get::<Children>() {
+            stack.extend(children.iter().map(|child| (child, below)));
+        }
+    }
+    // Holding one may run a game's observers, which may despawn another.
+    for (entity, in_scroll) in turned {
+        if let Ok(node) = world.get_entity_mut(entity) {
+            hold::holding::<TapsInScroll>(in_scroll)(node);
         }
     }
 }
+
+/// Has a control given `ActivateOnPress` tap instead if it is inside a
+/// scroll, at the next command flush. One held already is held by the
+/// hold, which takes it off again.
+fn tap_on_press_in_scroll(
+    insert: On<Insert<ActivateOnPress>>,
+    held: Query<(), With<TapsInScroll>>,
+    mut commands: Commands,
+) {
+    let entity = insert.entity;
+    if !held.contains(entity) {
+        commands.queue(move |world: &mut World| tap_where_scrolled(world, entity));
+    }
+}
+
+/// Has the controls at or under a node whose place among the scrolls may
+/// have changed tap while inside a scroll, and activate on press once out
+/// of every scroll, at the next command flush: a node given a parent or
+/// made a root, or given a scroll or no longer one (`E` is an `Insert` or
+/// a `Remove` of [`ChildOf`] or [`Scroll`]). Only while some control would
+/// activate on press: otherwise there is nothing to walk.
+fn tap_where_moved<E>(moved: On<E>, on_press: OnPress, mut commands: Commands)
+where
+    E: EventPattern<Event: EntityEvent>,
+{
+    if !on_press.is_empty() {
+        let entity = moved.event().event_target();
+        commands.queue(move |world: &mut World| tap_where_scrolled(world, entity));
+    }
+}
+
+/// Controls that would activate on press, held to a tap or not.
+type OnPress<'w, 's> = Query<'w, 's, (), Or<(With<ActivateOnPress>, With<TapsInScroll>)>>;
 
 /// Activates tapped controls whose tap picking missed.
 ///
@@ -608,28 +671,33 @@ impl Plugin for ScrollPlugin {
         app.register_type::<Scroll>()
             .register_type::<ScrollDrag>()
             .register_type::<TapToActivate>()
-            .register_type::<HeldByScroll>()
             .add_message::<PointerPress>()
             .add_message::<PointerRelease>()
             .add_message::<PointerDragEnd>()
             .add_message::<PointerCancel>()
             .add_message::<TouchInput>()
-            .add_systems(PreUpdate, tap_inside_scrolls)
+            .add_observer(tap_on_press_in_scroll)
+            .add_observer(tap_where_moved::<Insert<ChildOf>>)
+            .add_observer(tap_where_moved::<Remove<ChildOf>>)
+            .add_observer(tap_where_moved::<Insert<Scroll>>)
+            .add_observer(tap_where_moved::<Remove<Scroll>>)
             .add_systems(
                 PreUpdate,
-                forget_lost_drags
-                    .after(bevy::input::InputSystems)
-                    .before(PickingSystems::Last),
+                (
+                    forget_lost_drags.in_set(UiPhase::Ready),
+                    // A touch that lands on a flinging scroll and lifts in
+                    // one frame: the fling is caught, and the control it
+                    // held off is let go, in that order, or the control
+                    // stays held. A control no area holds any more is let
+                    // go of once the drags have ended.
+                    (catch_flings, let_go_caught, end_drags, let_go_of_strays)
+                        .chain()
+                        .in_set(UiPhase::Input),
+                ),
             )
-            .add_systems(
-                PreUpdate,
-                (catch_flings, let_go_caught, end_drags)
-                    .chain()
-                    .after(PickingSystems::Last),
-            )
-            .add_systems(Update, fling)
-            .add_observer(lock_held)
-            .add_observer(unlock_held);
+            .add_systems(Update, fling.in_set(UiPhase::Behaviour));
+        hold::watch::<HeldByScroll>(app);
+        hold::watch::<TapsInScroll>(app);
     }
 }
 
@@ -639,7 +707,10 @@ mod tests {
         input::InputPlugin, input_focus::InputFocusPlugin, scene::ScenePlugin, ui::UiScale,
     };
 
-    use bevy::picking::events::PointerClick;
+    use bevy::{
+        picking::{cursor::EntityCursor, events::PointerClick},
+        window::SystemCursorIcon,
+    };
 
     use super::*;
     use crate::{HeadlessUiPlugin, interaction::interactive};
@@ -692,6 +763,29 @@ mod tests {
             .query_filtered::<Entity, With<Button>>()
             .single(app.world())
             .unwrap()
+    }
+
+    /// Has the scroll around `control` hold it off, as a drag on it that
+    /// became a scroll does.
+    fn hold_in_scroll(app: &mut App, control: Entity) {
+        let scroll = app
+            .world_mut()
+            .query_filtered::<Entity, With<Scroll>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().held = Some(control);
+        hold_control(app.world_mut().entity_mut(control));
+    }
+
+    /// Has the scroll around `control` let go of it, as a drag's end does.
+    fn let_go_in_scroll(app: &mut App, control: Entity) {
+        let scroll = app
+            .world_mut()
+            .query_filtered::<Entity, With<Scroll>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().get_mut::<ScrollDrag>(scroll).unwrap().held = None;
+        release_control(app.world_mut().entity_mut(control));
     }
 
     fn end_touch(app: &mut App, id: u64) {
@@ -817,6 +911,153 @@ mod tests {
         assert!(!app.world().entity(button).contains::<ActivateOnPress>());
     }
 
+    /// An empty scroll, and a game's own control beside it that activates
+    /// on press, with no tap of its own.
+    fn scroll_and_control_on_press(app: &mut App) -> (Entity, Entity) {
+        app.world_mut().commands().spawn_scene(bsn! { @Scroll });
+        app.update();
+        let scroll = app
+            .world_mut()
+            .query_filtered::<Entity, With<Scroll>>()
+            .single(app.world())
+            .unwrap();
+        let node = Node {
+            min_width: px(48),
+            min_height: px(48),
+            ..default()
+        };
+        let control = app.world_mut().spawn((node, Button, ActivateOnPress)).id();
+        app.update();
+        (scroll, control)
+    }
+
+    /// Whether `control` activates on press, and on a tap.
+    fn activates_on(app: &App, control: Entity) -> (bool, bool) {
+        let control = app.world().entity(control);
+        (
+            control.contains::<ActivateOnPress>(),
+            control.contains::<TapToActivate>(),
+        )
+    }
+
+    /// A control that activates on press, moved into a scroll, activates
+    /// on a tap there, so that a drag can start on it; moved out again, it
+    /// activates on press as before, with no tap of its own; and a kit's
+    /// control moved out beside it keeps the tap it had.
+    ///
+    /// Wrong answers: controls made to tap only as they are given
+    /// `ActivateOnPress` (ruled out by the one moved in: on a tap there),
+    /// and a scroll's tap left on a control after it (ruled out by the
+    /// press back, the tap gone, and the press that activates it at once
+    /// out of the scroll and not in it).
+    #[test]
+    fn a_control_on_press_has_it_back_once_out_of_its_scroll() {
+        let mut app = app();
+        let (scroll, control) = scroll_and_control_on_press(&mut app);
+        app.world_mut().commands().spawn_scene(bsn! {
+            @Scroll
+            Children [ @plain_button("OK") ]
+        });
+        ui_testkit::frames(&mut app, 2);
+        let kits = app
+            .world_mut()
+            .query_filtered::<Entity, (With<Button>, With<TapToActivate>)>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().entity_mut(control).insert(ChildOf(scroll));
+        app.update();
+        assert_eq!(activates_on(&app, control), (false, true), "in the scroll");
+        press(&mut app, control);
+        assert_eq!(activated(&app), 0, "not as the finger lands");
+        release(&mut app, control);
+        end_touch(&mut app, 1);
+        app.world_mut().entity_mut(control).remove::<ChildOf>();
+        app.world_mut().entity_mut(kits).remove::<ChildOf>();
+        app.update();
+        assert_eq!(activates_on(&app, control), (true, false), "out of it");
+        assert_eq!(activates_on(&app, kits), (false, true), "the kit's");
+        let before = activated(&app);
+        press(&mut app, control);
+        assert_eq!(activated(&app), before + 1, "as the finger lands");
+    }
+
+    /// What the game writes to a control's press and tap while a scroll
+    /// holds it to a tap is the control's once the scroll lets go, as the
+    /// scroll is taken off what it is in; made a scroll again, that holds
+    /// it to a tap again.
+    ///
+    /// Wrong answers: a control given back what it had as the scroll took
+    /// it (ruled out by the tap the game gave it meanwhile, kept after),
+    /// a press put on meanwhile left on (ruled out by the tap held), and a
+    /// scroll that lets go, or holds, only as the control moves (ruled out
+    /// by the press back as the scroll goes, and the tap as it comes).
+    #[test]
+    fn a_games_writes_to_a_control_in_a_scroll_are_its_own_after() {
+        let mut app = app();
+        let (scroll, control) = scroll_and_control_on_press(&mut app);
+        let inner = app
+            .world_mut()
+            .spawn((Node::default(), ChildOf(scroll)))
+            .id();
+        app.world_mut().entity_mut(control).insert(ChildOf(inner));
+        app.update();
+        let world = app.world_mut();
+        world.entity_mut(control).remove::<ActivateOnPress>();
+        world
+            .entity_mut(control)
+            .insert((ActivateOnPress, TapToActivate));
+        world.flush();
+        assert_eq!(activates_on(&app, control), (false, true), "held");
+        app.update();
+        app.world_mut().entity_mut(scroll).remove::<Scroll>();
+        app.update();
+        assert_eq!(activates_on(&app, control), (true, true), "let go");
+        app.world_mut().entity_mut(scroll).insert(Scroll);
+        app.update();
+        assert_eq!(activates_on(&app, control), (false, true), "a scroll again");
+        assert_eq!(activates_on(&app, inner), (false, false), "no control");
+        assert!(!app.world().entity(inner).contains::<TapsInScroll>());
+    }
+
+    /// A control a game despawns as another is held to a tap, in the same
+    /// move into a scroll, is passed by: the walk holds the rest.
+    ///
+    /// Wrong answer: a walk that holds every control it collected, gone
+    /// or not, which panics on the one despawned. Ruled out by: the move
+    /// made, and the control left held.
+    #[test]
+    fn a_control_despawned_as_its_row_comes_into_a_scroll_is_passed_by() {
+        let mut app = app();
+        let (scroll, _) = scroll_and_control_on_press(&mut app);
+        let world = app.world_mut();
+        let row = world.spawn(Node::default()).id();
+        let first = world.spawn((Button, ActivateOnPress, ChildOf(row))).id();
+        let second = world.spawn((Button, ActivateOnPress, ChildOf(row))).id();
+        world.add_observer(
+            move |remove: On<Remove<ActivateOnPress>>,
+                  mut commands: Commands,
+                  mut once: Local<bool>| {
+                if !std::mem::replace(&mut *once, true) {
+                    let other = if remove.entity == first {
+                        second
+                    } else {
+                        first
+                    };
+                    commands.entity(other).try_despawn();
+                }
+            },
+        );
+        app.update();
+        app.world_mut().entity_mut(row).insert(ChildOf(scroll));
+        app.update();
+        let left: Vec<_> = [first, second]
+            .into_iter()
+            .filter(|&e| app.world().get_entity(e).is_ok())
+            .collect();
+        assert_eq!(left.len(), 1, "one despawned");
+        assert_eq!(activates_on(&app, left[0]), (false, true), "held");
+    }
+
     /// A tap too quick for picking to click still activates its control,
     /// once; one a scroll held off doesn't.
     #[test]
@@ -834,12 +1075,10 @@ mod tests {
         end_touch(&mut app, 7);
         assert_eq!(app.world().resource::<Activated>().0, 1, "released");
 
-        app.world_mut().entity_mut(button).insert((
-            Pressed,
-            TouchPress(8),
-            InteractionDisabled,
-            HeldByScroll::default(),
-        ));
+        hold_in_scroll(&mut app, button);
+        app.world_mut()
+            .entity_mut(button)
+            .insert((Pressed, TouchPress(8)));
         end_touch(&mut app, 8);
         assert_eq!(app.world().resource::<Activated>().0, 1, "held");
     }
@@ -1234,19 +1473,27 @@ mod tests {
         assert_eq!(page(&app, pager), 1, "and it turns nothing");
     }
 
-    /// A drag never unlocks a locked control: it isn't held, and stays
-    /// locked after.
+    /// A drag never unlocks a locked control: held, it looks locked, and
+    /// stays locked after.
+    ///
+    /// Wrong answers: a hold that puts back no lock (ruled out by the lock
+    /// after), and a look that hides every lock under a hold (ruled out by
+    /// the disabled look during it).
     #[test]
     fn a_drag_leaves_a_locked_control_locked() {
+        use crate::interaction::VisualState;
+
         let mut app = app();
         let (scroll, button) = scroll(&mut app);
         app.world_mut()
             .entity_mut(button)
-            .insert(InteractionDisabled);
+            .insert((InteractionDisabled, VisualState::default()));
 
         drag(&mut app, button, -30.0);
         assert!(scrolled(&app, scroll) > 0.0, "it still scrolls");
-        assert!(!app.world().entity(button).contains::<HeldByScroll>());
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
+        let state = app.world().get::<VisualState>(button);
+        assert_eq!(state, Some(&VisualState::Disabled));
         end_drag_on(&mut app, button);
         assert!(app.world().entity(button).contains::<InteractionDisabled>());
     }
@@ -1407,6 +1654,40 @@ mod tests {
         assert_eq!(scrolled(&app, scroll), 3.0, "past the slop: it scrolls");
     }
 
+    /// A control a game despawns as a drag on it becomes a scroll, from
+    /// its observer of the press taken off it, is passed by: the drag
+    /// scrolls on, and ends, holding nothing.
+    ///
+    /// Wrong answer: the scroll's hold, which takes the press off first,
+    /// holding the control as if it were still there, which panics. Ruled
+    /// out by: the control gone, the scroll scrolled by the drag and by
+    /// the rest of it, and no hold left.
+    #[test]
+    fn a_control_despawned_as_a_scroll_takes_its_drag_is_passed_by() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        app.world_mut().entity_mut(button).insert(Pressed);
+        app.world_mut()
+            .add_observer(move |remove: On<Remove<Pressed>>, mut commands: Commands| {
+                if remove.entity == button {
+                    commands.entity(button).try_despawn();
+                }
+            });
+        drag(&mut app, button, -30.0);
+        assert!(app.world().get_entity(button).is_err(), "gone");
+        let first = scrolled(&app, scroll);
+        assert!(first > 0.0, "scrolled");
+        drag(&mut app, scroll, -10.0);
+        assert_eq!(scrolled(&app, scroll), first + 10.0, "scrolls on");
+        end_drag_on(&mut app, scroll);
+        let held = app
+            .world_mut()
+            .query::<&HeldByScroll>()
+            .iter(app.world())
+            .count();
+        assert_eq!(held, 0);
+    }
+
     /// A drag of exactly the slop is a scroll.
     #[test]
     fn a_drag_of_the_slop_scrolls() {
@@ -1428,23 +1709,204 @@ mod tests {
         assert_eq!(scrolled(&app, scroll), 40.0);
     }
 
-    /// The control a scroll holds off keeps its enabled look.
+    /// The control a scroll holds off keeps its enabled look, and looks
+    /// disabled while it would be locked without the hold: locked by the
+    /// game, or by another holder of the lock.
+    ///
+    /// Wrong answers: a look that follows `InteractionDisabled` (ruled out
+    /// by the enabled look under the hold alone), one that hides every
+    /// lock under a hold (ruled out by the game's lock, and the stepper's,
+    /// shown), and one that takes a lock for gone as the game takes its
+    /// own off, though the stepper still holds one (ruled out by the
+    /// disabled look after the game's unlock).
     #[test]
-    fn a_held_control_looks_enabled() {
+    fn a_held_control_looks_enabled_unless_locked() {
+        use crate::headless::{Stepper, StepperKey};
         use crate::interaction::VisualState;
 
         let mut app = app();
         let button = button(&mut app);
-        app.world_mut()
-            .entity_mut(button)
-            .insert(VisualState::default());
-        hold(app.world_mut().entity_mut(button));
+        let scroll = app.world().get::<ChildOf>(button).unwrap().parent();
+        let stepper = app
+            .world_mut()
+            .spawn((
+                Stepper {
+                    value: 1,
+                    min: 0,
+                    max: 1,
+                },
+                ChildOf(scroll),
+            ))
+            .id();
+        app.world_mut().entity_mut(button).insert((
+            VisualState::default(),
+            StepperKey::Down,
+            ChildOf(stepper),
+        ));
         app.update();
         let state = |app: &App| *app.world().get::<VisualState>(button).unwrap();
-        assert_eq!(state(&app), VisualState::Idle);
-        app.world_mut().entity_mut(button).remove::<HeldByScroll>();
+        let lock = |app: &mut App, on: bool| {
+            let mut button = app.world_mut().entity_mut(button);
+            if on {
+                button.insert(InteractionDisabled);
+            } else {
+                button.remove::<InteractionDisabled>();
+            }
+            app.update();
+        };
+        hold_in_scroll(&mut app, button);
         app.update();
-        assert_eq!(state(&app), VisualState::Disabled, "disabled for real");
+        assert_eq!(state(&app), VisualState::Idle, "held");
+        assert!(app.world().entity(button).contains::<InteractionDisabled>());
+        lock(&mut app, true);
+        assert_eq!(state(&app), VisualState::Disabled, "the game's lock");
+        lock(&mut app, false);
+        assert_eq!(state(&app), VisualState::Idle, "the game's unlock");
+
+        app.world_mut().get_mut::<Stepper>(stepper).unwrap().value = 0;
+        app.update();
+        assert_eq!(state(&app), VisualState::Disabled, "at its end");
+        lock(&mut app, true);
+        lock(&mut app, false);
+        assert_eq!(state(&app), VisualState::Disabled, "still at its end");
+
+        let_go_in_scroll(&mut app, button);
+        app.update();
+        assert_eq!(state(&app), VisualState::Disabled, "let go of: at its end");
+        app.world_mut().get_mut::<Stepper>(stepper).unwrap().value = 1;
+        app.update();
+        assert_eq!(state(&app), VisualState::Idle);
+        assert!(!app.world().entity(button).contains::<InteractionDisabled>());
+    }
+
+    fn cursor(app: &App, control: Entity) -> Option<EntityCursor> {
+        app.world().get::<EntityCursor>(control).cloned()
+    }
+
+    const NOT_ALLOWED: EntityCursor = EntityCursor::System(SystemCursorIcon::NotAllowed);
+
+    /// A disabled control shows the "not allowed" cursor, and its own
+    /// once enabled: the latest the game gave it, even while disabled.
+    ///
+    /// Wrong answers: a control enabled again given the kit's pointer
+    /// (ruled out by the game's grab, given before), one given back what
+    /// it had as it was disabled (ruled out by the help the game gave it
+    /// while disabled), and a game's write shown while disabled (ruled
+    /// out by "not allowed" after it).
+    #[test]
+    fn a_disabled_control_shows_not_allowed_and_then_its_own_cursor() {
+        let mut app = app();
+        let button = free_button(&mut app, false);
+        let grab = EntityCursor::System(SystemCursorIcon::Grab);
+        let help = EntityCursor::System(SystemCursorIcon::Help);
+        assert_eq!(
+            cursor(&app, button),
+            Some(EntityCursor::System(SystemCursorIcon::Pointer))
+        );
+        app.world_mut().entity_mut(button).insert(grab.clone());
+        app.update();
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED));
+        app.world_mut().entity_mut(button).insert(help.clone());
+        app.update();
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED), "still disabled");
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert_eq!(cursor(&app, button), Some(help));
+
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        app.world_mut().entity_mut(button).remove::<EntityCursor>();
+        app.update();
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED), "held");
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert_eq!(cursor(&app, button), None, "the game took it away");
+    }
+
+    /// A control a scroll holds off keeps its cursor, as it keeps its
+    /// look; locked during the hold, it shows "not allowed", and keeps it
+    /// after while locked.
+    ///
+    /// Wrong answer: a cursor that follows `InteractionDisabled`, which
+    /// the hold puts on. Ruled out by the pointer during the hold.
+    #[test]
+    fn a_held_control_keeps_its_cursor_until_locked() {
+        let mut app = app();
+        let (_, button) = scroll(&mut app);
+        let pointer = Some(EntityCursor::System(SystemCursorIcon::Pointer));
+        drag(&mut app, button, -30.0);
+        assert!(app.world().entity(button).contains::<InteractionDisabled>());
+        assert_eq!(cursor(&app, button), pointer, "held, not locked");
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED), "locked");
+        end_drag_on(&mut app, button);
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED), "still locked");
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert_eq!(cursor(&app, button), pointer);
+    }
+
+    /// A control a scroll holds off shows "not allowed" as soon as another
+    /// holder locks it too, and its own cursor again as soon as that one
+    /// lets go, the scroll still holding it.
+    ///
+    /// Wrong answer: a cursor that follows the lock as it comes and goes,
+    /// and the record of it as it is made and dropped, but not a holder
+    /// joining or leaving a record already there. Ruled out by the lock
+    /// on throughout, under the scroll's hold.
+    #[test]
+    fn a_held_controls_cursor_follows_a_holder_joining_and_leaving() {
+        use crate::headless::{Stepper, StepperKey};
+
+        let mut app = app();
+        let button = button(&mut app);
+        let scroll = app.world().get::<ChildOf>(button).unwrap().parent();
+        let stepper = app
+            .world_mut()
+            .spawn((
+                Stepper {
+                    value: 1,
+                    min: 0,
+                    max: 1,
+                },
+                ChildOf(scroll),
+            ))
+            .id();
+        app.world_mut()
+            .entity_mut(button)
+            .insert((StepperKey::Down, ChildOf(stepper)));
+        app.update();
+        let pointer = Some(EntityCursor::System(SystemCursorIcon::Pointer));
+        hold_in_scroll(&mut app, button);
+        app.update();
+        assert_eq!(cursor(&app, button), pointer, "held by the scroll alone");
+        // A frame for the stepper's lock, and one for the cursor to follow
+        // it before picking reads it.
+        let step_to = |app: &mut App, value| {
+            app.world_mut().get_mut::<Stepper>(stepper).unwrap().value = value;
+            app.update();
+            app.update();
+        };
+        step_to(&mut app, 0);
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED), "at its end too");
+        step_to(&mut app, 1);
+        assert_eq!(cursor(&app, button), pointer, "the scroll's alone again");
+        assert!(app.world().entity(button).contains::<InteractionDisabled>());
     }
 
     /// A fling slows the same at any frame rate, and goes as far as its
@@ -1615,5 +2077,433 @@ mod tests {
         );
         assert!(!app.world().entity(button).contains::<HeldByScroll>());
         assert_eq!(fling_speed(&app, scroll), 0.0);
+    }
+
+    /// A scroll's hold taken off the control by anyone, not only by the
+    /// scroll as the drag ends, lets go of it: its lock goes with it, and
+    /// the game's own lock and unlock after are the control's.
+    ///
+    /// Wrong answers: a count of the holders that only a let go brings
+    /// down (ruled out by the lock gone with the holder), and one brought
+    /// down without the lock put back (ruled out by the game's unlock,
+    /// sticking after its lock).
+    #[test]
+    fn a_hold_taken_off_by_anyone_lets_go() {
+        let mut app = app();
+        let button = button(&mut app);
+        hold_in_scroll(&mut app, button);
+        app.update();
+        assert!(app.world().entity(button).contains::<InteractionDisabled>());
+        app.world_mut().entity_mut(button).remove::<HeldByScroll>();
+        app.update();
+        let locked = |app: &App| app.world().entity(button).contains::<InteractionDisabled>();
+        assert!(!locked(&app), "let go of with its holder");
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert!(!locked(&app), "the game's unlock sticks");
+    }
+
+    /// A window with the mouse over `over`, whose cursor picking sets from
+    /// the hovered entity's, as an app with a window has it.
+    fn window_over(app: &mut App, over: Entity) -> Entity {
+        use bevy::picking::{cursor::CursorIconPlugin, hover::HoverMap, pointer::PointerId};
+        app.add_plugins(CursorIconPlugin);
+        let window = app.world_mut().spawn(bevy::window::Window::default()).id();
+        let mut map = HoverMap::default();
+        map.0
+            .insert(PointerId::Mouse, [(over, hit())].into_iter().collect());
+        app.insert_resource(map);
+        window
+    }
+
+    fn window_cursor(app: &App, window: Entity) -> Option<bevy::window::CursorIcon> {
+        app.world().get::<bevy::window::CursorIcon>(window).cloned()
+    }
+
+    fn shows(icon: SystemCursorIcon) -> Option<bevy::window::CursorIcon> {
+        Some(icon.into())
+    }
+
+    /// The window shows "not allowed" over a locked control in the frame
+    /// it is locked, and its own cursor again in the frame it is unlocked.
+    ///
+    /// Wrong answer: holding the cursor, and letting go of it, after
+    /// picking has copied it to the window for that frame. Ruled out by
+    /// the window's cursor after one frame each way.
+    #[test]
+    fn the_window_shows_a_lock_in_its_frame() {
+        let mut app = app();
+        let button = free_button(&mut app, false);
+        let window = window_over(&mut app, button);
+        app.update();
+        assert_eq!(
+            window_cursor(&app, window),
+            shows(SystemCursorIcon::Pointer)
+        );
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        assert_eq!(
+            window_cursor(&app, window),
+            shows(SystemCursorIcon::NotAllowed),
+            "locked"
+        );
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert_eq!(
+            window_cursor(&app, window),
+            shows(SystemCursorIcon::Pointer),
+            "unlocked"
+        );
+    }
+
+    /// The window never shows a cursor the game gives a locked control,
+    /// nor its lack of one: the hold is put back before picking reads it.
+    ///
+    /// Wrong answer: a cursor held back after picking has copied it to
+    /// the window. Ruled out by "not allowed" in the frame of each write.
+    #[test]
+    fn the_window_never_shows_a_games_cursor_on_a_locked_control() {
+        let mut app = app();
+        let button = free_button(&mut app, false);
+        let window = window_over(&mut app, button);
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        app.update();
+        let help = EntityCursor::System(SystemCursorIcon::Help);
+        app.world_mut().entity_mut(button).insert(help);
+        app.update();
+        assert_eq!(
+            window_cursor(&app, window),
+            shows(SystemCursorIcon::NotAllowed),
+            "the game's cursor"
+        );
+        app.world_mut().entity_mut(button).remove::<EntityCursor>();
+        app.update();
+        assert_eq!(
+            window_cursor(&app, window),
+            shows(SystemCursorIcon::NotAllowed),
+            "the game's lack of one"
+        );
+    }
+
+    /// A widget that stops being interactive while locked lets go of its
+    /// cursor: the game's writes after are its own.
+    ///
+    /// Wrong answer: a cursor held until the look changes, which nothing
+    /// works out for a widget no longer interactive. Ruled out by the
+    /// game's help shown after.
+    #[test]
+    fn a_widget_no_longer_interactive_lets_go_of_its_cursor() {
+        let mut app = app();
+        let button = free_button(&mut app, false);
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED));
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<crate::interaction::Interactive>();
+        app.update();
+        let help = EntityCursor::System(SystemCursorIcon::Help);
+        app.world_mut().entity_mut(button).insert(help.clone());
+        app.update();
+        app.update();
+        assert_eq!(cursor(&app, button), Some(help));
+    }
+
+    /// A locked node made interactive shows "not allowed" at once, though
+    /// its look, disabled already, doesn't change.
+    ///
+    /// Wrong answer: a cursor held only as the look changes. Ruled out by
+    /// the node's look, disabled before it was made interactive.
+    #[test]
+    fn a_locked_node_made_interactive_shows_not_allowed() {
+        use crate::interaction::{Interactive, VisualState};
+
+        let mut app = app();
+        let pointer = EntityCursor::System(SystemCursorIcon::Pointer);
+        let node = app
+            .world_mut()
+            .spawn((InteractionDisabled, VisualState::default(), pointer))
+            .id();
+        app.update();
+        assert_eq!(
+            app.world().get::<VisualState>(node),
+            Some(&VisualState::Disabled)
+        );
+        app.world_mut().entity_mut(node).insert(Interactive);
+        app.update();
+        assert_eq!(cursor(&app, node), Some(NOT_ALLOWED));
+    }
+
+    /// A control moved out of its scroll mid-drag is let go of: the
+    /// drag's end, which the scroll hears through the control's
+    /// ancestors, can't reach it, and the gesture is no longer the
+    /// control's to refuse.
+    ///
+    /// Wrong answer: a control let go of only as the drag ends. Ruled out
+    /// by the control unlocked, and the game's unlock its own, the drag
+    /// never ended.
+    #[test]
+    fn a_control_moved_out_of_its_scroll_is_let_go() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        drag(&mut app, button, -30.0);
+        assert!(app.world().entity(button).contains::<HeldByScroll>());
+        app.world_mut().entity_mut(button).remove::<ChildOf>();
+        app.update();
+        let locked = |app: &App| app.world().entity(button).contains::<InteractionDisabled>();
+        assert!(!locked(&app), "moved out mid-drag");
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert!(!locked(&app), "the game's unlock sticks");
+        assert!(app.world().get_entity(scroll).is_ok());
+    }
+
+    /// A scroll's hold on a control lets go as the scroll stops being one,
+    /// though a swipe area around it still is: only an area that holds
+    /// the control keeps it held.
+    ///
+    /// Wrong answer: a hold kept by any swipe area around the control.
+    /// Ruled out by the control unlocked under the swipe, which holds
+    /// nothing.
+    #[test]
+    fn a_hold_lets_go_with_its_scroll_inside_a_swipe() {
+        let mut app = app();
+        let button = button(&mut app);
+        let scroll = app.world().get::<ChildOf>(button).unwrap().parent();
+        let swipe = app
+            .world_mut()
+            .spawn(crate::headless::PageSwipe::default())
+            .id();
+        app.world_mut().entity_mut(scroll).insert(ChildOf(swipe));
+        hold_in_scroll(&mut app, button);
+        app.update();
+        let locked = |app: &App| app.world().entity(button).contains::<InteractionDisabled>();
+        assert!(locked(&app), "held by its scroll");
+        app.world_mut().entity_mut(scroll).remove::<ScrollDrag>();
+        app.update();
+        assert!(!locked(&app), "its scroll no longer one");
+    }
+
+    /// A button the game unlocks from its observer of the "not allowed"
+    /// cursor put on it, as it is locked, shows none after, as it had, and
+    /// is unlocked; locked again later, it shows "not allowed". So is one
+    /// beside it, locked alike and left locked, shown "not allowed".
+    ///
+    /// Wrong answers: a cursor's record that counts the widget's hold of
+    /// it before the hold is on the widget, so that the cursor, following
+    /// the unlock, finds nothing to let go of, and the hold put on after
+    /// holds "not allowed" for good (ruled out by no cursor after); and a
+    /// hold put on first and counted after the cursor is written, whose
+    /// let go finds it not counted and leaves the cursor held by a record
+    /// with no holder (the same).
+    #[test]
+    fn a_button_unlocked_as_its_cursor_is_held_shows_its_own_after() {
+        #[derive(Resource)]
+        struct Once;
+        let mut app = app();
+        let button = free_button(&mut app, false);
+        let beside = app
+            .world_mut()
+            .spawn((Node::default(), Button, crate::interaction::Interactive))
+            .id();
+        for control in [button, beside] {
+            app.world_mut().entity_mut(control).remove::<EntityCursor>();
+        }
+        app.world_mut().add_observer(
+            move |e: On<Insert<EntityCursor>>, o: Option<Res<Once>>, mut c: Commands| {
+                if e.entity == button && o.is_some() {
+                    c.remove_resource::<Once>();
+                    c.entity(button).remove::<InteractionDisabled>();
+                }
+            },
+        );
+        app.update();
+        app.world_mut().insert_resource(Once);
+        for control in [button, beside] {
+            app.world_mut()
+                .entity_mut(control)
+                .insert(InteractionDisabled);
+        }
+        app.update();
+        app.update();
+        let locked = |app: &App| app.world().entity(button).contains::<InteractionDisabled>();
+        assert!(!locked(&app), "the game's unlock");
+        assert_eq!(cursor(&app, button), None, "its own: none");
+        assert_eq!(cursor(&app, beside), Some(NOT_ALLOWED), "beside: locked");
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED), "locked again");
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert_eq!(cursor(&app, button), None, "unlocked again: none");
+    }
+
+    /// A control that activates on press, moved into a scroll, that the
+    /// game moves out again from its observer of the press taken off it,
+    /// as the scroll holds it to a tap, activates on press after, with no
+    /// tap; one beside it moved in alike and left there taps.
+    ///
+    /// Wrong answers: a record of the press and the tap that counts the
+    /// scroll's hold before it is on the control, so that the control,
+    /// moved out, is no control that would activate on press, nothing
+    /// looks at it, and the hold put on after holds it to a tap for good
+    /// (ruled out by the press back and no tap); and a hold put on first
+    /// and counted after, whose let go leaves the press held off by a
+    /// record with no holder (the same).
+    #[test]
+    fn a_control_moved_out_of_its_scroll_as_it_is_held_to_a_tap_has_its_press_back() {
+        #[derive(Resource)]
+        struct Once;
+        let mut app = app();
+        let (scroll, control) = scroll_and_control_on_press(&mut app);
+        let beside = app
+            .world_mut()
+            .spawn((Node::default(), Button, ActivateOnPress))
+            .id();
+        app.world_mut().add_observer(
+            move |e: On<Remove<ActivateOnPress>>, o: Option<Res<Once>>, mut c: Commands| {
+                if e.entity == control && o.is_some() {
+                    c.remove_resource::<Once>();
+                    c.entity(control).remove::<ChildOf>();
+                }
+            },
+        );
+        app.update();
+        app.world_mut().insert_resource(Once);
+        for node in [control, beside] {
+            app.world_mut().entity_mut(node).insert(ChildOf(scroll));
+        }
+        app.update();
+        app.update();
+        assert!(app.world().get::<ChildOf>(control).is_none(), "moved out");
+        assert_eq!(activates_on(&app, control), (true, false), "out of it");
+        assert_eq!(activates_on(&app, beside), (false, true), "beside: in it");
+    }
+
+    /// What of `control` the kit's holders hold: whether it activates on
+    /// press and on a tap, whether it is locked, and its cursor.
+    fn held_of(app: &App, control: Entity) -> ((bool, bool), bool, Option<EntityCursor>) {
+        let locked = app
+            .world()
+            .entity(control)
+            .contains::<InteractionDisabled>();
+        (activates_on(app, control), locked, cursor(app, control))
+    }
+
+    /// A copy of an interactive control the kit holds is, to the kit's
+    /// rules, a control spawned as the game set it, in the scroll and out of it: one in a
+    /// scroll taps there, one put nowhere activates on press; one copied
+    /// mid-drag isn't held off, the drag being the control's, not the
+    /// copy's; and one copied as the game locks the control shows "not
+    /// allowed" as the control does, and the game's cursor once unlocked.
+    ///
+    /// Wrong answers: a copy of what the control has while held, no press,
+    /// a tap, a lock, which no holder lets go of (ruled out by each copy
+    /// as a control the game spawns with it, there); and a copy held by a
+    /// holder copied with it (ruled out by the copy put nowhere, and the
+    /// copy of the dragged control, as their twins).
+    #[test]
+    fn a_copy_of_a_control_the_kit_holds_is_as_one_spawned_there() {
+        use crate::interaction::Interactive;
+        let mut app = app();
+        let (scroll, control) = scroll_and_control_on_press(&mut app);
+        app.world_mut().entity_mut(control).insert(ChildOf(scroll));
+        app.update();
+        let grab = EntityCursor::System(SystemCursorIcon::Grab);
+        let node = app.world().get::<Node>(control).unwrap().clone();
+        let mut twins = Vec::new();
+        let mut copy_now = |app: &mut App, locked: bool| {
+            for under in [Some(scroll), None] {
+                let mut source = app.world_mut().entity_mut(control);
+                let copy = match under {
+                    Some(_) => source.clone_and_spawn(),
+                    None => source.clone_and_spawn_with_opt_out(|builder| {
+                        builder.deny::<ChildOf>();
+                    }),
+                };
+                let mut fresh = app.world_mut().spawn((
+                    node.clone(),
+                    Button,
+                    ActivateOnPress,
+                    Interactive,
+                    grab.clone(),
+                ));
+                if let Some(under) = under {
+                    fresh.insert(ChildOf(under));
+                }
+                if locked {
+                    fresh.insert(InteractionDisabled);
+                }
+                twins.push((copy, fresh.id()));
+            }
+        };
+        app.world_mut()
+            .entity_mut(control)
+            .insert((Interactive, grab.clone()));
+        app.update();
+        copy_now(&mut app, false);
+        hold_in_scroll(&mut app, control);
+        app.update();
+        copy_now(&mut app, false);
+        let_go_in_scroll(&mut app, control);
+        app.world_mut()
+            .entity_mut(control)
+            .insert(InteractionDisabled);
+        app.update();
+        assert_eq!(cursor(&app, control), Some(NOT_ALLOWED));
+        copy_now(&mut app, true);
+        for frame in 0..3 {
+            app.update();
+            for &(copy, fresh) in &twins {
+                assert_eq!(
+                    held_of(&app, copy),
+                    held_of(&app, fresh),
+                    "frame {frame}: {copy} as {fresh}"
+                );
+            }
+        }
+        let (copy, _) = twins[4];
+        assert_eq!(
+            cursor(&app, copy),
+            Some(NOT_ALLOWED),
+            "locked, in the scroll"
+        );
+        for &(copy, fresh) in &twins[4..] {
+            for entity in [copy, fresh] {
+                app.world_mut()
+                    .entity_mut(entity)
+                    .remove::<InteractionDisabled>();
+            }
+        }
+        app.update();
+        for &(copy, fresh) in &twins {
+            assert_eq!(held_of(&app, copy), held_of(&app, fresh), "unlocked");
+        }
+        assert_eq!(cursor(&app, copy), Some(grab), "the game's");
     }
 }
