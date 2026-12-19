@@ -175,6 +175,10 @@ impl Default for SwipeThreshold {
 /// finger went since the swipe took the drag (a carousel's: by how far
 /// its pan was pulled, the same).
 ///
+/// Only a pointer's primary button swipes (a touch, a pen, the mouse's
+/// left button): a right or middle button dragged on the area turns
+/// nothing, and pans no carousel.
+///
 /// An area follows one finger at a time (the decision record
 /// `follow-one-finger-per-drag-area` says how): a second finger doesn't
 /// move the swipe, and once the drag is the swipe's, the control under
@@ -387,7 +391,10 @@ pub(super) fn swipe_pages(
         // The drag is the area's around, whose gesture this is.
         return;
     }
-    let finger = Finger::new(drag.pointer.id, drag.button);
+    let Some(finger) = Finger::of(drag.pointer.id, drag.button) else {
+        // Another button than the primary drags nothing.
+        return;
+    };
     if !swipe.grip.follow(finger) {
         // Another finger's: the area follows one. Once the swipe has the
         // gesture, this finger is part of it, and a scroll around doesn't

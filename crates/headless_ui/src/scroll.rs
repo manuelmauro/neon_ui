@@ -15,6 +15,8 @@
 //! and lights the edge it runs into. A touch catches a fling: it stops
 //! the scroll, and doesn't press the control under it.
 //!
+//! Only a pointer's primary button drags it (a touch, a pen, the mouse's
+//! left button): a right or middle button dragged on it scrolls nothing.
 //! A scroll follows one finger at a time (the decision record
 //! `follow-one-finger-per-drag-area` says how): a second finger doesn't
 //! move it, and once it scrolls, the control under that finger is held
@@ -312,7 +314,10 @@ fn drag_scroll(
         // The drag is the area's around, whose gesture this is.
         return;
     }
-    let finger = Finger::new(drag.pointer.id, drag.button);
+    let Some(finger) = Finger::of(drag.pointer.id, drag.button) else {
+        // Another button than the primary drags nothing.
+        return;
+    };
     if !state.grip.follow(finger) {
         // Another finger's: the scroll follows one. Once the scroll has
         // the gesture, this finger is part of it, and the scrolls around
@@ -1028,12 +1033,7 @@ mod tests {
     }
 
     fn drag_with(app: &mut App, pointer: bevy::picking::events::Pointer, on: Entity, delta: Vec2) {
-        pressing(
-            app,
-            pointer.id,
-            bevy::picking::pointer::PointerButton::Primary,
-            on,
-        );
+        pressing(app, pointer.id, on);
         app.world_mut().trigger(PointerDrag {
             entity: on,
             pointer,
@@ -1044,19 +1044,14 @@ mod tests {
         app.update();
     }
 
-    /// Picking has `pointer`'s `button` down, as it has for any drag: on
-    /// `on`, unless it is down on something already.
-    fn pressing(
-        app: &mut App,
-        pointer: PointerId,
-        button: bevy::picking::pointer::PointerButton,
-        on: Entity,
-    ) {
+    /// Picking has `pointer`'s primary button down, as it has for any
+    /// drag: on `on`, unless it is down on something already.
+    fn pressing(app: &mut App, pointer: PointerId, on: Entity) {
         let location = self::pointer(pointer).location().clone();
         let mut state = app
             .world_mut()
             .resource_mut::<bevy::picking::events::PointerState>();
-        let buttons = state.get_mut(pointer, button);
+        let buttons = state.get_mut(pointer, bevy::picking::pointer::PointerButton::Primary);
         if buttons.pressing.is_empty() {
             buttons
                 .pressing
@@ -2621,42 +2616,6 @@ mod tests {
         pointer(PointerId::Touch(id))
     }
 
-    /// A drag of `pointer`'s `button` on `on`, by `delta`.
-    fn drag_button(
-        app: &mut App,
-        pointer: bevy::picking::events::Pointer,
-        button: bevy::picking::pointer::PointerButton,
-        on: Entity,
-        delta: Vec2,
-    ) {
-        pressing(app, pointer.id, button, on);
-        app.world_mut().trigger(PointerDrag {
-            entity: on,
-            pointer,
-            button,
-            distance: Vec2::ZERO,
-            delta,
-        });
-        app.update();
-    }
-
-    fn end_drag_button(
-        app: &mut App,
-        pointer: bevy::picking::events::Pointer,
-        button: bevy::picking::pointer::PointerButton,
-        on: Entity,
-    ) {
-        pick(
-            app,
-            PointerDragEnd {
-                entity: on,
-                pointer,
-                button,
-                distance: Vec2::ZERO,
-            },
-        );
-    }
-
     fn press_with(app: &mut App, pointer: bevy::picking::events::Pointer, on: Entity) {
         pick(
             app,
@@ -2858,27 +2817,6 @@ mod tests {
         drag_with(&mut app, touch_n(1), a, Vec2::new(0.0, -3.0));
         press_with(&mut app, touch_n(2), b);
         assert!(app.world().entity(b).contains::<Pressed>(), "pressed");
-    }
-
-    /// Two buttons of a mouse on a scroll are two pointers: the second's
-    /// drag neither adds to nor ends the first's.
-    ///
-    /// Wrong-answer: a pointer is its id, whatever button: both buttons'
-    /// moves scroll it, and either's end ends the drag.
-    /// Ruled-out-by: the right button's 20 dp leave it at 20, and after its
-    /// end the left's 5 dp still scroll.
-    #[test]
-    fn a_mouse_drags_a_scroll_by_one_button() {
-        use bevy::picking::pointer::PointerButton;
-        let mut app = app();
-        let (scroll, a, _) = two_buttons(&mut app);
-        let dy = |dy| Vec2::new(0.0, dy);
-        drag_button(&mut app, mouse(), PointerButton::Primary, a, dy(-20.0));
-        drag_button(&mut app, mouse(), PointerButton::Secondary, a, dy(-20.0));
-        assert_eq!(scrolled(&app, scroll), 20.0);
-        end_drag_button(&mut app, mouse(), PointerButton::Secondary, a);
-        drag_button(&mut app, mouse(), PointerButton::Primary, a, dy(-5.0));
-        assert_eq!(scrolled(&app, scroll), 25.0);
     }
 
     /// A touch catching a fling while a drag is still under way (one
@@ -3188,6 +3126,11 @@ mod tests {
             Up,
             /// The platform cancels it.
             Cancel,
+            /// Presses this button on an entity, which it hovers from
+            /// then on: `Down` is the primary's.
+            Press(PointerButton, Entity),
+            /// Lets go of this button: `Up` is the primary's.
+            Release(PointerButton),
         }
         use Act::*;
 
@@ -3232,6 +3175,13 @@ mod tests {
                             self.0.insert(id, (Vec2::ZERO, on));
                             PointerAction::Press(PointerButton::Primary)
                         }
+                        Press(button, on) => {
+                            // Another of its buttons may be down: it stays
+                            // where it is.
+                            self.0.entry(id).or_insert((Vec2::ZERO, on)).1 = on;
+                            PointerAction::Press(button)
+                        }
+                        Release(button) => PointerAction::Release(button),
                         Move(delta) => {
                             self.0.get_mut(&id).unwrap().0 += delta;
                             PointerAction::Move { delta }
@@ -3244,9 +3194,9 @@ mod tests {
                     // input.
                     if let PointerId::Touch(touch) = id {
                         let phase = match act {
-                            Down(_) => TouchPhase::Started,
+                            Down(_) | Press(..) => TouchPhase::Started,
                             Move(_) => TouchPhase::Moved,
-                            Up => TouchPhase::Ended,
+                            Up | Release(_) => TouchPhase::Ended,
                             Cancel => TouchPhase::Canceled,
                         };
                         app.world_mut().write_message(TouchInput {
@@ -3870,6 +3820,161 @@ mod tests {
                 fingers.frame(&mut app, &[(f3, dy(-10.0))]);
                 assert_eq!((scrolled(&app, inner), scrolled(&app, outer)), (40.0, 30.0));
             }
+        }
+
+        /// Each of the mouse's other buttons, which picking reports drags
+        /// for as for the primary.
+        const OTHER_BUTTONS: [PointerButton; 2] = [PointerButton::Secondary, PointerButton::Middle];
+
+        /// A drag of the mouse's `button` pressed on `on`: four moves of
+        /// `by`. The button is still down; `Release` it.
+        fn mouse_drag(app: &mut App, button: PointerButton, on: Entity, by: Act) -> Fingers {
+            let mouse = PointerId::Mouse;
+            let mut fingers = Fingers::new(app, &[mouse]);
+            fingers.frame(app, &[(mouse, Press(button, on))]);
+            for _ in 0..4 {
+                fingers.frame(app, &[(mouse, by)]);
+            }
+            fingers
+        }
+
+        /// Only the primary button drags a list, as on a desktop: a right
+        /// or middle button dragged on it scrolls nothing.
+        ///
+        /// Wrong-answer: a finger is any pointer's button held down, as
+        /// picking reports drags for every button.
+        /// Ruled-out-by: the right and the middle button's 40 dp up leave
+        /// the list where it was; the left's, beside them, scroll it 40.
+        #[test]
+        fn only_the_primary_button_scrolls() {
+            for button in OTHER_BUTTONS {
+                let mut app = app();
+                let (scroll, a, _) = two_buttons(&mut app);
+                let mut mouse = mouse_drag(&mut app, button, a, dy(-10.0));
+                mouse.frame(&mut app, &[(PointerId::Mouse, Release(button))]);
+                assert_eq!(scrolled(&app, scroll), 0.0, "{button:?}");
+            }
+            let mut app = app();
+            let (scroll, a, _) = two_buttons(&mut app);
+            mouse_drag(&mut app, PointerButton::Primary, a, dy(-10.0));
+            assert_eq!(scrolled(&app, scroll), 40.0, "the primary");
+        }
+
+        /// Only the primary button swipes a page, and it alone moves the
+        /// list around a swipe that a button's drag doesn't take.
+        ///
+        /// Wrong-answer: as for a list, any button swipes.
+        /// Ruled-out-by: the right and the middle button's 80 dp to the
+        /// left leave the page where it was and the swipe with nothing
+        /// travelled; the left's turn it.
+        #[test]
+        fn only_the_primary_button_swipes_a_page() {
+            for button in OTHER_BUTTONS {
+                let mut app = app();
+                let (area, pager, header, ..) = paged_list(&mut app);
+                let mut mouse = mouse_drag(&mut app, button, header, dx(-20.0));
+                mouse.frame(&mut app, &[(PointerId::Mouse, Release(button))]);
+                assert_eq!(page(&app, pager), 1, "{button:?}");
+                assert_eq!(swipe(&app, area).travelled(), Vec2::ZERO, "{button:?}");
+            }
+            let mut app = app();
+            let (_, pager, header, ..) = paged_list(&mut app);
+            let mut mouse = mouse_drag(&mut app, PointerButton::Primary, header, dx(-20.0));
+            mouse.frame(&mut app, &[(PointerId::Mouse, Up)]);
+            assert_eq!(page(&app, pager), 2, "the primary");
+        }
+
+        /// A carousel 400 dp wide, on page 0 of 3, a button on each page:
+        /// the carousel and the first page's button.
+        fn carousel(app: &mut App) -> (Entity, Entity) {
+            use crate::headless::{Carousel, CarouselPage};
+            let world = app.world_mut();
+            let carousel = world
+                .spawn((
+                    Carousel::default(),
+                    Pager { page: 0, pages: 3 },
+                    PageSwipe::default(),
+                ))
+                .id();
+            let mut first = None;
+            for index in 0..3 {
+                let page = world.spawn((CarouselPage(index), ChildOf(carousel))).id();
+                let button = world.spawn((Button, Node::default(), ChildOf(page))).id();
+                first.get_or_insert(button);
+            }
+            app.update();
+            let mut node = app.world_mut().get_mut::<ComputedNode>(carousel).unwrap();
+            node.size = Vec2::new(400.0, 300.0);
+            node.inverse_scale_factor = 1.0;
+            (carousel, first.unwrap())
+        }
+
+        /// Only the primary button pans a carousel.
+        ///
+        /// Wrong-answer: any button pans it, as any swipes.
+        /// Ruled-out-by: the right and the middle button's 80 dp leave it
+        /// unpanned, and on its page once they let go; the left's pan it.
+        #[test]
+        fn only_the_primary_button_pans_a_carousel() {
+            use crate::headless::Carousel;
+            let pan = |app: &App, carousel| app.world().get::<Carousel>(carousel).unwrap().pan();
+            for button in OTHER_BUTTONS {
+                let mut app = app();
+                let (carousel, first) = self::carousel(&mut app);
+                let mut mouse = mouse_drag(&mut app, button, first, dx(-20.0));
+                assert_eq!(pan(&app, carousel), 0.0, "{button:?}");
+                mouse.frame(&mut app, &[(PointerId::Mouse, Release(button))]);
+                assert_eq!(page(&app, carousel), 0, "{button:?}");
+            }
+            let mut app = app();
+            let (carousel, first) = self::carousel(&mut app);
+            mouse_drag(&mut app, PointerButton::Primary, first, dx(-20.0));
+            assert!(pan(&app, carousel) > 0.1, "the primary pans it");
+        }
+
+        /// Another button than the primary is no finger on an area: held
+        /// on a control as a list takes the gesture, or pressed on one as
+        /// it scrolls, it isn't held off; the drag isn't handed to it; and
+        /// pressed on a flinging list, it doesn't catch the fling. What
+        /// it does to the control is the control's own affair, as a right
+        /// click on a row of a scrolling desktop list is.
+        ///
+        /// Wrong-answer: a finger is any pointer's button, as picking keeps
+        /// one state per pointer and button.
+        /// Ruled-out-by: B, under a right button pressed before the list
+        /// takes the gesture, not held as it does; nor B again, under a
+        /// middle press as the list scrolls.
+        /// Wrong-answer: only drags are the primary's, while the fingers
+        /// down inside an area still count every button.
+        /// Ruled-out-by: the list flinging as the left lets go, not handed
+        /// to the right button still down, which never moves it.
+        /// Wrong-answer: presses still count every button.
+        /// Ruled-out-by: the list still flinging after a middle press on it.
+        #[test]
+        fn another_button_is_no_finger_on_an_area() {
+            let mut app = app();
+            let (scroll, a, b) = two_buttons(&mut app);
+            paced(&mut app);
+            let (f1, f2) = (finger(1), finger(2));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f1, Down(a))]);
+            fingers.frame(&mut app, &[(f2, Press(PointerButton::Secondary, b))]);
+            fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            assert!(held(&app, a), "the primary's control held");
+            assert!(!held(&app, b), "the right button's not held");
+            fingers.frame(&mut app, &[(f2, Release(PointerButton::Secondary))]);
+            fingers.frame(&mut app, &[(f2, Press(PointerButton::Middle, b))]);
+            assert!(!held(&app, b), "a press as it scrolls not held");
+            fingers.frame(&mut app, &[(f2, Release(PointerButton::Middle))]);
+            fingers.frame(&mut app, &[(f2, Press(PointerButton::Secondary, b))]);
+            for _ in 0..2 {
+                fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            }
+            fingers.frame(&mut app, &[(f1, Up)]);
+            assert!(fling_speed(&app, scroll) > 0.0, "flings, not handed over");
+            fingers.frame(&mut app, &[(f2, Release(PointerButton::Secondary))]);
+            fingers.frame(&mut app, &[(f2, Press(PointerButton::Middle, a))]);
+            assert!(fling_speed(&app, scroll) > 0.0, "not caught");
         }
     }
 }

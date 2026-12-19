@@ -5,6 +5,9 @@
 //! The rules (the decision record `follow-one-finger-per-drag-area`, in
 //! `docs/adr`, says why):
 //!
+//! - A finger is a pointer's primary button: a touch, a pen, the mouse's
+//!   left button. A right or middle button drags nothing and is no part
+//!   of a gesture, as on a desktop.
 //! - An area follows one finger at a time, as Android's and iOS's lists
 //!   and pages do. Another finger on it doesn't move it, and its lift
 //!   doesn't end the drag.
@@ -70,34 +73,33 @@ pub(crate) fn path<'a>(
     std::iter::once(target).chain(parents.iter_ancestors(target))
 }
 
-/// A pointer's button held down: a finger, or a mouse button. Two buttons
-/// of a mouse are two fingers.
+/// A pointer's primary button held down: a touch, a pen, or the mouse's
+/// left button. Only it drags an area, as on every platform the kit runs
+/// on: picking reports a drag for each button, but a right or middle
+/// button dragged on a desktop list scrolls nothing. A pointer's other
+/// buttons are no fingers: they move no area, are no part of its gesture,
+/// and catch no fling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 pub(crate) struct Finger {
     pub pointer: PointerId,
-    pub button: PointerButton,
 }
 
 impl Finger {
-    pub(crate) fn new(pointer: PointerId, button: PointerButton) -> Finger {
-        Finger { pointer, button }
+    /// The finger of `pointer`'s `button`, if it is one: the primary
+    /// button (picking reports every touch as one).
+    pub(crate) fn of(pointer: PointerId, button: PointerButton) -> Option<Finger> {
+        (button == PointerButton::Primary).then_some(Finger { pointer })
     }
 
     /// An order of fingers pressed at the same instant, as picking stamps
     /// every press of a frame alike: touches, then the mouse, then custom
-    /// pointers, each by id, then by button.
-    fn rank(&self) -> (u8, u128, u8) {
-        let (kind, id) = match self.pointer {
+    /// pointers, each by id.
+    fn rank(&self) -> (u8, u128) {
+        match self.pointer {
             PointerId::Touch(id) => (0, u128::from(id)),
             PointerId::Mouse => (1, 0),
             PointerId::Custom(id) => (2, id.as_u128()),
-        };
-        let button = match self.button {
-            PointerButton::Primary => 0,
-            PointerButton::Secondary => 1,
-            PointerButton::Middle => 2,
-        };
-        (kind, id, button)
+        }
     }
 }
 
@@ -247,7 +249,7 @@ impl FingersDown<'_, '_> {
     /// event reached anything.
     pub fn down(&self, finger: Finger) -> bool {
         self.state
-            .get(finger.pointer, finger.button)
+            .get(finger.pointer, PointerButton::Primary)
             .is_some_and(|buttons| !buttons.pressing.is_empty())
     }
 
@@ -255,17 +257,21 @@ impl FingersDown<'_, '_> {
     /// thing: the earliest pressed first, those pressed at one instant in
     /// a fixed order (see [`Finger::rank`]).
     pub fn down_inside(&self, area: Entity) -> Vec<(Finger, Entity)> {
-        let mut down: Vec<_> =
-            self.state
-                .pointer_buttons
-                .iter()
-                .flat_map(|(&(pointer, button), buttons)| {
-                    buttons.pressing.iter().map(move |(&target, &(_, at, _))| {
-                        (at, Finger::new(pointer, button), target)
-                    })
-                })
-                .filter(|&(_, _, target)| path(target, &self.parents).any(|e| e == area))
-                .collect();
+        let mut down: Vec<_> = self
+            .state
+            .pointer_buttons
+            .iter()
+            .filter_map(|(&(pointer, button), buttons)| {
+                Some((Finger::of(pointer, button)?, buttons))
+            })
+            .flat_map(|(finger, buttons)| {
+                buttons
+                    .pressing
+                    .iter()
+                    .map(move |(&target, &(_, at, _))| (at, finger, target))
+            })
+            .filter(|&(_, _, target)| path(target, &self.parents).any(|e| e == area))
+            .collect();
         down.sort_by_key(|&(at, finger, _)| (at, finger.rank()));
         down.into_iter()
             .map(|(_, finger, target)| (finger, target))
@@ -305,7 +311,7 @@ impl Fingers<'_, '_> {
     pub fn presses(&mut self) -> Vec<(Finger, Entity)> {
         self.presses
             .read()
-            .map(|press| (Finger::new(press.pointer.id, press.button), press.entity))
+            .filter_map(|press| Some((Finger::of(press.pointer.id, press.button)?, press.entity)))
             .collect()
     }
 
@@ -316,11 +322,11 @@ impl Fingers<'_, '_> {
         let releases = self
             .releases
             .read()
-            .map(|release| Finger::new(release.pointer.id, release.button));
+            .filter_map(|release| Finger::of(release.pointer.id, release.button));
         let ends = self
             .ends
             .read()
-            .map(|end| Finger::new(end.pointer.id, end.button));
+            .filter_map(|end| Finger::of(end.pointer.id, end.button));
         releases.chain(ends).collect()
     }
 

@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: Follow one finger per drag area
-description: 'A scroll, swipe or carousel follows one finger at a time and hands its drag to a finger left on it as that one lifts or is cancelled; once an area has the gesture, every finger on it is part of it: the controls under them are held off, and areas inside it take none; ends are matched by finger, not by where picking sends them; and an area only claims the controls it holds off, which one sweep lets go once no area claims them.'
+description: 'A scroll, swipe or carousel follows one finger (a pointer''s primary button; other buttons drag nothing) at a time and hands its drag to a finger left on it as that one lifts or is cancelled; once an area has the gesture, every finger on it is part of it: the controls under them are held off, and areas inside it take none; ends are matched by finger, not by where picking sends them; and an area only claims the controls it holds off, which one sweep lets go once no area claims them.'
 tags: [architecture, input]
 generated:
   by: arkouda/0.8.0
@@ -30,8 +30,10 @@ own, and ended on any finger's end. With two fingers on one area:
   carousel committed, as the second finger lifted mid-swipe;
 - a finger landing on a list already scrolling pressed the control under
   it and tapped it on lift, where a phone presses nothing;
-- two mouse buttons dragging together counted twice, as picking keeps a
-  drag per pointer and button.
+- every mouse button dragged, as picking reports a drag for each: a
+  right- or middle-button drag scrolled a list, turned a page or panned a
+  carousel, which no desktop list does, and two buttons dragging together
+  counted twice.
 
 Ends were missed, too. Picking sends a drag's end to the control the drag
 started on, which a game may have rebuilt or despawned since, a release
@@ -48,8 +50,12 @@ so nothing inside it sees them. iOS pans go on while any touch remains.
 
 ## Decision
 
-A drag area follows one finger, a pointer's button held down (two buttons
-of a mouse are two fingers), recorded in a `Grip`:
+A drag area follows one finger, a pointer's primary button held down (a
+touch, a pen or the mouse's left button: picking reports every touch as
+primary), recorded in a `Grip`. A pointer's other buttons are no fingers:
+their drags move no area, a control under one isn't held off, and its
+press catches no fling. A right click on a row of a scrolling list is the
+row's affair, as on a desktop, not part of the gesture.
 
 1. **One finger moves the area.** The area follows the finger its drag
    starts with (or the one that catches its fling). Another finger's
@@ -91,6 +97,9 @@ Rejected:
 - **Ignore every other finger.** The suggested fix. A finger left on the
   list would go dead once the first lifts, where both platforms carry
   the drag on.
+- **Every button a finger.** What picking reports, and what the areas
+  first did: two buttons of a mouse were two fingers, and a right-button
+  drag scrolled. No platform drags a list by any button but the primary.
 - **Sum or average the fingers' moves.** What the areas did, and what no
   platform does for a list or pages.
 - **Each area lets go of what it held.** Simple within one area, wrong
