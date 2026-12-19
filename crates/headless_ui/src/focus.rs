@@ -645,4 +645,36 @@ pub(crate) mod tests {
         ring_and_fade_go(&mut app, part);
         assert_eq!(outline(&app, part), None, "taken away");
     }
+
+    /// A copy of a ringed widget is, to the ring's rule, a widget spawned
+    /// as the game set it, which is not focused: it has the widget's own
+    /// outline, and a copy of a bare one none, as a widget the game spawns
+    /// beside it, frame by frame, while the widget's ring shows.
+    ///
+    /// Wrong answers: a copy of the ring the widget shows, which no ring
+    /// lets go of (ruled out by the gold outline, and none, on the copies,
+    /// as on their twins); and a copy ringed by a holder copied with it
+    /// (ruled out by the same).
+    #[test]
+    fn a_copy_of_a_ringed_widget_is_as_one_spawned_there() {
+        let (mut app, w) = app();
+        let mut twins = Vec::new();
+        for (widget, own) in [(w.ringed, Some(own())), (w.bare, None)] {
+            focus(&mut app, Some(widget));
+            assert_eq!(outline(&app, widget), Some(ring(&app)), "ringed");
+            let copy = app.world_mut().entity_mut(widget).clone_and_spawn();
+            let mut fresh = app.world_mut().spawn((Node::default(), FocusIndicator));
+            if let Some(own) = own {
+                fresh.insert(own);
+            }
+            twins.push((copy, fresh.id(), own));
+        }
+        for frame in 0..3 {
+            app.update();
+            for &(copy, fresh, own) in &twins {
+                assert_eq!(outline(&app, copy), outline(&app, fresh), "frame {frame}");
+                assert_eq!(outline(&app, copy), own, "frame {frame}: the game's");
+            }
+        }
+    }
 }
