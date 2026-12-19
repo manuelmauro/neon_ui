@@ -1229,3 +1229,230 @@ fn a_key_given_the_other_way_follows_it() {
     assert!(!is_locked(&app, down), "now steps up");
     assert!(is_locked(&app, up), "now steps down, at the low end");
 }
+
+/// Spawns, as a game would, a stepper at the bottom with its keys, a
+/// pager on its first page with its steps, a locked choice with its
+/// options, and a locked dropdown, and lets the kit lock what it locks.
+/// Gives, for each part it locks (the stepper's Down, the pager's
+/// Previous, the choice's options, the dropdown), the part and the node
+/// it is under, if any.
+fn parts_the_kit_locks(app: &mut App) -> Vec<(Entity, Option<Entity>)> {
+    use neon_ui::headless::{Choice, ChoiceOption};
+    spawn(
+        app,
+        Stepper {
+            value: 0,
+            min: 0,
+            max: 2,
+        },
+        &[StepperKey::Down, StepperKey::Up],
+    );
+    spawn(
+        app,
+        Pager { page: 0, pages: 3 },
+        &[PagerStep::Previous, PagerStep::Next],
+    );
+    // An option is a child of its choice.
+    let world = app.world_mut();
+    let choice = world
+        .spawn(Choice {
+            selected: 0,
+            disabled: true,
+        })
+        .id();
+    for option in 0..2 {
+        world.spawn((Button, ChoiceOption(option), ChildOf(choice)));
+    }
+    let dropdown = app
+        .world_mut()
+        .spawn((
+            Dropdown {
+                disabled: true,
+                ..default()
+            },
+            Button,
+        ))
+        .id();
+    app.update();
+    let held = [
+        part(app, StepperKey::Down),
+        part(app, PagerStep::Previous),
+        part(app, ChoiceOption(0)),
+        dropdown,
+    ];
+    held.into_iter()
+        .map(|entity| {
+            assert!(is_locked(app, entity), "{entity}: locked by the kit");
+            (
+                entity,
+                app.world().get::<ChildOf>(entity).map(ChildOf::parent),
+            )
+        })
+        .collect()
+}
+
+/// Spawns what the game gave `held`, a part the kit locks, under
+/// `parent` if any: a fresh part as the game would spawn it there.
+fn as_the_game_spawned(app: &mut App, held: Entity, parent: Option<Entity>) -> Entity {
+    use neon_ui::headless::ChoiceOption;
+    let world = app.world_mut();
+    let node = world.entity(held);
+    let key = node.get::<StepperKey>().copied();
+    let step = node.get::<PagerStep>().copied();
+    let option = node.get::<ChoiceOption>().copied();
+    let dropdown = node.get::<Dropdown>().copied();
+    let mut fresh = world.spawn(Button);
+    if let Some(parent) = parent {
+        fresh.insert(ChildOf(parent));
+    }
+    if let Some(key) = key {
+        fresh.insert(key);
+    }
+    if let Some(step) = step {
+        fresh.insert(step);
+    }
+    if let Some(option) = option {
+        fresh.insert(option);
+    }
+    if let Some(dropdown) = dropdown {
+        fresh.insert(dropdown);
+    }
+    fresh.id()
+}
+
+/// A copy of each part the kit locks by a rule of its own is, to the
+/// rule, a part spawned as the game set it: a key at its stepper's end,
+/// a step with nowhere to turn, an option of a locked choice and a locked
+/// dropdown, each copied beside it and with no parent, are locked or not,
+/// frame by frame, as a part the game spawns there with them, and so once
+/// what they are under no longer locks them.
+///
+/// Wrong answers: a copy locked for good by a lock it was copied with,
+/// or by a holder no rule gave it (ruled out by each copy with no parent,
+/// or once its widget lets go, unlocked as its twin is); and a copy
+/// unlocked for good by its copied record (ruled out by each copy under
+/// its widget locked as its twin is).
+#[test]
+fn a_copy_of_a_part_the_kit_locks_is_as_a_part_spawned_there() {
+    let mut app = app();
+    let held = parts_the_kit_locks(&mut app);
+    let mut twins = Vec::new();
+    for &(part, parent) in &held {
+        for under in [parent, None] {
+            let mut node = app.world_mut().entity_mut(part);
+            let copy = match under {
+                Some(_) => node.clone_and_spawn(),
+                None => node.clone_and_spawn_with_opt_out(|builder| {
+                    builder.deny::<ChildOf>();
+                }),
+            };
+            let fresh = as_the_game_spawned(&mut app, part, under);
+            twins.push((copy, fresh));
+        }
+    }
+    let alike = |app: &App, at: &str| {
+        for &(copy, fresh) in &twins {
+            assert_eq!(
+                is_locked(app, copy),
+                is_locked(app, fresh),
+                "{at}: {copy} as {fresh}"
+            );
+        }
+    };
+    for frame in 0..3 {
+        app.update();
+        alike(&app, &format!("frame {frame}"));
+    }
+    assert!(
+        twins
+            .iter()
+            .step_by(2)
+            .all(|&(copy, _)| is_locked(&app, copy))
+    );
+    // Each widget lets go.
+    let world = app.world_mut();
+    world
+        .query::<&mut Stepper>()
+        .single_mut(world)
+        .unwrap()
+        .value = 1;
+    world.query::<&mut Pager>().single_mut(world).unwrap().page = 1;
+    world
+        .query::<&mut neon_ui::headless::Choice>()
+        .single_mut(world)
+        .unwrap()
+        .disabled = false;
+    for mut dropdown in world.query::<&mut Dropdown>().iter_mut(world) {
+        dropdown.disabled = false;
+    }
+    for frame in 0..3 {
+        app.update();
+        alike(&app, &format!("let go, frame {frame}"));
+    }
+    assert!(twins.iter().all(|&(copy, _)| !is_locked(&app, copy)));
+}
+
+/// A key and its copy, and when the copy is to be made.
+#[derive(Resource)]
+struct CopyLate {
+    key: Entity,
+    row: Entity,
+    made: Option<(Entity, Entity)>,
+    seen: Vec<(bool, bool)>,
+}
+
+/// A key at its stepper's end copied in `PostUpdate`, after the parts'
+/// locks ran that frame, is locked as a key the game spawns beside it
+/// then: unlocked to the next frame's input, in `PreUpdate`, and locked
+/// from that frame's `UiPhase::Parts` on, as a part spawned there is.
+///
+/// Wrong answer: a copy that takes the key's lock with it, or one locked
+/// later than a key spawned there (ruled out by the copy as its twin in
+/// each frame's `PreUpdate`).
+#[test]
+fn a_key_copied_late_in_a_frame_is_locked_as_one_spawned_then() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        Stepper {
+            value: 0,
+            min: 0,
+            max: 2,
+        },
+        &[StepperKey::Down, StepperKey::Up],
+    );
+    app.update();
+    let key = part(&mut app, StepperKey::Down);
+    let row = app.world().get::<ChildOf>(key).unwrap().parent();
+    app.insert_resource(CopyLate {
+        key,
+        row,
+        made: None,
+        seen: Vec::new(),
+    })
+    .add_systems(PostUpdate, |world: &mut World| {
+        let late = world.resource::<CopyLate>();
+        if late.made.is_some() {
+            return;
+        }
+        let (key, row) = (late.key, late.row);
+        let copy = world.entity_mut(key).clone_and_spawn();
+        let fresh = world.spawn((Button, StepperKey::Down, ChildOf(row))).id();
+        world.resource_mut::<CopyLate>().made = Some((copy, fresh));
+    })
+    .add_systems(
+        PreUpdate,
+        |late: ResMut<CopyLate>, locks: Query<Has<InteractionDisabled>>| {
+            let late = late.into_inner();
+            if let Some((copy, fresh)) = late.made {
+                late.seen
+                    .push((locks.get(copy).unwrap(), locks.get(fresh).unwrap()));
+            }
+        },
+    );
+    for _ in 0..3 {
+        app.update();
+    }
+    let seen = &app.world().resource::<CopyLate>().seen;
+    assert_eq!(seen, &[(false, false), (true, true)], "copy, twin");
+}

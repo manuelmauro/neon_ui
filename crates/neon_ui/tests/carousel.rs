@@ -599,3 +599,48 @@ fn an_inner_carousel_keeps_its_swipes() {
     lift(&mut app, rows[0]);
     assert_eq!(page(&app, outer), 1);
 }
+
+/// A carousel copied whole, its pages and buttons with it (Bevy's linked
+/// cloning), is a carousel as the game spawned it: the copy's page with
+/// the keys has them, its other pages none, and turning the copy hands
+/// them on in the copy alone. The carousel copied is left as it was.
+///
+/// Wrong answers: the copied pages' keys as the copy's records kept them
+/// with no holder to let go, so the copy's page with the keys has none
+/// (ruled out by its button's tab index); and the copy's turn reaching
+/// the carousel it was copied from (ruled out by its page 0 on the keys
+/// and page 1 off them after).
+#[test]
+fn a_carousel_copied_whole_is_a_carousel_as_spawned() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let copy = app
+        .world_mut()
+        .entity_mut(carousel)
+        .clone_and_spawn_with_opt_out(|builder| {
+            builder.linked_cloning(true);
+        });
+    lay_out(&mut app, copy, WIDTH);
+    app.update();
+    for index in 0..3 {
+        let on = index == 0;
+        assert_eq!(takes_input(&mut app, copy, index), on, "copy, page {index}");
+        assert_eq!(takes_input(&mut app, carousel, index), on, "page {index}");
+    }
+    turn_half_way(&mut app, copy, 1);
+    for _ in 0..30 {
+        app.update();
+    }
+    for index in 0..3 {
+        assert_eq!(
+            takes_input(&mut app, copy, index),
+            index == 1,
+            "copy, page {index}"
+        );
+        assert_eq!(
+            takes_input(&mut app, carousel, index),
+            index == 0,
+            "page {index}"
+        );
+    }
+}
