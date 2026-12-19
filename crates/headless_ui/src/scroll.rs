@@ -1217,6 +1217,92 @@ mod tests {
         assert_eq!(activated(&app), before + 1, "as the finger lands");
     }
 
+    /// An empty swipe area, with pages to turn, and a game's own control
+    /// beside it that activates on press, with no tap of its own.
+    fn swipe_area_and_control_on_press(app: &mut App) -> (Entity, Entity) {
+        use crate::headless::{PageSwipe, Pager};
+        let area = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                PageSwipe::default(),
+                Pager { page: 0, pages: 3 },
+            ))
+            .id();
+        let control = app
+            .world_mut()
+            .spawn((Node::default(), Button, ActivateOnPress))
+            .id();
+        app.update();
+        (area, control)
+    }
+
+    /// A control that activates on press, moved into a swipe area (no
+    /// scroll around it), activates on a tap there, as in a scroll, so a
+    /// swipe can start on it; moved out again, it activates on press as
+    /// before, with no tap of its own. The same a page further down, on a
+    /// carousel's page, and moved out from there.
+    ///
+    /// Wrong answers: only a scroll holds its controls to a tap, so the
+    /// control moved in fires as the finger lands (ruled out by the tap in
+    /// the area); and the swipe areas' conversion made once, as the
+    /// control is given `ActivateOnPress`, and one way (ruled out by the
+    /// one moved in, given it before, and by the press back once out).
+    #[test]
+    fn a_control_on_press_taps_only_while_in_a_swipe_area() {
+        let mut app = app();
+        let (area, control) = swipe_area_and_control_on_press(&mut app);
+        app.world_mut().entity_mut(control).insert(ChildOf(area));
+        app.update();
+        assert_eq!(activates_on(&app, control), (false, true), "in the area");
+        app.world_mut().entity_mut(control).remove::<ChildOf>();
+        app.update();
+        assert_eq!(activates_on(&app, control), (true, false), "out of it");
+        let page = app.world_mut().spawn((Node::default(), ChildOf(area))).id();
+        app.world_mut().entity_mut(control).insert(ChildOf(page));
+        app.update();
+        assert_eq!(activates_on(&app, control), (false, true), "on a page");
+        app.world_mut().entity_mut(control).remove::<ChildOf>();
+        app.update();
+        assert_eq!(activates_on(&app, control), (true, false), "off the page");
+        let before = activated(&app);
+        press(&mut app, control);
+        assert_eq!(activated(&app), before + 1, "as the finger lands");
+    }
+
+    /// A node made a swipe area around a control that activates on press
+    /// holds it to a tap; no longer one, it lets go, and the control
+    /// activates on press again. A scroll around both still holds it.
+    ///
+    /// Wrong answers: only a `Scroll` put on or taken off decides anew
+    /// (ruled out by the tap as the area comes, and the press as it goes);
+    /// and a swipe area's going letting go of a control a scroll still
+    /// holds to a tap (ruled out by the tap kept under the scroll).
+    #[test]
+    fn a_swipe_area_coming_and_going_holds_and_lets_go() {
+        use crate::headless::PageSwipe;
+        let mut app = app();
+        let (_, control) = swipe_area_and_control_on_press(&mut app);
+        let row = app.world_mut().spawn(Node::default()).id();
+        app.world_mut().entity_mut(control).insert(ChildOf(row));
+        app.update();
+        assert_eq!(activates_on(&app, control), (true, false), "nothing around");
+        app.world_mut().entity_mut(row).insert(PageSwipe::default());
+        app.update();
+        assert_eq!(activates_on(&app, control), (false, true), "an area now");
+        app.world_mut().entity_mut(row).remove::<PageSwipe>();
+        app.update();
+        assert_eq!(activates_on(&app, control), (true, false), "no longer");
+        let (scroll, _) = scroll_and_control_on_press(&mut app);
+        app.world_mut()
+            .entity_mut(row)
+            .insert((PageSwipe::default(), ChildOf(scroll)));
+        app.update();
+        app.world_mut().entity_mut(row).remove::<PageSwipe>();
+        app.update();
+        assert_eq!(activates_on(&app, control), (false, true), "the scroll's");
+    }
+
     /// What the game writes to a control's press and tap while a scroll
     /// holds it to a tap is the control's once the scroll lets go, as the
     /// scroll is taken off what it is in; made a scroll again, that holds
