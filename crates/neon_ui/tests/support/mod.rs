@@ -65,7 +65,7 @@ pub fn kit_app() -> App {
 
 /// Loads the kit's two faces: see [`load_faces`].
 pub fn load_fonts(app: &mut App) {
-    load_faces(app, [neon_ui::theme::FONT, neon_ui::theme::FONT_DISPLAY]);
+    load_faces(app, neon_ui::theme::FACES);
 }
 
 /// Asserts every side-by-side option of each choice holds its label, and

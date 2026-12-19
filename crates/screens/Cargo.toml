@@ -1,0 +1,20 @@
+[package]
+name = "screens"
+description = "Whole screens in each kit, for the showcase to show, the tests to pin and the benchmarks to time"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+neon_ui.workspace = true
+pastel_ui.workspace = true
+bevy.workspace = true
+
+[dev-dependencies]
+headless_ui.workspace = true
+ui_testkit.workspace = true
+# Names the components a test lists. Cargo turns it on for the kits too when
+# it builds the tests, so `just clippy` first checks them without it.
+bevy = { workspace = true, features = ["debug"] }

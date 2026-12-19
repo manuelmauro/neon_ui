@@ -264,9 +264,9 @@ colours keep the palette they spawned with.
 
 - **Fonts:** text is written in the `Fonts` resource's body and display
   faces, asset paths that default to the Rajdhani the plugin embeds
-  (`theme::FONT` and `theme::FONT_DISPLAY`). Insert your own to change
-  them, and load them before the first screen, for example in a loading
-  state, so that no frame shows without text.
+  (`theme::FONT` and `theme::FONT_DISPLAY`, listed in `theme::FACES`).
+  Insert your own to change them, and load them before the first screen,
+  for example in a loading state, so that no frame shows without text.
 - **Scaling:** a game that sets `UiScale` itself disables the kit's
   fallback: `NeonUiPlugins.build().disable::<ResponsivePlugin>()`.
 - **Android:** the activity measures the insets and calls a native

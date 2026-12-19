@@ -1,6 +1,8 @@
 # The kits' crates, for the recipes that name them, which look for mutants.
-# The showcase needs a window and rendering, so it is left out, and so is
-# ui_testkit: it is what the tests are written with, not what they check
+# The showcase needs a window and rendering, so it is left out, and so are
+# ui_testkit and screens: they are what the tests are written with, not what
+# they check. The tests in screens run against each mutant all the same
+# (`test_package` in .cargo/mutants.toml)
 kits := "-p headless_ui -p neon_ui -p pastel_ui"
 
 # List available recipes
@@ -15,10 +17,14 @@ fmt-check:
 fmt:
     cargo fmt --all
 
-# Run clippy on the kits, then on the showcase: the kits build with only
-# their own Bevy features (the default members leave the showcase out), so
-# they must not lean on ones a game turns on
+# The kits must not lean on a Bevy feature a game may not turn on. The
+# first run builds them with only their own: the default members leave the
+# showcase out, and without `--all-targets` so are the dev-dependencies,
+# which turn on `debug`. The tests and the showcase are linted after.
+#
+# Run clippy on the kits alone, on their tests, and on the showcase
 clippy:
+    cargo clippy -- -D warnings
     cargo clippy --all-targets -- -D warnings
     cargo clippy -p showcase -- -D warnings
 
@@ -46,7 +52,7 @@ mutants-diff:
 mutants:
     cargo mutants {{kits}}
 
-# Look at a kit's showcase screen (pastel or neon; needs a window)
+# Look at a showcase screen (pastel, neon or gallery; needs a window)
 showcase kit="pastel":
     cargo run -p showcase -- {{kit}}
 
@@ -57,7 +63,7 @@ web:
     wasm-bindgen --target web --no-typescript --out-dir target/web --out-name showcase target/wasm32-unknown-unknown/debug/showcase.wasm
     cp web/index.html target/web/
 
-# Screenshot a kit's showcase in headless Chrome, at 2× on a phone-width
+# Screenshot a showcase screen in headless Chrome, at 2× on a phone-width
 # page tall enough for the whole screen: `just screenshot neon`
 screenshot kit="pastel" out="target/web/showcase.png" height="1080": web
     scripts/screenshot.sh {{kit}} {{out}} {{height}}

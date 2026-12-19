@@ -9,3 +9,8 @@ publish = false
 
 [dependencies]
 bevy.workspace = true
+
+[dev-dependencies]
+# Names the components a test lists. Cargo turns it on for the kits too when
+# it builds the tests, so `just clippy` first checks them without it.
+bevy = { workspace = true, features = ["debug"] }

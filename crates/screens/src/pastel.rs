@@ -2,7 +2,6 @@
 
 use bevy::{prelude::*, ui::InteractionDisabled};
 use pastel_ui::{
-    PastelUiPlugins,
     calligraphy::{Swash, swash},
     containers::{heading, rule, screen_root, tape},
     controls::{PastelCheckbox, PastelChoice, PastelPager, PastelStepper, PastelTextButton},
@@ -13,14 +12,9 @@ use pastel_ui::{
     theme::{self, Tint},
 };
 
-pub fn add(app: &mut App) {
-    app.add_plugins(PastelUiPlugins)
-        .insert_resource(ClearColor(theme::pastel::CREAM))
-        .add_systems(Startup, spawn);
-}
-
-fn spawn(mut commands: Commands) {
-    commands.spawn_scene(bsn! {
+/// The settings of a tea party game.
+pub fn tea_party() -> impl Scene {
+    bsn! {
         @theme::paper()
         Children [
             @screen_root()
@@ -46,7 +40,7 @@ fn spawn(mut commands: Commands) {
                 ]
             ]
         ]
-    });
+    }
 }
 
 fn title() -> impl Scene {

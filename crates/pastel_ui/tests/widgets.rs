@@ -29,10 +29,7 @@ use ui_testkit::{all, frames, layout_app, load_faces, one, rect};
 fn app() -> App {
     let mut app = layout_app(400, 800, PastelUiPlugin);
     app.add_observer(stepper_self_update);
-    load_faces(
-        &mut app,
-        [theme::FONT_BODY, theme::FONT_HAND, theme::FONT_FLOURISH],
-    );
+    load_faces(&mut app, theme::FACES);
     app
 }
 

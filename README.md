@@ -8,8 +8,9 @@ Cargo workspace:
 | [`headless_ui`](crates/headless_ui) | Behaviour without a look: steppers, pagers, page swipes, carousels, choices and dropdowns; scrolling with drags and flings; the overscroll edge; fades; focus rings; the safe area; responsive layout; the `VisualState` looks follow; naming controls to screen readers; the mobile-first tokens and WCAG contrast. |
 | [`neon_ui`](crates/neon_ui) | Neon over deep space: square corners, hairline frames with a thick stripe, a condensed face, glows. |
 | [`pastel_ui`](crates/pastel_ui) | Pastel paper: cream pages and soft cards, washes of lavender, mint and rose printed with patterns, calligraphy, paper that lifts and tilts under the finger. |
+| [`screens`](crates/screens) | Development only: whole screens in each kit, which the showcase shows, the tests pin and the benchmarks time. |
 | [`ui_testkit`](crates/ui_testkit) | Development only: the windowless apps and the scripted finger the kits' tests and benchmarks share. |
-| [`showcase`](crates/showcase) | The same screen in each kit: `just showcase pastel`, `just showcase neon`, or `just screenshot neon out.png` to capture it in headless Chrome. |
+| [`showcase`](crates/showcase) | Those screens, to look at: the same one in each kit (`just showcase pastel`, `just showcase neon`) and neon's gallery (`just showcase gallery`), or `just screenshot neon out.png` to capture it in headless Chrome. |
 
 The two kits are looks over the same core, so they behave alike to the
 finger, the mouse, the keyboard and the screen reader. One change to the
@@ -27,7 +28,8 @@ pastel_ui = { git = "https://github.com/manuelmauro/ui_kits", rev = "..." }
 ```
 
 `just ci` checks the format, lints the kits with only their own Bevy
-features (and the showcase with all of them) and runs the tests.
+features, then with the tests (which turn on Bevy's `debug`, for component
+names) and the showcase (which turns on all of them), and runs the tests.
 
 ## License
 

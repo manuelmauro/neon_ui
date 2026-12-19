@@ -1,0 +1,378 @@
+//! What whole screens do each frame, counted: exact, and the same on every
+//! machine, so a screen that starts doing more work fails here and needs no
+//! clock to show it (see the ADR *Measure performance in three layers*).
+
+use std::collections::BTreeMap;
+
+use bevy::{
+    input::touch::TouchPhase,
+    input_focus::{InputFocus, InputFocusVisible},
+    prelude::*,
+    ui_widgets::Button,
+};
+use headless_ui::{headless::Dropdown, interaction::VisualState, scroll::Scroll};
+use ui_testkit::{
+    all, changes_in_a_frame, frames, layout_app, load_faces, one, rect, showing, touch,
+    written_in_a_frame,
+};
+
+/// Frames an ease may take to end: a second.
+const SETTLE_LIMIT: usize = 60;
+
+/// Frames for a screen to be in place: a chart draws its parts a frame after
+/// it is laid out.
+const IN_PLACE: usize = 5;
+
+/// An app with neon_ui and its faces, in a phone's window `height` dp tall.
+fn neon(height: u32) -> App {
+    let mut app = layout_app(412, height, neon_ui::NeonUiPlugins);
+    load_faces(&mut app, neon_ui::theme::FACES);
+    app
+}
+
+/// An app with pastel_ui and its faces, in a phone's window `height` dp
+/// tall.
+fn pastel(height: u32) -> App {
+    let mut app = layout_app(412, height, pastel_ui::PastelUiPlugins);
+    load_faces(&mut app, pastel_ui::theme::FACES);
+    app
+}
+
+/// The tea party in each kit, in a window `height` dp tall.
+fn tea_parties(height: u32) -> [(&'static str, App); 2] {
+    [
+        (
+            "neon",
+            showing(neon(height), screens::neon::tea_party(), IN_PLACE),
+        ),
+        (
+            "pastel",
+            showing(pastel(height), screens::pastel::tea_party(), IN_PLACE),
+        ),
+    ]
+}
+
+/// What Bevy itself writes each frame for `roots` UI roots with nothing in
+/// them: what a screen writes past it is the kit's.
+fn bare(roots: usize) -> BTreeMap<String, usize> {
+    let mut app = layout_app(412, 900, ());
+    for _ in 0..roots {
+        app.world_mut().spawn(Node::default());
+    }
+    frames(&mut app, IN_PLACE);
+    changes_in_a_frame(&mut app)
+}
+
+/// Runs frames until one writes no more than Bevy does for `roots` roots.
+fn settle(app: &mut App, roots: usize) {
+    let bare = bare(roots);
+    assert!(
+        (0..SETTLE_LIMIT).any(|_| changes_in_a_frame(app) == bare),
+        "the screen never settles"
+    );
+}
+
+/// The components on every entity, counted: what is left behind shows
+/// whether it is an entity or a component on one that stays.
+fn components(app: &App) -> (usize, usize) {
+    app.world()
+        .iter_entities()
+        .fold((0, 0), |(entities, components), entity| {
+            (
+                entities + 1,
+                components + entity.archetype().components().len(),
+            )
+        })
+}
+
+/// A settled screen writes nothing, with any of these screens' widgets on
+/// it: an idle game lays nothing out and extracts nothing again.
+///
+/// Wrong answer: an animation that writes the look it is already at, which
+/// no picture shows.
+#[test]
+fn a_settled_screen_writes_nothing() {
+    let bare = bare(1);
+    let gallery = showing(neon(900), screens::neon::gallery(), IN_PLACE);
+    for (name, mut app) in tea_parties(900).into_iter().chain([("gallery", gallery)]) {
+        for frame in 0..3 {
+            assert_eq!(changes_in_a_frame(&mut app), bare, "{name}, frame {frame}");
+        }
+    }
+}
+
+/// A screen rests with keyboard focus on a control and its ring shown, as
+/// it does with none.
+///
+/// Wrong answer: a ring put on again every frame for as long as it shows.
+#[test]
+fn a_settled_screen_with_a_focused_control_writes_nothing() {
+    for (name, mut app) in tea_parties(900) {
+        let button = all::<With<Button>>(&mut app)[0];
+        app.insert_resource(InputFocus::from_entity(button));
+        app.insert_resource(InputFocusVisible(true));
+        app.update();
+        let rings = all::<With<Outline>>(&mut app).len();
+        assert_eq!(rings, 1, "{name}");
+        settle(&mut app, 1);
+        let bare = bare(1);
+        for frame in 0..3 {
+            assert_eq!(changes_in_a_frame(&mut app), bare, "{name}, frame {frame}");
+        }
+    }
+}
+
+/// `counts` by component, as the testkit gives them.
+fn counts(counts: &[(&str, usize)]) -> BTreeMap<String, usize> {
+    counts.iter().map(|&(c, n)| (c.to_owned(), n)).collect()
+}
+
+/// `one` and `other`, added up.
+fn sum(
+    mut one: BTreeMap<String, usize>,
+    other: &BTreeMap<String, usize>,
+) -> BTreeMap<String, usize> {
+    for (component, n) in other {
+        *one.entry(component.clone()).or_default() += n;
+    }
+    one
+}
+
+/// Runs a frame, and counts what it wrote on `widget` and everything in it,
+/// and what it wrote on the rest of the screen.
+fn changes_in_and_around(app: &mut App, widget: Entity) -> [BTreeMap<String, usize>; 2] {
+    let written = written_in_a_frame(app);
+    let mut parents = app.world_mut().query::<&ChildOf>();
+    let parents = parents.query(app.world());
+    let is_inside = |e: Entity| e == widget || parents.iter_ancestors(e).any(|up| up == widget);
+    let [mut inside, mut around] = [BTreeMap::new(), BTreeMap::new()];
+    for (component, entities) in written {
+        for entity in entities {
+            let side = if is_inside(entity) {
+                &mut inside
+            } else {
+                &mut around
+            };
+            *side.entry(component.clone()).or_default() += 1;
+        }
+    }
+    [inside, around]
+}
+
+/// A finger on a button shows in the frame it lands, repaints that button
+/// alone, and leaves the screen still once it has eased there and, lifted,
+/// back. What each frame writes is listed whole, so nothing is added to it
+/// unnoticed.
+///
+/// Neon lays nothing out and measures nothing. Pastel does not move or
+/// resize a box either (no `Node` or `ComputedNode`), but it is not free of
+/// layout: easing the colour of the button's printed pattern writes its
+/// `ImageNode`, and Bevy measures a changed image again. That runs layout,
+/// which asks the screen's wrapping texts for their size again, outside the
+/// button too.
+///
+/// Wrong answers: the press read a frame late; an ease that repaints any
+/// part of another widget while one moves, or never quite arrives.
+#[test]
+fn a_press_repaints_only_its_button_from_the_frame_it_lands() {
+    let bare = bare(1);
+    let repaint = counts(&[
+        ("BackgroundColor", 1),
+        ("BorderColor", 1),
+        ("BoxShadow", 1),
+        ("ContentInk", 1),
+        ("SkinState", 1),
+        ("TextColor", 1),
+        ("UiTransform", 1),
+    ]);
+    let paper = counts(&[
+        ("ContentSize", 1),
+        ("ImageNode", 1),
+        ("ImageNodeSize", 1),
+        // The sheet lifts and tilts, and takes its pattern and label along.
+        // Screen readers are told where the button and the label are now.
+        ("UiGlobalTransform", 3),
+        ("AccessibilityNode", 2),
+    ]);
+    let measured_around = counts(&[("ComputedTextBlock", 2)]);
+    let landing = counts(&[
+        ("PickingInteraction", 1),
+        ("Pressed", 1),
+        ("PressedBy", 1),
+        ("TouchPress", 1),
+        ("VisualState", 1),
+    ]);
+    let lifting = counts(&[("PickingInteraction", 1), ("VisualState", 1)]);
+    // The scroll the button is in hears the finger leave.
+    let let_go = counts(&[("ScrollDrag", 1)]);
+
+    for (name, mut app) in tea_parties(1200) {
+        let (inside, around) = match name {
+            "pastel" => (
+                sum(repaint.clone(), &paper),
+                sum(bare.clone(), &measured_around),
+            ),
+            _ => (repaint.clone(), bare.clone()),
+        };
+        let button = all::<With<Button>>(&mut app)
+            .into_iter()
+            .find(|&b| app.world().get::<VisualState>(b) == Some(&VisualState::Idle))
+            .expect("a button to press");
+        let at = rect(&app, button).center();
+        for (phase, state, first_inside, first_around) in [
+            (
+                TouchPhase::Started,
+                VisualState::Pressed,
+                &landing,
+                &BTreeMap::new(),
+            ),
+            (TouchPhase::Ended, VisualState::Idle, &lifting, &let_go),
+        ] {
+            touch(&mut app, phase, at);
+            let first = changes_in_and_around(&mut app, button);
+            assert_eq!(app.world().get::<VisualState>(button), Some(&state));
+            let expected = [
+                sum(inside.clone(), first_inside),
+                sum(around.clone(), first_around),
+            ];
+            assert_eq!(first, expected, "{name}, {phase:?}");
+            let mut eased = 0;
+            loop {
+                let changes = changes_in_and_around(&mut app, button);
+                if changes == [BTreeMap::new(), bare.clone()] {
+                    break;
+                }
+                eased += 1;
+                assert!(eased < SETTLE_LIMIT, "{name} never settles: {changes:?}");
+                assert_eq!(changes, [inside.clone(), around.clone()], "{name}");
+            }
+            assert!(eased > 0, "{name}: it eases, so it is not there at once");
+        }
+    }
+}
+
+/// Content follows the finger in the frame it moves, by as much as it
+/// moved, and stays while the finger is still.
+///
+/// Wrong answer: scrolling a frame late, which the uneven moves tell from
+/// this, or only in `ScrollPosition`, before layout has placed the content.
+#[test]
+fn content_follows_the_finger_in_the_frame_it_moves() {
+    for (name, mut app) in tea_parties(600) {
+        let scroll = one::<Scroll>(&mut app);
+        let content = app.world().get::<Children>(scroll).expect("content")[0];
+        let top = |app: &App| rect(app, content).min.y;
+        let mut finger = Vec2::new(206.0, 500.0);
+        touch(&mut app, TouchPhase::Started, finger);
+        app.update();
+        // Past the slop, where it becomes a scroll.
+        finger.y -= 20.0;
+        touch(&mut app, TouchPhase::Moved, finger);
+        app.update();
+        for up in [7.0, 31.0, 0.0, 13.0] {
+            let before = top(&app);
+            finger.y -= up;
+            touch(&mut app, TouchPhase::Moved, finger);
+            app.update();
+            let moved = before - top(&app);
+            assert!((moved - up).abs() < 0.51, "{name}: {moved} dp for {up}");
+        }
+    }
+}
+
+/// A dropdown opened and closed leaves nothing behind, on any entity.
+#[test]
+fn a_closed_dropdown_leaves_nothing_behind() {
+    let mut app = showing(neon(900), screens::neon::gallery(), IN_PLACE);
+    let dropdown = one::<Dropdown>(&mut app);
+    let set = |app: &mut App, open| {
+        let mut dropdown = app.world_mut().get_mut::<Dropdown>(dropdown).unwrap();
+        dropdown.open = open;
+    };
+    let closed = components(&app);
+    for _ in 0..3 {
+        set(&mut app, true);
+        app.update();
+        assert!(components(&app).0 > closed.0, "the popup is there");
+        // The popup is a root of its own.
+        settle(&mut app, 2);
+        set(&mut app, false);
+        app.update();
+        settle(&mut app, 1);
+        assert_eq!(components(&app), closed);
+    }
+}
+
+/// The UI's roots: a screen, and whatever is drawn over it on its own.
+fn roots(app: &mut App) -> usize {
+    all::<(With<Node>, Without<ChildOf>)>(app).len()
+}
+
+/// Pulls the gallery past its top and lets go, its edge still lit, and
+/// opens its dropdown. The glow and the popup are roots of their own.
+fn light_the_edge_and_open_the_dropdown(app: &mut App) {
+    let dropdown = one::<Dropdown>(app);
+    let scroll = one::<Scroll>(app);
+    let area = rect(app, scroll);
+    let mut finger = Vec2::new(area.center().x, area.min.y + 40.0);
+    touch(app, TouchPhase::Started, finger);
+    app.update();
+    for _ in 0..4 {
+        finger.y += 30.0;
+        touch(app, TouchPhase::Moved, finger);
+        app.update();
+    }
+    touch(app, TouchPhase::Ended, finger);
+    app.update();
+    app.world_mut().get_mut::<Dropdown>(dropdown).unwrap().open = true;
+    frames(app, 2);
+    assert_eq!(roots(app), 3, "the screen, the glow and the popup");
+}
+
+/// A screen despawned takes everything it spawned with it, its images and
+/// faces included, so showing it again and again costs no more than once.
+/// Only the screen itself is despawned, as a game would: what it drew over
+/// itself, outside its own tree, has to go by itself.
+///
+/// What the first showing leaves is the baseline: Bevy keeps the glyphs it
+/// has drawn, and the systems it has run by name, for the next time.
+#[test]
+fn a_despawned_screen_leaves_nothing_behind() {
+    fn check(
+        name: &str,
+        mut app: App,
+        scene: impl Fn() -> Box<dyn Scene>,
+        use_it: impl Fn(&mut App),
+    ) {
+        let mut show_and_despawn = || {
+            let screen = app.world_mut().commands().spawn_scene(scene()).id();
+            frames(&mut app, IN_PLACE);
+            use_it(&mut app);
+            let shown = components(&app);
+            app.world_mut().despawn(screen);
+            frames(&mut app, IN_PLACE);
+            assert_eq!(roots(&mut app), 0, "{name} left something on screen");
+            let images = app.world().resource::<Assets<Image>>().len();
+            let faces = app.world().resource::<Assets<Font>>().len();
+            (shown, (components(&app), images, faces))
+        };
+        let (shown, left) = show_and_despawn();
+        assert!(shown.0 > left.0.0, "{name} was there");
+        for _ in 0..3 {
+            assert_eq!(show_and_despawn(), (shown, left), "{name}");
+        }
+    }
+    let neon_party = || -> Box<dyn Scene> { Box::new(screens::neon::tea_party()) };
+    let pastel_party = || -> Box<dyn Scene> { Box::new(screens::pastel::tea_party()) };
+    let gallery = || -> Box<dyn Scene> { Box::new(screens::neon::gallery()) };
+    check("neon", neon(900), neon_party, |_| {});
+    check("pastel", pastel(900), pastel_party, |_| {});
+    check("gallery", neon(900), gallery, |_| {});
+    // Too short for the gallery, so it scrolls and has edges to pull.
+    check(
+        "gallery in use",
+        neon(500),
+        gallery,
+        light_the_edge_and_open_the_dropdown,
+    );
+}
