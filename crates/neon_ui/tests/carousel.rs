@@ -179,6 +179,17 @@ fn takes_input(app: &mut App, carousel: Entity, index: usize) -> bool {
     tabbed && shield == Visibility::Hidden
 }
 
+/// How many shields page `index` of `carousel` has.
+fn shields(app: &mut App, carousel: Entity, index: usize) -> usize {
+    let page = page_entity(app, carousel, index);
+    let world = app.world_mut();
+    world
+        .query_filtered::<&ChildOf, With<CarouselShield>>()
+        .iter(world)
+        .filter(|parent| parent.parent() == page)
+        .count()
+}
+
 fn focused(app: &App) -> Option<Entity> {
     app.world().resource::<InputFocus>().get()
 }
@@ -737,7 +748,10 @@ fn a_finger_left_on_a_carousel_carries_the_pan_on() {
 /// with no holder to let go, so the copy's page with the keys has none
 /// (ruled out by its button's tab index); and the copy's turn reaching
 /// the carousel it was copied from (ruled out by its page 0 on the keys
-/// and page 1 off them after).
+/// and page 1 off them after); and a copied page given a shield besides
+/// the one copied with it, as the carousel places the page before its
+/// children are copied (ruled out by one shield on each page), of which
+/// only one is kept up.
 #[test]
 fn a_carousel_copied_whole_is_a_carousel_as_spawned() {
     let mut app = app();
@@ -751,6 +765,9 @@ fn a_carousel_copied_whole_is_a_carousel_as_spawned() {
     lay_out(&mut app, copy, WIDTH);
     app.update();
     for index in 0..3 {
+        for of in [copy, carousel] {
+            assert_eq!(shields(&mut app, of, index), 1, "page {index} of {of}");
+        }
         let on = index == 0;
         assert_eq!(takes_input(&mut app, copy, index), on, "copy, page {index}");
         assert_eq!(takes_input(&mut app, carousel, index), on, "page {index}");
