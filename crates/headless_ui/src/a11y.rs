@@ -17,9 +17,9 @@
 //! the mark, a fade over the node, a carousel page off the keys, holds it
 //! set, and the node is met only once none does.
 
-use crate::hold::{self, Gone, Holder, Holders, Holds, Record};
+use crate::hold::{self, Gone, Kind, Record, Thing};
 use crate::schedule::UiPhase;
-use bevy::{a11y::AccessibilityNode, ecs::component::ComponentId, prelude::*};
+use bevy::{a11y::AccessibilityNode, prelude::*};
 
 /// A node screen readers skip while it is marked: one that only
 /// decorates, a printed pattern or an ornament, or one the game keeps
@@ -50,24 +50,22 @@ use bevy::{a11y::AccessibilityNode, ecs::component::ComponentId, prelude::*};
 /// node Bevy gives no node.
 ///
 /// It needs [`HeadlessUiPlugin`](crate::HeadlessUiPlugin) (or
-/// [`AnimPlugin`](crate::anim::AnimPlugin)), which sees the writes to
-/// what it hides: marked in an app with neither, it panics.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+/// [`AnimPlugin`](crate::anim::AnimPlugin)), added before a node is
+/// marked, which sees the writes to what it hides: marked in an app with
+/// neither, it panics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default, PartialEq)]
-#[component(immutable, on_add = hold::seized::<Self>, on_remove = hold::released::<Self>)]
 pub struct HiddenFromScreenReaders;
 
-impl Holder for HiddenFromScreenReaders {
-    type Holds = HiddenFlag;
-}
+hold::holder!(HiddenFromScreenReaders, HiddenFlag, immutable);
 
 /// The screen readers' hidden flag of a node's `AccessibilityNode`, held
 /// set: the one field held, not a whole component. Its holders share one
 /// record of it on a node, and take it over and let it go, as a whole
 /// component's do ([`hold::Record`]): the first holder hides the node; the
 /// last to let go shows it again, unless it would be hidden without them.
-/// What is its own is its record, a flag, and how others' writes to it
-/// are seen.
+/// What is its own is what the record keeps, a flag, and how others'
+/// writes to it are seen.
 ///
 /// The node is held whether or not it has an accessibility node: one put
 /// on it while held, by the game or by Bevy, is hidden as it is put
@@ -77,29 +75,32 @@ impl Holder for HiddenFromScreenReaders {
 /// builds the accessibility tree was shown by someone else, recorded and
 /// hidden again. One hidden by someone else in place looks as held, so
 /// is put back as recorded before.
-pub(crate) enum HiddenFlag {}
-
-/// A node's hidden flag held: the node's one record of it, shared by
-/// every holder that holds it there.
-#[derive(Component, Debug)]
-struct HeldHidden {
+#[derive(Debug, Default)]
+pub(crate) struct HiddenFlag {
     /// Whether the node would be hidden if no holder held it: as the
     /// latest write by anyone else left it, or, with none, as it was.
     without: bool,
-    /// The holders that hold it.
-    holders: Holders,
 }
 
-impl Record for HeldHidden {
-    fn holders(&mut self) -> &mut Holders {
-        &mut self.holders
+impl Thing for HiddenFlag {
+    type Kind = Self;
+}
+
+/// A node's hidden flag held: the node's one record of it, shared by
+/// every holder that holds it there.
+type HeldHidden = Record<HiddenFlag>;
+
+impl Kind for HiddenFlag {
+    fn watch(app: &mut App) {
+        app.add_observer(hide_new_node)
+            .add_systems(PostUpdate, hide_again.in_set(UiPhase::AfterLayout));
     }
 
-    fn record(node: &EntityWorldMut, holders: Holders) -> Self {
+    fn record(node: &EntityWorldMut) -> Self {
         let without = node
             .get::<AccessibilityNode>()
             .is_some_and(|a11y| a11y.is_hidden());
-        HeldHidden { without, holders }
+        HiddenFlag { without }
     }
 
     /// A write in place, which runs no one's code.
@@ -107,6 +108,13 @@ impl Record for HeldHidden {
         if let Some(mut a11y) = node.get_mut::<AccessibilityNode>() {
             hide(&mut a11y);
         }
+        Ok(())
+    }
+
+    /// What was written meanwhile, in place or by a new accessibility
+    /// node, is a change, which [`hide_again`] sees before Bevy builds
+    /// the tree next: nothing to do here.
+    fn hold_again(_node: &mut EntityWorldMut) -> Result<(), Gone> {
         Ok(())
     }
 
@@ -119,31 +127,6 @@ impl Record for HeldHidden {
             a11y.clear_hidden();
         }
         Ok(())
-    }
-}
-
-impl Holds for HiddenFlag {
-    fn register(app: &mut App) {
-        if !hold::first_registration::<HiddenFlag>(app) {
-            return;
-        }
-        app.add_observer(hide_new_node)
-            .add_systems(PostUpdate, hide_again.in_set(UiPhase::AfterLayout));
-    }
-
-    fn seize(node: &mut EntityWorldMut, holder: ComponentId) -> Result<(), Gone> {
-        // A public mark holds it, so a game without the kit's plugin
-        // can: say so in every build, not hide what it sees half.
-        assert!(
-            hold::registered::<HiddenFlag>(node.world()),
-            "a node is hidden from screen readers without the kit: \
-             `HiddenFromScreenReaders` needs `HeadlessUiPlugin`"
-        );
-        hold::seize_record::<HeldHidden>(node, holder)
-    }
-
-    fn release(node: &mut EntityWorldMut, holder: ComponentId) -> Result<(), Gone> {
-        hold::release_record::<HeldHidden>(node, holder)
     }
 }
 
@@ -164,7 +147,9 @@ fn hide_new_node(
     insert: On<Insert<AccessibilityNode>>,
     mut nodes: Query<(&mut HeldHidden, &mut AccessibilityNode)>,
 ) {
-    if let Ok((mut held, mut a11y)) = nodes.get_mut(insert.entity) {
+    if let Ok((mut record, mut a11y)) = nodes.get_mut(insert.entity)
+        && let Some(held) = record.held_mut()
+    {
         held.without = hide(&mut a11y);
     }
 }
@@ -176,8 +161,10 @@ fn hide_new_node(
 fn hide_again(
     mut written: Query<(&mut HeldHidden, &mut AccessibilityNode), Changed<AccessibilityNode>>,
 ) {
-    for (mut held, mut a11y) in &mut written {
-        if !a11y.is_hidden() {
+    for (mut record, mut a11y) in &mut written {
+        if !a11y.is_hidden()
+            && let Some(held) = record.held_mut()
+        {
             held.without = false;
             a11y.set_hidden();
         }
@@ -285,9 +272,7 @@ mod tests {
         for seize in ORDERS {
             for release in ORDERS {
                 let mut app = App::new();
-                hold::register::<H0>(&mut app);
-                hold::register::<H1>(&mut app);
-                hold::register::<H2>(&mut app);
+                hold::watch::<H0>(&mut app);
                 let world = app.world_mut();
                 let shown = world.spawn(button()).id();
                 let mut node = button();
@@ -449,6 +434,59 @@ mod tests {
         assert!(!hidden(&app, open), "shown before it was marked");
     }
 
+    /// A node the game marks again from its observer of the mark taken
+    /// off stays hidden, marked; one beside it, whose mark is taken off
+    /// alike and left off, is shown.
+    ///
+    /// Wrong answer: a mark counted out of the node's record only at a
+    /// command after it is gone, after the game's mark put back has found
+    /// itself counted already, so that the node is shown though marked.
+    /// Ruled out by: the node hidden after, and the one beside shown.
+    #[test]
+    fn a_mark_put_back_as_it_is_taken_off_keeps_the_node_hidden() {
+        #[derive(Resource)]
+        struct Once;
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        let world = app.world_mut();
+        let marked = world
+            .spawn((Node::default(), bevy::ui_widgets::Button))
+            .id();
+        let beside = world
+            .spawn((Node::default(), bevy::ui_widgets::Button))
+            .id();
+        world.add_observer(
+            move |e: On<Remove<HiddenFromScreenReaders>>, o: Option<Res<Once>>, mut c: Commands| {
+                if e.entity == marked && o.is_some() {
+                    c.remove_resource::<Once>();
+                    c.entity(marked).insert(HiddenFromScreenReaders);
+                }
+            },
+        );
+        app.update();
+        for entity in [marked, beside] {
+            app.world_mut()
+                .entity_mut(entity)
+                .insert(HiddenFromScreenReaders);
+        }
+        app.update();
+        assert!(hidden(&app, marked) && hidden(&app, beside), "marked");
+        app.world_mut().insert_resource(Once);
+        for entity in [marked, beside] {
+            app.world_mut()
+                .entity_mut(entity)
+                .remove::<HiddenFromScreenReaders>();
+        }
+        app.update();
+        assert!(
+            app.world()
+                .entity(marked)
+                .contains::<HiddenFromScreenReaders>(),
+            "marked again"
+        );
+        assert!(hidden(&app, marked), "hidden while marked");
+        assert!(!hidden(&app, beside), "beside: shown once unmarked");
+    }
+
     /// Marked in an app without the kit, a node panics, naming the
     /// plugin the mark needs, in every build: it can't hide what it
     /// doesn't see.
@@ -514,7 +552,7 @@ mod tests {
             seen.0.extend(&nodes);
         }
         let mut app = App::new();
-        hold::register::<H0>(&mut app);
+        hold::watch::<H0>(&mut app);
         app.init_resource::<Written>().add_systems(Update, written);
         let shown = app.world_mut().spawn(button()).id();
         let mut node = button();
@@ -527,5 +565,83 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Written>().0, [shown]);
         assert!(hidden(&app, shut) && hidden(&app, shown));
+    }
+
+    /// A node already hidden that a game shows in place from its observer
+    /// of a holder landing is shown once the holder lets go: the game's
+    /// write is the latest. One beside it, hidden alike and not written,
+    /// stays hidden.
+    ///
+    /// Wrong answer: a node recorded as its holder lands, before the
+    /// game's observer of the landing runs, so that its write is lost.
+    /// Ruled out by: the node shown after, and the one beside hidden.
+    #[test]
+    fn shown_in_place_as_the_holder_lands_is_shown_after() {
+        let mut app = App::new();
+        hold::watch::<H0>(&mut app);
+        let world = app.world_mut();
+        let mut shut = button();
+        shut.set_hidden();
+        let node = world.spawn(shut.clone()).id();
+        let beside = world.spawn(shut).id();
+        world.add_observer(
+            move |e: On<Insert<H0>>, mut nodes: Query<&mut AccessibilityNode>| {
+                if e.entity == node {
+                    nodes.get_mut(node).unwrap().clear_hidden();
+                }
+            },
+        );
+        world.flush();
+        for entity in [node, beside] {
+            holding(&mut app, entity, 0, true);
+        }
+        app.update();
+        assert!(hidden(&app, node) && hidden(&app, beside), "held");
+        for entity in [node, beside] {
+            holding(&mut app, entity, 0, false);
+        }
+        assert!(!hidden(&app, node), "shown by the game");
+        assert!(hidden(&app, beside), "beside: hidden before");
+    }
+
+    /// A mark a game takes off with the components it requires
+    /// (`remove_with_requires`), which takes the record its holders share
+    /// with it, lets go: a node marked alone is shown; one a holder of the
+    /// kit's holds too stays hidden until that one lets go too.
+    ///
+    /// Wrong answer: a record taken off with the mark's requirements, gone
+    /// for good, so that the node is hidden for good. Ruled out by: both
+    /// nodes shown, the second only once its other holder lets go.
+    #[test]
+    fn a_mark_taken_off_with_its_requirements_lets_go() {
+        let mut app = layout_app(400, 800, HeadlessUiPlugin);
+        hold::watch::<H0>(&mut app);
+        let world = app.world_mut();
+        let alone = world
+            .spawn((Node::default(), bevy::ui_widgets::Button))
+            .id();
+        let shared = world
+            .spawn((Node::default(), bevy::ui_widgets::Button))
+            .id();
+        app.update();
+        for entity in [alone, shared] {
+            app.world_mut()
+                .entity_mut(entity)
+                .insert(HiddenFromScreenReaders);
+        }
+        holding(&mut app, shared, 0, true);
+        app.update();
+        assert!(hidden(&app, alone) && hidden(&app, shared), "marked");
+        for entity in [alone, shared] {
+            app.world_mut()
+                .entity_mut(entity)
+                .remove_with_requires::<HiddenFromScreenReaders>();
+        }
+        app.update();
+        assert!(!hidden(&app, alone), "alone: shown");
+        assert!(hidden(&app, shared), "shared: held on");
+        holding(&mut app, shared, 0, false);
+        app.update();
+        assert!(!hidden(&app, shared), "shared: shown once let go");
     }
 }

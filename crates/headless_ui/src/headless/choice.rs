@@ -8,7 +8,7 @@ use bevy::{
 };
 
 use super::PartsMoved;
-use crate::hold::{self, Holder};
+use crate::hold::{self};
 
 /// Which of its options a choice has chosen. Put it with a `RadioGroup`
 /// whose children are `RadioButton`s marked [`ChoiceOption`]s: the chosen
@@ -77,13 +77,10 @@ pub(super) fn choose(
 }
 
 /// An option of a locked choice: held locked.
-#[derive(Component, Debug, Default)]
-#[component(on_remove = hold::released::<Self>)]
+#[derive(Debug, Default)]
 pub(crate) struct OfALockedChoice;
 
-impl Holder for OfALockedChoice {
-    type Holds = InteractionDisabled;
-}
+hold::holder!(OfALockedChoice, InteractionDisabled);
 
 /// Checks the chosen option of every new or changed choice.
 pub(super) fn check_choices(

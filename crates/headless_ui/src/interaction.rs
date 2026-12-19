@@ -31,7 +31,7 @@ use bevy::{
 
 use crate::{
     focus::FocusIndicator,
-    hold::{self, Held, HeldAs, Holdable, Holder},
+    hold::{self, Held, HeldAs, Holdable},
     scroll::HeldByScroll,
 };
 
@@ -225,13 +225,10 @@ fn looks_disabled(
 
 /// An interactive widget that looks disabled: its cursor is held at "not
 /// allowed".
-#[derive(Component, Debug, Default)]
-#[component(on_remove = hold::released::<Self>)]
+#[derive(Debug, Default)]
 pub(crate) struct LooksDisabled;
 
-impl Holder for LooksDisabled {
-    type Holds = EntityCursor;
-}
+hold::holder!(LooksDisabled, EntityCursor);
 
 /// The cursor on a widget: "not allowed" while it looks disabled.
 impl Holdable for EntityCursor {

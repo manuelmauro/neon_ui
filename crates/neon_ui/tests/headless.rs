@@ -1096,6 +1096,48 @@ fn a_dropdown_no_longer_one_lets_go_of_its_lock() {
     assert!(!lock_and_unlock(&mut app, dropdown));
 }
 
+/// A dropdown that the game stops being one from its observer of the lock
+/// put on it, as it is locked, lets go of the lock, and the game's lock
+/// and unlock are its own after; one beside it, locked alike and left a
+/// dropdown, is locked.
+///
+/// Wrong answers: a lock's record that counts the dropdown's hold before
+/// the hold is on it, so that the dropdown, let go of as it stops being
+/// one, has nothing to let go of, and the hold put on after locks it for
+/// good (ruled out by the node unlocked); and a hold put on first and
+/// counted after, whose let go leaves the lock held by a record with no
+/// holder (ruled out by the game's unlock sticking).
+#[test]
+fn a_dropdown_no_longer_one_as_it_is_locked_lets_go_of_its_lock() {
+    #[derive(Resource)]
+    struct Once;
+    let mut app = app();
+    let (dropdown, _) = dropdown(&mut app, 0, 2);
+    let beside = app.world_mut().spawn(Dropdown::default()).id();
+    app.world_mut().add_observer(
+        move |e: On<Insert<InteractionDisabled>>, o: Option<Res<Once>>, mut c: Commands| {
+            if e.entity == dropdown && o.is_some() {
+                c.remove_resource::<Once>();
+                c.entity(dropdown).remove::<Dropdown>();
+            }
+        },
+    );
+    app.update();
+    app.world_mut().insert_resource(Once);
+    for node in [dropdown, beside] {
+        app.world_mut().get_mut::<Dropdown>(node).unwrap().disabled = true;
+    }
+    app.update();
+    app.update();
+    assert!(
+        app.world().get::<Dropdown>(dropdown).is_none(),
+        "no longer one"
+    );
+    assert!(!is_locked(&app, dropdown), "let go of");
+    assert!(!lock_and_unlock(&mut app, dropdown), "the game's unlock");
+    assert!(is_locked(&app, beside), "beside: locked");
+}
+
 /// The parts follow what is around them, not only themselves: a row of
 /// keys or steps moved out from under its stepper or pager lets go, as do
 /// the keys, steps and options of a stepper, pager or choice that stops
