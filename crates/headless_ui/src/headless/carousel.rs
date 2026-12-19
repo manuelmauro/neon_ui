@@ -2,7 +2,7 @@
 
 use crate::schedule::UiPhase;
 use bevy::{
-    ecs::relationship::Relationship,
+    ecs::{relationship::Relationship, system::SystemParam},
     input_focus::{FocusCause, InputFocus},
     picking::Pickable,
     prelude::*,
@@ -334,12 +334,14 @@ pub struct CarouselFocus;
 
 /// Over a page of a [`Carousel`]: takes the page's taps while it slides
 /// in or out, not committed, and lets drags go on to the swipe. The
-/// carousel spawns one in each page, as its child, on the pointer (with a
+/// carousel gives each page one, as its child, on the pointer (with a
 /// [`Pickable`], so it takes taps where picking needs one), and hides it
 /// over the committed page, which lets the taps through. It never writes
 /// the shield's `Pickable` again, so that a
 /// [`FadeOut`](crate::anim::FadeOut) around the carousel holds it off the
-/// pointer with nothing to fight.
+/// pointer with nothing to fight. A page is given its shield in
+/// [`UiPhase::Structure`], before it is laid out or picked, so that a
+/// page copied whole keeps the one copied with it.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct CarouselShield;
@@ -458,11 +460,13 @@ fn place_orphaned_page(
 }
 
 /// Places the pages once the command queue reaches this, `page` with them.
+/// A page without a shield is given one in `Structure`, not here (see
+/// [`Shields`]).
 fn place_now(page: Entity, commands: &mut Commands) {
     commands.queue(move |world: &mut World| {
         // Gone already, or not yet in a carousel: placed with the others.
         if world.get_entity(page).is_ok() {
-            world.run_system_cached(place_pages).ok();
+            world.run_system_cached(place_pages_now).ok();
         }
     });
 }
@@ -810,16 +814,58 @@ type Pages<'w, 's> = Query<
     ),
 >;
 
+/// Whether placing the pages gives a page that has no shield one.
+///
+/// Only `Structure` does. A page copied whole (Bevy's linked cloning) is
+/// copied before its children, and placed at once as it lands: given a
+/// shield then, it would have two once its own was copied after it. By
+/// `Structure` every copy made earlier in the frame is whole, and its
+/// shield is among its children; and since `Structure` runs before
+/// layout and Bevy's UI stack, a page has its shield before it is laid
+/// out or picked, and so before any pointer can reach it. A page spawned
+/// in `PostUpdate` after `Structure`, against the phases' rule that a
+/// game spawns a kit's widgets and their parts there before `Structure`,
+/// can take one frame's taps unshielded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shields {
+    Made,
+    Left,
+}
+
+/// What placing the pages reads and writes.
+#[derive(SystemParam)]
+struct Placing<'w, 's> {
+    carousels: Query<'w, 's, (&'static Carousel, &'static Pager)>,
+    pages: Pages<'w, 's>,
+    shields: Query<'w, 's, &'static mut Visibility, (With<CarouselShield>, Without<CarouselPage>)>,
+    commands: Commands<'w, 's>,
+}
+
+/// Places the pages, and gives each page without a shield one: in
+/// `Structure`.
+fn place_pages(mut placing: Placing) {
+    place(&mut placing, Shields::Made);
+}
+
+/// Places the pages as a page comes or goes ([`place_now`]), leaving a
+/// page without a shield to `Structure` ([`Shields`]).
+fn place_pages_now(mut placing: Placing) {
+    place(&mut placing, Shields::Left);
+}
+
 /// Places each page as far off as the pan is from it, hides it once off
-/// the carousel, shields all but the committed page from taps, and parks
-/// all but the page with the keys, off them.
-fn place_pages(
-    carousels: Query<(&Carousel, &Pager)>,
-    mut pages: Pages,
-    mut shields: Query<&mut Visibility, (With<CarouselShield>, Without<CarouselPage>)>,
-    mut commands: Commands,
-) {
-    for (entity, page, parent, mut node, mut transform, mut visibility, parked, kids) in &mut pages
+/// the carousel, shields all but the committed page from taps (one shield
+/// a page, made as `making` says), and parks all but the page with the
+/// keys, off them.
+fn place(placing: &mut Placing, making: Shields) {
+    let Placing {
+        carousels,
+        pages,
+        shields,
+        commands,
+    } = placing;
+    for (entity, page, parent, mut node, mut transform, mut visibility, parked, kids) in
+        pages.iter_mut()
     {
         let Some(Ok((carousel, pager))) = parent.map(|parent| carousels.get(parent.parent()))
         else {
@@ -850,7 +896,7 @@ fn place_pages(
             Some(mut shield) => {
                 shield.set_if_neq(placement.shield_visibility());
             }
-            None => {
+            None if making == Shields::Made => {
                 commands.spawn((
                     CarouselShield,
                     Node {
@@ -865,6 +911,8 @@ fn place_pages(
                     ChildOf(entity),
                 ));
             }
+            // Left for `Structure` to make.
+            None => {}
         }
         if keyed == parked {
             if parked {

@@ -21,9 +21,12 @@
 //! the kits' widgets and their headless parts take it up, so it shows in
 //! that frame. One that reads what the kits did in the frame (a look, a
 //! label, a [`ContentInk`](crate::paint::ContentInk)) goes after
-//! [`UiPhase::Looks`]. One that writes what layout reads in `PostUpdate`,
-//! a widget's `Outline` among it, goes before Bevy's layout
-//! (`UiSystems::Layout`), as Bevy has it. One that colours nodes in `Last`
+//! [`UiPhase::Looks`]. One that spawns, despawns or moves a kit's widgets
+//! or their parts in `PostUpdate` (a carousel's pages, a skinned widget)
+//! goes before [`UiPhase::Structure`], where the kits take up the tree.
+//! One that writes what layout reads in `PostUpdate`, a widget's
+//! `Outline` among it, goes before Bevy's layout (`UiSystems::Layout`), as
+//! Bevy has it. One that colours nodes in `Last`
 //! goes before [`UiPhase::FinalPaint`]. A system ordered against none of them may run
 //! on either side of any phase of its schedule, from frame to frame.
 
@@ -70,7 +73,8 @@ pub enum UiPhase {
     /// against a game's own `Update` systems: one that reads the looks
     /// goes after it.
     Looks,
-    /// In `PostUpdate`, before the UI is prepared and visibility
+    /// In `PostUpdate`, before the UI is prepared and stacked
+    /// (`UiSystems::Stack`, which picking and drawing go by) and visibility
     /// propagated: the tree and layout inputs. Nodes are spawned,
     /// despawned and reparented, skins dressed, pages and popups placed
     /// (from the last layout), the text scale and the safe area applied.
@@ -142,8 +146,12 @@ impl Plugin for PhasesPlugin {
         .configure_sets(
             PostUpdate,
             (
+                // Bevy orders its UI stack, which picking and drawing go
+                // by, against none of its other sets: before it, a node
+                // spawned here is picked and drawn in this frame.
                 Structure
                     .before(UiSystems::Prepare)
+                    .before(UiSystems::Stack)
                     .before(VisibilitySystems::VisibilityPropagate),
                 FocusRings
                     .after(MenuFocusSystem)
@@ -339,6 +347,10 @@ mod tests {
             (
                 pair::<23>(&mut app, PostUpdate, BeforeLayout, AfterLayout),
                 "BeforeLayout, AfterLayout",
+            ),
+            (
+                pair::<24>(&mut app, PostUpdate, Structure, UiSystems::Stack),
+                "Structure, stack",
             ),
         ];
         app.update();
