@@ -2291,4 +2291,281 @@ mod tests {
         assert_eq!(colours(&app, node), written, "the node's writes");
         assert_eq!(colours(&app, copy), written, "the copy's, as the node's");
     }
+
+    /// A node under one fade, and another under a slower one, red, each
+    /// half dimmed, as far as its own fade left it: gives the roots and
+    /// the nodes, and the other's red.
+    fn two_fades(app: &mut App) -> ((Entity, Entity), (Entity, Entity), Color) {
+        let (root, node) = half_faded(app);
+        let red = Color::srgb(1.0, 0.0, 0.0);
+        let other_root = app.world_mut().spawn(Node::default()).id();
+        let other = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(red),
+                OuterColor(red),
+                ChildOf(other_root),
+            ))
+            .id();
+        app.update();
+        app.world_mut()
+            .entity_mut(other_root)
+            .insert(FadeOut::new(4.0, AfterFade::Stay));
+        for _ in 0..4 {
+            app.update();
+        }
+        let (left, other_left) = (alpha(app, node), alpha(app, other));
+        assert!(left < other_left && other_left < 1.0, "{left} {other_left}");
+        ((root, node), (other_root, other), red)
+    }
+
+    /// A faded node copied over a node under another fade by a clone that
+    /// leaves a colour out (a deny of the background) leaves the other
+    /// that colour, its own, which it has, red, once its fade is taken
+    /// away; and the colours the clone copied are the node's, white, and
+    /// dimmed meanwhile as the other's fade dims its own.
+    ///
+    /// Wrong answers: the colour the clone left out, as the other's fade
+    /// left it, dimmed, taken for the copy's own (ruled out by a red of
+    /// full alpha after); the copied node's own put over it (ruled out by
+    /// red, not white); and the colours the clone copied dimmed as the
+    /// copied node's fade had them, so that the other's fade dims them
+    /// from there, or takes them for the game's (ruled out by the copy's
+    /// text as dimmed as its background, and white of full alpha after).
+    #[test]
+    fn a_colour_the_clone_left_out_is_the_faded_nodes_own() {
+        let mut app = app();
+        let ((root, node), (other_root, other), red) = two_fades(&mut app);
+        bevy::ecs::entity::EntityCloner::build_opt_out(app.world_mut())
+            .deny::<(ChildOf, BackgroundColor)>()
+            .clone_entity(node, other);
+        app.world_mut().flush();
+        app.update();
+        let text = app.world().get::<TextColor>(other).unwrap().0.alpha();
+        assert_eq!(text, alpha(&app, other), "dimmed as its own");
+        for fading in [root, other_root] {
+            app.world_mut().entity_mut(fading).remove::<FadeOut>();
+        }
+        app.update();
+        let entity = app.world().entity(other);
+        assert_eq!(entity.get::<BackgroundColor>().unwrap().0, red, "its own");
+        assert_eq!(entity.get::<OuterColor>().unwrap().0, Color::WHITE);
+        assert_eq!(entity.get::<TextColor>().unwrap().0, Color::WHITE);
+    }
+
+    /// A faded node copied with Bevy's `InsertMode::Keep` over another
+    /// node leaves it the colours it has, its red, and gives it those it
+    /// lacks as the game set them on the node, white, once every fade is
+    /// taken away, whether a fade of its own holds it or none does; under
+    /// one, dimmed meanwhile as that dims its own.
+    ///
+    /// Wrong answers: the colours the clone wrote, as the copied node's
+    /// fade left them, dimmed, taken for the game's, as a write made under
+    /// a fade is (ruled out by white of full alpha after); its own taken
+    /// over by the node's (ruled out by red after); and the colours it
+    /// lacked dimmed as the copied node's fade had them, not as its own
+    /// (ruled out by its text as dimmed as its background).
+    #[test]
+    fn a_keep_clone_over_a_faded_node_gives_it_the_colours_it_lacks() {
+        for faded in [false, true] {
+            let mut app = app();
+            let ((root, node), (other_root, other), red) = two_fades(&mut app);
+            if !faded {
+                app.world_mut().entity_mut(other_root).remove::<FadeOut>();
+                app.update();
+            }
+            bevy::ecs::entity::EntityCloner::build_opt_out(app.world_mut())
+                .deny::<ChildOf>()
+                .insert_mode(bevy::ecs::bundle::InsertMode::Keep)
+                .clone_entity(node, other);
+            app.world_mut().flush();
+            app.update();
+            let text = app.world().get::<TextColor>(other).unwrap().0.alpha();
+            assert_eq!(text, alpha(&app, other), "faded {faded}: dimmed as its own");
+            for fading in [root, other_root] {
+                app.world_mut().entity_mut(fading).remove::<FadeOut>();
+            }
+            app.update();
+            let entity = app.world().entity(other);
+            let at = format!("faded {faded}");
+            assert_eq!(entity.get::<BackgroundColor>().unwrap().0, red, "{at}");
+            assert_eq!(entity.get::<OuterColor>().unwrap().0, red, "{at}");
+            assert_eq!(entity.get::<TextColor>().unwrap().0, Color::WHITE, "{at}");
+            let underline = entity.get::<UnderlineColor>().unwrap().0;
+            assert_eq!(underline, Color::WHITE, "{at}");
+        }
+    }
+
+    /// A faded node copied with `InsertMode::Keep` over a node under
+    /// another fade that has every colour it has, by a clone that copies
+    /// the stand-in of one of them all the same (as one that has not yet
+    /// caught up with a colour just put on the other would), leaves the
+    /// other its own: red of full alpha once every fade is taken away.
+    ///
+    /// Wrong answer: the stand-in's coming taken for the colour's, so that
+    /// the other's fade drops its own record of the colour, which it kept
+    /// and the clone never wrote, and takes it as dimmed for its own
+    /// (ruled out by red of full alpha after).
+    #[test]
+    fn a_keep_clone_takes_only_the_colours_it_wrote() {
+        let mut app = app();
+        let ((root, node), (other_root, other), red) = two_fades(&mut app);
+        app.world_mut().entity_mut(other).insert((
+            TextColor(red),
+            TextBackgroundColor(red),
+            StrikethroughColor(red),
+            UnderlineColor(red),
+        ));
+        app.update();
+        app.world_mut()
+            .entity_mut(other)
+            .remove::<hold::Stand<ColourTracks, BackgroundColor>>();
+        bevy::ecs::entity::EntityCloner::build_opt_out(app.world_mut())
+            .deny::<ChildOf>()
+            .insert_mode(bevy::ecs::bundle::InsertMode::Keep)
+            .clone_entity(node, other);
+        app.world_mut().flush();
+        app.update();
+        for fading in [root, other_root] {
+            app.world_mut().entity_mut(fading).remove::<FadeOut>();
+        }
+        app.update();
+        let entity = app.world().entity(other);
+        assert_eq!(entity.get::<BackgroundColor>().unwrap().0, red, "its own");
+        assert_eq!(entity.get::<TextColor>().unwrap().0, red, "its own text");
+    }
+
+    /// A node under one fade copied over a node under another dims each
+    /// colour the clone wrote as far as the other's fade has its own, as
+    /// it lands, before any frame: each side of a border, and an image's
+    /// tint, at the other's alpha.
+    ///
+    /// Wrong answers: a colour matched to the track of another component
+    /// or another side, or not matched, and left as the copied node's
+    /// fade had it (ruled out by every side, and the tint, at the other's
+    /// alpha).
+    #[test]
+    fn a_copy_dims_each_colour_it_wrote_as_the_fade_it_lands_under() {
+        let mut app = app();
+        let ((_, node), (_, other), _) = two_fades(&mut app);
+        let border = BorderColor {
+            top: RED,
+            right: GREEN,
+            bottom: BLUE,
+            left: GOLD,
+        };
+        let image = ImageNode {
+            color: RED,
+            ..default()
+        };
+        app.world_mut().entity_mut(node).insert((border, image));
+        app.update();
+        let other_left = alpha(&app, other);
+        bevy::ecs::entity::EntityCloner::build_opt_out(app.world_mut())
+            .deny::<ChildOf>()
+            .clone_entity(node, other);
+        let entity = app.world().entity(other);
+        let border = entity.get::<BorderColor>().unwrap();
+        let tint = entity.get::<ImageNode>().unwrap().color;
+        for (at, colour, base) in [
+            ("top", border.top, RED),
+            ("right", border.right, GREEN),
+            ("bottom", border.bottom, BLUE),
+            ("left", border.left, GOLD),
+            ("tint", tint, RED),
+        ] {
+            let want = base.alpha() * other_left;
+            assert!(
+                (colour.alpha() - want).abs() < 1e-5,
+                "{at}: {} for {want}",
+                colour.alpha()
+            );
+        }
+    }
+
+    /// A faded node whose record a move took, its colours denied alone
+    /// (`without_required_by_components`), which leaves them and takes
+    /// their stand-ins, is held again by its fade, the stand-ins back: so a clone
+    /// of it with `InsertMode::Keep` onto a faded node with no background
+    /// gives that one the node's white, of full alpha once the fades go.
+    ///
+    /// Wrong answer: the stand-in left off the node held again, so that
+    /// the background the clone writes, dimmed, is taken for the other's
+    /// own (ruled out by full alpha after).
+    #[test]
+    fn a_faded_node_whose_record_a_move_took_is_copied_as_the_game_had_it() {
+        let mut app = app();
+        let ((root, node), (other_root, other), _) = two_fades(&mut app);
+        let away = app.world_mut().spawn_empty().id();
+        bevy::ecs::entity::EntityCloner::build_opt_out(app.world_mut())
+            .without_required_by_components(|builder| {
+                builder.deny::<(
+                    BackgroundColor,
+                    BorderColor,
+                    OuterColor,
+                    TextColor,
+                    TextBackgroundColor,
+                    StrikethroughColor,
+                    UnderlineColor,
+                )>();
+            })
+            .deny::<ChildOf>()
+            .move_components(true)
+            .clone_entity(node, away);
+        app.world_mut().flush();
+        app.update();
+        app.world_mut()
+            .entity_mut(other)
+            .remove::<BackgroundColor>();
+        app.update();
+        bevy::ecs::entity::EntityCloner::build_opt_out(app.world_mut())
+            .deny::<ChildOf>()
+            .insert_mode(bevy::ecs::bundle::InsertMode::Keep)
+            .clone_entity(node, other);
+        app.world_mut().flush();
+        app.update();
+        for fading in [root, other_root] {
+            app.world_mut().entity_mut(fading).remove::<FadeOut>();
+        }
+        app.update();
+        assert_eq!(alpha(&app, other), 1.0, "the node's white");
+    }
+
+    /// A faded node that the game takes its background off loses the
+    /// background's stand-in with it, so a node under another fade copied
+    /// over it with `InsertMode::Keep`, its other colours left out, gives
+    /// it the copied node's white, of full alpha once the fades go.
+    ///
+    /// Wrong answer: the stand-in left behind, which Keep then keeps as
+    /// the node's own, so that the clone tells the kit nothing and the
+    /// background it writes, dimmed, is taken for the node's (ruled out by
+    /// full alpha after).
+    #[test]
+    fn a_faded_node_that_loses_a_colour_loses_its_stand_in() {
+        let mut app = app();
+        let ((root, node), (other_root, other), _) = two_fades(&mut app);
+        app.world_mut()
+            .entity_mut(other)
+            .remove::<BackgroundColor>();
+        app.update();
+        bevy::ecs::entity::EntityCloner::build_opt_out(app.world_mut())
+            .deny::<(
+                ChildOf,
+                OuterColor,
+                TextColor,
+                TextBackgroundColor,
+                StrikethroughColor,
+                UnderlineColor,
+            )>()
+            .insert_mode(bevy::ecs::bundle::InsertMode::Keep)
+            .clone_entity(node, other);
+        app.world_mut().flush();
+        app.update();
+        for fading in [root, other_root] {
+            app.world_mut().entity_mut(fading).remove::<FadeOut>();
+        }
+        app.update();
+        assert_eq!(alpha(&app, other), 1.0, "the node's white");
+    }
 }

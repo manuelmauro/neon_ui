@@ -8,15 +8,41 @@ use bevy::{
         change_detection::Tick,
         component::Mutable,
         query::{QueryData, QueryState},
+        world::DeferredWorld,
     },
     prelude::*,
     text::{StrikethroughColor, TextCursorStyle, UnderlineColor},
 };
 
 use crate::{
-    hold::{Gone, Held, Kind, Record, Thing},
+    hold::{Copied, Gone, Held, Kind, Record, Stand, Thing},
     redraw::{ImageRedraw, ImageRedrawItem},
 };
+
+/// Hands `$apply`, a macro, every component whose colours Bevy's UI draws,
+/// in the order [`Painted`] goes over them, which numbers them
+/// ([`Colours::NUMBER`]): the one list of them a fade's upkeep goes by.
+macro_rules! each_colour {
+    ($apply:ident) => {
+        $apply!(
+            BackgroundColor,
+            OuterColor,
+            BorderColor,
+            Outline,
+            BackgroundGradient,
+            BorderGradient,
+            BoxShadow,
+            ImageNode,
+            TextColor,
+            TextShadow,
+            TextBackgroundColor,
+            StrikethroughColor,
+            UnderlineColor,
+            TextCursorStyle,
+            InlineImage
+        )
+    };
+}
 
 /// Each colour a node under a fade draws, as it would be without the fade,
 /// and how much of its alpha the fades left it when they last painted it:
@@ -121,6 +147,12 @@ impl Thing for ColourTracks {
 impl Kind for ColourTracks {
     fn watch(app: &mut App) {
         app.init_resource::<Painting>();
+        macro_rules! watch {
+            ($($colours:ty),*) => {$(
+                Stand::<Self, $colours>::watch(app);
+            )*};
+        }
+        each_colour!(watch);
     }
 
     /// No colour yet: the fade lists them as it first paints the node.
@@ -133,8 +165,10 @@ impl Kind for ColourTracks {
         }
     }
 
-    fn hold(_node: &mut EntityWorldMut) -> Result<(), Gone> {
-        Ok(())
+    /// The fade paints the node: only the stand-ins of its colours go on
+    /// ([`Kind::stand`]).
+    fn hold(node: &mut EntityWorldMut) -> Result<(), Gone> {
+        Self::stand(node)
     }
 
     /// Puts the colours back as the last fade lets go, as
@@ -142,6 +176,7 @@ impl Kind for ColourTracks {
     /// the ring's write made since, and takes the colours put back for
     /// the kit's own.
     fn put_back(self, node: &mut EntityWorldMut) -> Result<(), Gone> {
+        Self::stand(node)?;
         let entity = node.id();
         node.world_scope(|world| {
             let now = world.change_tick();
@@ -169,7 +204,28 @@ impl Kind for ColourTracks {
         Ok(())
     }
 
-    fn hold_again(_node: &mut EntityWorldMut) -> Result<(), Gone> {
+    /// Only the stand-ins of its colours, which a move takes with the
+    /// record, are put back.
+    fn hold_again(node: &mut EntityWorldMut) -> Result<(), Gone> {
+        Self::stand(node)
+    }
+
+    /// Each colour component of a node a fade holds has a stand-in: a
+    /// clone that keeps what the node it lands on has (Bevy's
+    /// `InsertMode::Keep`) writes no record over a faded node's, and
+    /// writes, of each colour component the node lacks, the copied node's
+    /// as that node's fade dimmed it. The stand-in, which the node lacks
+    /// too, comes with it, so that the copy lands over that record
+    /// ([`land_over`](crate::hold::land_over)): what the clone wrote is dimmed as
+    /// the node's own fade dims, as if a record had landed.
+    fn stand(node: &mut EntityWorldMut) -> Result<(), Gone> {
+        let held = node.get::<Record<Self>>().is_some_and(Record::holding);
+        macro_rules! put {
+            ($($colours:ty),*) => {$(
+                Stand::<Self, $colours>::beside(node, held)?;
+            )*};
+        }
+        each_colour!(put);
         Ok(())
     }
 
@@ -206,13 +262,96 @@ impl Kind for ColourTracks {
         }
     }
 
-    /// The clone wrote the copy's colours as the fade left the node's, at
-    /// `landed`: as the fade's own. A component it left out, the node's
-    /// own, is told by its value.
-    fn came_with(copy: &mut Self, _world: &World, _node: Entity, landed: Tick) -> bool {
-        copy.ours = landed;
-        true
+    /// The colours of the copy are those the clone wrote, at `landed`, as
+    /// the fade left the copied node's, and the node's own where it wrote
+    /// none, as the node's fade left them: each is tracked as the fade
+    /// that left it says it would be without it. On a node a fade holds,
+    /// the colours the clone wrote are dimmed as far as the node's own
+    /// are, so that the node's fade goes on from there for them all
+    /// ([`ColourTracks::merge`]). Only a colour of a component the clone
+    /// wrote, at its tick, is the copy's.
+    fn landing(copy: &mut Copied<Self>, world: &mut DeferredWorld, node: Entity) {
+        copy.of = ColourTracks::merge(copy, world, node);
     }
+
+    fn copied(copy: Copied<Self>, _world: &World, _node: Entity) -> Option<Self> {
+        Some(copy.of)
+    }
+}
+
+impl ColourTracks {
+    /// What the record of `node`, a copy landing there, keeps of its
+    /// colours ([`Kind::landing`]): the colours of the components the
+    /// clone wrote, at the copy's tick, as the copied node's record keeps
+    /// them, and of the rest as the node's own does, all at the node's
+    /// fade's alpha if a fade held the node, or else the copied node's.
+    /// The colours the clone wrote are dimmed there, past change detection:
+    /// the clone marked them as written already.
+    fn merge(copy: &Copied<Self>, world: &mut DeferredWorld, node: Entity) -> Self {
+        let left = if copy.held {
+            copy.before.left
+        } else {
+            copy.of.left
+        };
+        let mut wrote = 0u32;
+        let recolour = |component: u8, slot: u32, colour: &mut Color| {
+            let was = copy.of.left;
+            // A colour other than the copied node's fade left it was
+            // written on the copy as it landed: the copy's own.
+            if let Some(track) = copy
+                .of
+                .tracks
+                .iter()
+                .find(|t| (t.component, t.slot) == (component, slot))
+                && dim(track.base, was) == *colour
+            {
+                *colour = dim(track.base, left);
+            }
+        };
+        let landed = copy.landed;
+        let r = &mut (recolour, &mut wrote);
+        macro_rules! recolour {
+            ($($colours:ty),*) => {$(
+                recolour_written::<$colours>(world, node, landed, r);
+            )*};
+        }
+        each_colour!(recolour);
+        let written = |t: &&Track| wrote & (1 << t.component) != 0;
+        let mut tracks: Vec<Track> = copy.of.tracks.iter().filter(written).copied().collect();
+        if copy.held {
+            tracks.extend(copy.before.tracks.iter().filter(|t| !written(t)));
+            tracks.sort_by_key(|t| (t.component, t.slot));
+        }
+        ColourTracks {
+            left,
+            ours: landed,
+            tracks,
+            spare: Vec::new(),
+        }
+    }
+}
+
+/// Hands each colour of `node`'s `C` to `recolour`, with its component's
+/// number and its place, if the clone wrote it at `landed`, past change
+/// detection, and marks it in `wrote`.
+fn recolour_written<C: Colours>(
+    world: &mut DeferredWorld,
+    node: Entity,
+    landed: Tick,
+    (recolour, wrote): &mut (impl FnMut(u8, u32, &mut Color), &mut u32),
+) {
+    let Some(mut found) = world.get_mut::<C>(node) else {
+        return;
+    };
+    if found.last_changed() != landed {
+        return;
+    }
+    **wrote |= 1 << C::NUMBER;
+    let mut slot = 0;
+    found.bypass_change_detection().each(|colour| {
+        recolour(C::NUMBER, slot, colour);
+        slot += 1;
+    });
 }
 
 /// Whether `node`'s `T` was written since `ours`, at `now`.
@@ -223,13 +362,13 @@ fn changed_since<T: Component>(node: &EntityWorldMut, ours: Tick, now: Tick) -> 
 
 /// The numbers of the components [`Painted`] goes over that are a colour
 /// and nothing else ([`Shape::Colour`]), and of the outline.
-const BACKGROUND: u8 = 1;
-const OUTER: u8 = 2;
-const OUTLINE: u8 = 4;
-const TEXT: u8 = 9;
-const TEXT_BACKGROUND: u8 = 11;
-const STRIKETHROUGH: u8 = 12;
-const UNDERLINE: u8 = 13;
+const BACKGROUND: u8 = BackgroundColor::NUMBER;
+const OUTER: u8 = OuterColor::NUMBER;
+const OUTLINE: u8 = Outline::NUMBER;
+const TEXT: u8 = TextColor::NUMBER;
+const TEXT_BACKGROUND: u8 = TextBackgroundColor::NUMBER;
+const STRIKETHROUGH: u8 = StrikethroughColor::NUMBER;
+const UNDERLINE: u8 = UnderlineColor::NUMBER;
 const COLOURS: [u8; 6] = [
     BACKGROUND,
     OUTER,
@@ -267,6 +406,9 @@ fn dim(colour: Color, left: f32) -> Color {
 trait Colours: Component<Mutability = Mutable> {
     /// What a write to the component says of its colours.
     const SHAPE: Shape;
+
+    /// Its number, as [`PaintedItem::paint`] numbers it.
+    const NUMBER: u8;
 
     /// Hands each of them to `paint`, in an order that holds while the
     /// component keeps its shape.
@@ -556,20 +698,33 @@ impl PaintedItem<'_, '_> {
     /// Goes over each component, always in this order, which numbers them.
     #[inline(always)]
     fn paint(&mut self, brush: &mut Brush) {
+        /// Checks that the component just painted has the number its
+        /// [`Colours`] gives it, which a copy's colours are told by.
+        macro_rules! numbered {
+            ($colours:ty) => {
+                debug_assert_eq!(brush.component, <$colours>::NUMBER, stringify!($colours));
+            };
+        }
         brush.component(self.background.as_mut());
-        debug_assert_eq!(brush.component, BACKGROUND, "the background's number");
+        numbered!(BackgroundColor);
         brush.component(self.outer.as_mut());
-        debug_assert_eq!(brush.component, OUTER, "the outer colour's number");
+        numbered!(OuterColor);
         brush.component(self.border.as_mut());
+        numbered!(BorderColor);
         brush.component(self.outline.as_mut());
-        debug_assert_eq!(brush.component, OUTLINE, "the outline's number");
+        numbered!(Outline);
         brush.component(self.background_gradient.as_mut());
+        numbered!(BackgroundGradient);
         brush.component(self.border_gradient.as_mut());
+        numbered!(BorderGradient);
         brush.component(self.shadow.as_mut());
+        numbered!(BoxShadow);
         brush.component(self.image.as_mut());
+        numbered!(ImageNode);
         brush.component(self.text.as_mut());
-        debug_assert_eq!(brush.component, TEXT, "the text's number");
+        numbered!(TextColor);
         brush.component(self.text_shadow.as_mut());
+        numbered!(TextShadow);
         if brush.component(self.text_background.as_mut()) {
             // Bevy 0.20 draws a text again for a change to its
             // `TextColor`, but for one to its `TextBackgroundColor` only
@@ -581,18 +736,21 @@ impl PaintedItem<'_, '_> {
                 text.set_changed();
             }
         }
-        debug_assert_eq!(brush.component, TEXT_BACKGROUND, "its number");
+        numbered!(TextBackgroundColor);
         brush.component(self.strikethrough.as_mut());
-        debug_assert_eq!(brush.component, STRIKETHROUGH, "its number");
+        numbered!(StrikethroughColor);
         brush.component(self.underline.as_mut());
-        debug_assert_eq!(brush.component, UNDERLINE, "its number");
+        numbered!(UnderlineColor);
         brush.component(self.cursor.as_mut());
+        numbered!(TextCursorStyle);
         brush.component(self.inline_image.as_mut());
+        numbered!(InlineImage);
     }
 }
 
 impl Colours for BackgroundColor {
     const SHAPE: Shape = Shape::Colour;
+    const NUMBER: u8 = 1;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
@@ -601,6 +759,7 @@ impl Colours for BackgroundColor {
 
 impl Colours for OuterColor {
     const SHAPE: Shape = Shape::Colour;
+    const NUMBER: u8 = 2;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
@@ -609,6 +768,7 @@ impl Colours for OuterColor {
 
 impl Colours for BorderColor {
     const SHAPE: Shape = Shape::Fixed;
+    const NUMBER: u8 = 3;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.top);
@@ -620,6 +780,7 @@ impl Colours for BorderColor {
 
 impl Colours for Outline {
     const SHAPE: Shape = Shape::Fixed;
+    const NUMBER: u8 = 4;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
@@ -639,6 +800,7 @@ fn each_stop(gradients: &mut [Gradient], mut paint: impl FnMut(&mut Color)) {
 
 impl Colours for BackgroundGradient {
     const SHAPE: Shape = Shape::Moving;
+    const NUMBER: u8 = 5;
 
     fn each(&mut self, paint: impl FnMut(&mut Color)) {
         each_stop(&mut self.0, paint);
@@ -647,6 +809,7 @@ impl Colours for BackgroundGradient {
 
 impl Colours for BorderGradient {
     const SHAPE: Shape = Shape::Moving;
+    const NUMBER: u8 = 6;
 
     fn each(&mut self, paint: impl FnMut(&mut Color)) {
         each_stop(&mut self.0, paint);
@@ -655,6 +818,7 @@ impl Colours for BorderGradient {
 
 impl Colours for BoxShadow {
     const SHAPE: Shape = Shape::Moving;
+    const NUMBER: u8 = 7;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         for shadow in &mut self.0 {
@@ -665,6 +829,7 @@ impl Colours for BoxShadow {
 
 impl Colours for TextColor {
     const SHAPE: Shape = Shape::Colour;
+    const NUMBER: u8 = 9;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
@@ -673,6 +838,7 @@ impl Colours for TextColor {
 
 impl Colours for TextShadow {
     const SHAPE: Shape = Shape::Fixed;
+    const NUMBER: u8 = 10;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
@@ -681,6 +847,7 @@ impl Colours for TextShadow {
 
 impl Colours for TextBackgroundColor {
     const SHAPE: Shape = Shape::Colour;
+    const NUMBER: u8 = 11;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
@@ -689,6 +856,7 @@ impl Colours for TextBackgroundColor {
 
 impl Colours for StrikethroughColor {
     const SHAPE: Shape = Shape::Colour;
+    const NUMBER: u8 = 12;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
@@ -697,6 +865,7 @@ impl Colours for StrikethroughColor {
 
 impl Colours for UnderlineColor {
     const SHAPE: Shape = Shape::Colour;
+    const NUMBER: u8 = 13;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.0);
@@ -705,6 +874,7 @@ impl Colours for UnderlineColor {
 
 impl Colours for TextCursorStyle {
     const SHAPE: Shape = Shape::Fixed;
+    const NUMBER: u8 = 14;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
@@ -716,8 +886,20 @@ impl Colours for TextCursorStyle {
     }
 }
 
+/// Painted through [`ImageRedraw`], which tints an image without laying
+/// it out again: only a copy's colours are written through this.
+impl Colours for ImageNode {
+    const SHAPE: Shape = Shape::Fixed;
+    const NUMBER: u8 = 8;
+
+    fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
+        paint(&mut self.color);
+    }
+}
+
 impl Colours for InlineImage {
     const SHAPE: Shape = Shape::Fixed;
+    const NUMBER: u8 = 15;
 
     fn each(&mut self, mut paint: impl FnMut(&mut Color)) {
         paint(&mut self.color);
