@@ -373,6 +373,46 @@ fn only_the_committed_page_takes_input() {
     );
 }
 
+/// A button on a page off the keys, copied with Bevy's entity cloning,
+/// has a copy as the game gave it the button: one copied onto the page is
+/// off the keys with the button, and on them, with the tab index the game
+/// gave it, as the page is given them; one copied with no parent, on no
+/// page, is on them at once. The button itself is held as before.
+///
+/// Wrong answers: a copy of what the button has while its page is off the
+/// keys, no tab index, which no holder gives back, so that the copy is out
+/// of the tab order for good (ruled out by both copies' tab index 0, once
+/// on no page off the keys); and a copy held by the page's holder copied
+/// with it, which nothing lets go of on a node on no page (ruled out by
+/// the root copy's tab index at once).
+#[test]
+fn a_copy_of_a_button_on_a_page_off_the_keys_has_them_as_the_game_gave_them() {
+    let mut app = app();
+    let carousel = carousel(&mut app, 0, 3);
+    let parked = button(&mut app, carousel, 1);
+    assert_eq!(app.world().get::<TabIndex>(parked), None, "off the keys");
+    let world = app.world_mut();
+    let beside = world.entity_mut(parked).clone_and_spawn();
+    let alone = world
+        .entity_mut(parked)
+        .clone_and_spawn_with_opt_out(|builder| {
+            builder.deny::<ChildOf>();
+        });
+    app.update();
+    let tab = |app: &App, entity| app.world().get::<TabIndex>(entity).copied();
+    assert_eq!(
+        tab(&app, alone),
+        Some(TabIndex(0)),
+        "on no page: on the keys"
+    );
+    assert_eq!(tab(&app, beside), None, "on the page: off the keys");
+    assert_eq!(tab(&app, parked), None, "the button: off the keys");
+    turn_half_way(&mut app, carousel, 1);
+    assert_eq!(tab(&app, beside), Some(TabIndex(0)), "the copy on the page");
+    assert_eq!(tab(&app, parked), Some(TabIndex(0)), "the button");
+    assert_eq!(tab(&app, alone), Some(TabIndex(0)), "the copy on no page");
+}
+
 /// Turns `carousel` to `page` from code, and runs frames until its pan is
 /// half way there: the focus stays where it was until then.
 fn turn_half_way(app: &mut App, carousel: Entity, page: usize) {
