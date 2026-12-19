@@ -4254,19 +4254,10 @@ mod tests {
             assert!(fling_speed(&app, scroll) > 0.0, "flings");
         }
 
-        /// A list's drag isn't handed to a finger on a swipe inside it that
-        /// has the gesture: that finger is the swipe's, which carries its
-        /// drag on with it as both areas' fingers lift in one frame. The
-        /// list's fingers are seen to before the swipes', always.
-        ///
-        /// Wrong-answer: an area hands its drag to any finger left inside
-        /// it that no other area has the gesture under yet, so the list,
-        /// seen first, takes the finger the swipe was about to.
-        /// Ruled-out-by: the list's drag ended and the swipe following the
-        /// third finger, the page not turned by the first finger's lift.
-        #[test]
-        fn a_list_is_not_handed_a_finger_on_a_swipe_inside_it_with_the_gesture() {
-            let mut app = app();
+        /// A list, with a swipe with pages in it, a button on them, and a
+        /// button below them: the list, the swipe, its pager, and the two
+        /// buttons.
+        fn pages_in_a_list(app: &mut App) -> (Entity, Entity, Entity, Entity, Entity) {
             app.world_mut().commands().spawn_scene(bsn! {
                 @Scroll
                 Children [
@@ -4302,6 +4293,80 @@ mod tests {
             node.size = Vec2::new(200.0, 200.0);
             node.content_size = Vec2::new(200.0, 400.0);
             node.inverse_scale_factor = 1.0;
+            (list, area, pager, on_pages, below)
+        }
+
+        /// A game that takes a scroll's hold off a control mid-drag has its
+        /// way until every finger the drag holds the control under lifts:
+        /// a second finger landing on it doesn't hold it again. Once they
+        /// have lifted, a new drag on it holds it as any.
+        ///
+        /// Wrong-answer: each new claim on the control holds it, so the
+        /// second finger's holds it again and its release never reaches it.
+        /// Ruled-out-by: the control unheld after the second finger lands.
+        /// Wrong-answer: a control the game let go of is never held again.
+        /// Ruled-out-by: the next drag holding it.
+        #[test]
+        fn a_hold_a_game_took_off_stays_off_for_the_drag() {
+            let mut app = app();
+            let (_, a, _) = two_buttons(&mut app);
+            let (f1, f2, f3) = (finger(1), finger(2), finger(3));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2, f3]);
+            fingers.frame(&mut app, &[(f1, Down(a))]);
+            fingers.frame(&mut app, &[(f1, dy(-20.0))]);
+            assert!(held(&app, a), "held");
+            app.world_mut().entity_mut(a).remove::<HeldByScroll>();
+            app.update();
+            fingers.frame(&mut app, &[(f2, Down(a))]);
+            assert!(!held(&app, a), "the game's way");
+            fingers.frame(&mut app, &[(f1, Up), (f2, Up)]);
+            fingers.frame(&mut app, &[(f3, Down(a))]);
+            fingers.frame(&mut app, &[(f3, dy(-20.0))]);
+            assert!(held(&app, a), "a new drag holds it");
+        }
+
+        /// A game that takes the hold off a control one area claims isn't
+        /// overruled by another area claiming it: a list around a swipe
+        /// that takes a second finger's gesture holds off the controls
+        /// under every finger inside it, but not one the game let go of.
+        ///
+        /// Wrong-answer: an area holds each control it claims first, so the
+        /// list holds again the control the swipe held and the game let go.
+        /// Ruled-out-by: the button on the pages unheld once the list
+        /// scrolls, beside the button below, which the list holds.
+        #[test]
+        fn a_hold_a_game_took_off_isnt_put_back_by_another_area() {
+            let mut app = app();
+            let (_, _, _, on_pages, below) = pages_in_a_list(&mut app);
+            let (f1, f2) = (finger(1), finger(2));
+            let mut fingers = Fingers::new(&mut app, &[f1, f2]);
+            fingers.frame(&mut app, &[(f1, Down(on_pages))]);
+            fingers.frame(&mut app, &[(f1, dx(-30.0))]);
+            assert!(held(&app, on_pages), "held by the swipe");
+            app.world_mut()
+                .entity_mut(on_pages)
+                .remove::<HeldByScroll>();
+            app.update();
+            fingers.frame(&mut app, &[(f2, Down(below))]);
+            fingers.frame(&mut app, &[(f2, dy(-30.0))]);
+            assert!(held(&app, below), "held by the list");
+            assert!(!held(&app, on_pages), "the game's way");
+        }
+
+        /// A list's drag isn't handed to a finger on a swipe inside it that
+        /// has the gesture: that finger is the swipe's, which carries its
+        /// drag on with it as both areas' fingers lift in one frame. The
+        /// list's fingers are seen to before the swipes', always.
+        ///
+        /// Wrong-answer: an area hands its drag to any finger left inside
+        /// it that no other area has the gesture under yet, so the list,
+        /// seen first, takes the finger the swipe was about to.
+        /// Ruled-out-by: the list's drag ended and the swipe following the
+        /// third finger, the page not turned by the first finger's lift.
+        #[test]
+        fn a_list_is_not_handed_a_finger_on_a_swipe_inside_it_with_the_gesture() {
+            let mut app = app();
+            let (list, area, pager, on_pages, below) = pages_in_a_list(&mut app);
             let (f1, f2, f3) = (finger(1), finger(2), finger(3));
             let mut fingers = Fingers::new(&mut app, &[f1, f2, f3]);
             fingers.frame(&mut app, &[(f1, Down(on_pages))]);
