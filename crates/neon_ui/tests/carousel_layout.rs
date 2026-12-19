@@ -372,8 +372,9 @@ fn content_of(world: &World, page: Entity) -> Entity {
 /// it was moved onto (ruled out by the copy and the children moved); a
 /// page given back its taps but not what the carousel wrote to it, so
 /// that one off the carousel when it leaves stays hidden and moved off
-/// past the window (ruled out by page 2, moved, unmarked and copied);
-/// a shield only hidden as its page loses the marker (ruled out by the
+/// past the window (ruled out by page 2, moved, unmarked and copied),
+/// or left in the carousel's one cell, over the pages (ruled out by a
+/// page unmarked laid out below them); a shield only hidden as its page loses the marker (ruled out by the
 /// shield gone). The control: the same press on page 0, a page, lands
 /// on its shield.
 #[test]
@@ -442,6 +443,9 @@ fn a_node_no_longer_a_page_shows_and_takes_taps() {
         if let Unmarked(index) = no_page {
             let gone = app.world().get_entity(shields[index]).is_err();
             assert!(gone, "{no_page:?}: its shield despawned");
+            // Out of the pages' one cell: in the row below them.
+            let below = rect(&app, pages[1]).max.y;
+            assert_eq!(rect(&app, content).min.y, below, "{no_page:?}");
         }
     }
 }

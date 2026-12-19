@@ -856,21 +856,16 @@ type Pages<'w, 's> = Query<
 
 /// What the carousel wrote to a page, given back as a node is spawned
 /// with it: not moved, shown as its parent is, and placed where layout
-/// puts it, not in the carousel's one cell.
+/// puts it, not in the carousel's one cell. Once, as the node stops
+/// being [`Placed`], so the writes are no change but that one.
 fn give_back(
     mut node: Mut<Node>,
     mut transform: Mut<UiTransform>,
     mut visibility: Mut<Visibility>,
 ) {
-    let auto = GridPlacement::default();
-    if node.grid_row != auto || node.grid_column != auto {
-        node.grid_row = auto;
-        node.grid_column = auto;
-    }
-    let still = UiTransform::default().translation;
-    if transform.translation != still {
-        transform.translation = still;
-    }
+    node.grid_row = GridPlacement::default();
+    node.grid_column = GridPlacement::default();
+    transform.translation = UiTransform::default().translation;
     visibility.set_if_neq(Visibility::Inherited);
 }
 
