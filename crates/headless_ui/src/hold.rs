@@ -52,7 +52,7 @@ use bevy::{
     ecs::{
         change_detection::Tick,
         component::{ComponentId, Mutable, RequiredComponentsRegistrator},
-        entity::{ComponentCloneCtx, EntityHashMap, SourceComponent},
+        entity::{ComponentCloneCtx, EntityHashMap, EntityHashSet, SourceComponent},
         lifecycle::HookContext,
         world::DeferredWorld,
     },
@@ -354,6 +354,13 @@ pub(crate) trait Kind: Clone + Send + Sync + 'static {
     /// (`HeldAs::At`'s `same`).
     fn came_with(copy: &mut Self, world: &World, node: Entity, landed: Tick) -> bool;
 
+    /// Forgets in `kept`, what the record of `node` in `world` kept,
+    /// what Bevy's entity cloning moved off the node with the record
+    /// (`move_components`), which is the copy's now: the game's, which
+    /// the node no longer has. What the clone left on the node is the
+    /// node's still.
+    fn moved(_kept: &mut Self, _world: &World, _node: Entity) {}
+
     /// Called as the holders of it on `node` change: the first takes the
     /// node over, another joins them, one lets go, the last lets go.
     /// Never called on a node despawned ([`Gone`]).
@@ -371,13 +378,17 @@ pub(crate) trait Kind: Clone + Send + Sync + 'static {
 /// Only the hooks of other components in the same insert or removal run
 /// between the change and the count, and none of the kit's reads a
 /// record. So wherever an observer or a command of a game's or the kit's
-/// runs, the record counts exactly the holders on the node.
+/// runs, the record counts exactly the holders on the node; but for the
+/// `Remove` observers of a removal that takes the record off itself,
+/// which find it aside, an empty record holding nothing, and none of the
+/// kit's reads it there.
 ///
 /// Taken off by anyone, it is settled by its own `on_discard` hook
 /// ([`orphaned`]): a game's removal of a holder with what it requires
-/// (`remove_with_requires`) takes it off under the holders it leaves. Until the command flush after,
-/// it is kept aside ([`Orphans`]), and counts its holders still: one that
-/// lands takes it back. Then it is put back on under those still on the
+/// (`remove_with_requires`) takes it off under the holders it leaves, and
+/// a move by Bevy's entity cloning under the holders the kit put on.
+/// Until the command flush after, it is kept aside ([`Orphans`]), and
+/// counts its holders still: one that lands takes it back. Then it is put back on under those still on the
 /// node, which hold the node again ([`Kind::hold_again`]), or, with none,
 /// what it says is put back ([`settle`]).
 ///
@@ -526,9 +537,9 @@ fn copy_record<K: Kind>(source: &SourceComponent, ctx: &mut ComponentCloneCtx) {
         holders: Holders::default(),
         stage: Stage::Copying,
     });
-    let (node, copy) = (ctx.source(), ctx.target());
+    let (node, copy, moving) = (ctx.source(), ctx.target(), ctx.moving());
     ctx.queue_deferred(move |world: &mut World, _: &mut dyn EntityMapper| {
-        copy_from::<K>(world, node, copy);
+        copy_from::<K>(world, node, copy, moving);
     });
 }
 
@@ -539,8 +550,10 @@ fn copy_record<K: Kind>(source: &SourceComponent, ctx: &mut ComponentCloneCtx) {
 /// keeps is exact here, on the node, where the copy has only what the
 /// clone wrote, at one tick. Bevy runs this after reading what it copies
 /// and before it writes the copy, or takes anything off the node in a
-/// move.
-fn copy_from<K: Kind>(world: &mut World, node: Entity, copy: Entity) {
+/// move. A move takes the node's record off it after, so that it is
+/// settled at the command flush after, once it is known what the move
+/// took ([`take_orphan`]).
+fn copy_from<K: Kind>(world: &mut World, node: Entity, copy: Entity, moving: bool) {
     let Ok(mut source) = world.get_entity_mut(node) else {
         return;
     };
@@ -553,18 +566,39 @@ fn copy_from<K: Kind>(world: &mut World, node: Entity, copy: Entity) {
         .and_then(|record| record.kept(world, node))
         .unwrap_or_else(|| K::record(world, node));
     world.resource_mut::<Copies<K>>().0.insert(copy, kept);
+    if moving {
+        world.resource_mut::<Copies<K>>().1.insert(node);
+    }
 }
 
 /// What the records of `K` being copied keep, by the copy they are
 /// copied onto, from when the clone reads them ([`copy_from`]) until the
-/// copy lands ([`landed`]).
+/// copy lands ([`landed`]); and the nodes a record was moved off, until
+/// it is taken back ([`take_orphan`]).
 #[derive(Resource)]
-struct Copies<K: Kind>(EntityHashMap<K>);
+struct Copies<K: Kind>(EntityHashMap<K>, EntityHashSet);
 
 impl<K: Kind> Default for Copies<K> {
     fn default() -> Self {
-        Copies(EntityHashMap::default())
+        Copies(EntityHashMap::default(), EntityHashSet::default())
     }
+}
+
+/// Takes back the record of `K` kept aside for `entity` ([`Orphans`]),
+/// if any. One that Bevy's entity cloning moved off the node
+/// ([`copy_from`]) keeps only what the move left on it
+/// ([`Kind::moved`]), and a copy not yet holding, moved on, holds the
+/// node, if it is held, as it is.
+fn take_orphan<K: Kind>(world: &mut DeferredWorld, entity: Entity) -> Option<Record<K>> {
+    let mut orphan = world.resource_mut::<Orphans<K>>().0.remove(&entity)?;
+    if world.resource_mut::<Copies<K>>().1.remove(&entity) {
+        match &mut orphan.stage {
+            Stage::Holding(kept) => K::moved(kept, world, entity),
+            Stage::Copied(_) => orphan.stage = Stage::Landed,
+            Stage::Landed | Stage::Copying => {}
+        }
+    }
+    Some(orphan)
 }
 
 /// A record's `on_insert` hook: a copy landing on a node, made by Bevy's
@@ -589,7 +623,7 @@ fn landed<K: Kind>(mut world: DeferredWorld, context: HookContext) {
         .0
         .remove(&entity)
         .expect("a copy's record lands after what it keeps is read");
-    let orphan = world.resource_mut::<Orphans<K>>().0.remove(&entity);
+    let orphan = take_orphan::<K>(&mut world, entity);
     let own = orphan
         .as_ref()
         .and_then(|orphan| orphan.kept(&world, entity));
@@ -693,7 +727,7 @@ fn orphaned<K: Kind>(mut world: DeferredWorld, context: HookContext) {
 /// copy taken off before it held is put back on, and lands there
 /// ([`copy_now`]).
 fn settle<K: Kind>(world: &mut World, entity: Entity) -> Result<(), Gone> {
-    let Some(record) = world.resource_mut::<Orphans<K>>().0.remove(&entity) else {
+    let Some(record) = take_orphan::<K>(&mut world.into(), entity) else {
         return Ok(());
     };
     let Ok(mut node) = world.get_entity_mut(entity) else {
@@ -764,7 +798,7 @@ fn count<H: Holder, K: Kind>(world: &mut DeferredWorld, entity: Entity, holder: 
         record.holders.add(holder);
         return;
     }
-    let orphan = world.resource_mut::<Orphans<K>>().0.remove(&entity);
+    let orphan = take_orphan::<K>(world, entity);
     let adopted = orphan.is_some();
     let mut record = world
         .get_mut::<Record<K>>(entity)
@@ -1205,6 +1239,14 @@ impl<T: Holdable> Kind for Whole<T> {
                 copy.ours = Some(landed);
                 true
             }
+        }
+    }
+
+    /// The game's `T` went with the record, held off; held on or at a
+    /// value, if the move took `T`.
+    fn moved(kept: &mut Self, world: &World, node: Entity) {
+        if matches!(T::HELD, HeldAs::Off) || !world.entity(node).contains::<T>() {
+            kept.without = None;
         }
     }
 
@@ -3050,6 +3092,120 @@ mod tests {
             app.update();
             assert_eq!(has(&app, kind, first), had, "{kind:?}: the first");
             assert_eq!(has(&app, kind, second), had, "{kind:?}: the second");
+        }
+    }
+
+    /// A held node's components moved onto another node by Bevy's entity
+    /// cloning (`move_components`) are that node's, as a copy's would be,
+    /// and gone from the node they were moved off, which has none of them
+    /// once let go of, whether a holder the kit puts on, left on it,
+    /// holds it still, or a holder the game puts on went with them.
+    ///
+    /// Wrong answer: the node moved off has back what its record kept,
+    /// once let go of, so that what was moved is on both (ruled out by
+    /// none there, after, of each kind).
+    #[test]
+    fn a_held_node_moved_is_moved_once() {
+        for kind in KINDS {
+            for game in [false, true] {
+                let mut app = app();
+                let (had, held) = had_and_held(kind);
+                let node = spawn_with(&mut app, kind, had);
+                if game {
+                    holding_copied(&mut app, kind, node, true);
+                } else {
+                    holding_by(&mut app, kind, node, true);
+                }
+                app.update();
+                let target = app.world_mut().spawn_empty().id();
+                EntityCloner::build_opt_out(app.world_mut())
+                    .move_components(true)
+                    .clone_entity(node, target);
+                app.world_mut().flush();
+                app.update();
+                let at = format!("{kind:?} game {game}");
+                if game {
+                    assert_eq!(has(&app, kind, target), held, "{at}: held");
+                    holding_copied(&mut app, kind, target, false);
+                } else {
+                    holding_by(&mut app, kind, node, false);
+                }
+                app.update();
+                assert_eq!(has(&app, kind, target), had, "{at}: moved");
+                assert_eq!(has(&app, kind, node), None, "{at}: moved off");
+                for entity in [node, target] {
+                    assert!(!recorded(&app, kind, entity), "{at}: no record");
+                }
+            }
+        }
+    }
+
+    /// A held node whose record a move takes, by a clone told to leave
+    /// the held component, keeps the game's own once let go of: what the
+    /// move left on it.
+    ///
+    /// Wrong answer: everything the record kept taken for moved, so that
+    /// the node has nothing back (ruled out by its shade of 3 after).
+    #[test]
+    fn what_a_move_leaves_on_a_held_node_is_the_nodes() {
+        let kind = Kind::At;
+        let mut app = app();
+        let (had, _) = had_and_held(kind);
+        let node = spawn_with(&mut app, kind, had);
+        holding_by(&mut app, kind, node, true);
+        app.update();
+        let target = app.world_mut().spawn_empty().id();
+        EntityCloner::build_opt_out(app.world_mut())
+            .move_components(true)
+            .deny::<Shade>()
+            .clone_entity(node, target);
+        app.world_mut().flush();
+        app.update();
+        holding_by(&mut app, kind, node, false);
+        app.update();
+        assert_eq!(has(&app, kind, node), had, "{kind:?}: left");
+        assert_eq!(has(&app, kind, target), None, "{kind:?}: not moved");
+    }
+
+    /// A game's write to a node made just after it takes the last holder
+    /// off with what it requires (`remove_with_requires`), before the
+    /// command flush after, is the node's: a key or a lock put on, a shade
+    /// written, as a write made just after any let go is.
+    ///
+    /// Wrong answer: the record kept aside put back over the write at the
+    /// flush, as the node was before it was held (ruled out by the 9, a
+    /// lock, and a shade of 9 after, not 3, none and 3).
+    #[test]
+    fn a_write_just_after_a_record_is_taken_off_with_its_last_holder_is_the_nodes() {
+        for kind in KINDS {
+            let mut app = app();
+            let (had, _) = had_and_held(kind);
+            let node = spawn_with(&mut app, kind, had);
+            holding_nth(&mut app, kind, 0, node, true);
+            app.update();
+            let mut entity = app.world_mut().entity_mut(node);
+            match kind {
+                Kind::Off => {
+                    entity.remove_with_requires::<A>();
+                    entity.insert(TabIndex(9));
+                }
+                Kind::On => {
+                    entity.remove_with_requires::<L0>();
+                    entity.insert(InteractionDisabled);
+                }
+                Kind::At => {
+                    entity.remove_with_requires::<S0>();
+                    entity.get_mut::<Shade>().unwrap().0 = 9;
+                }
+            }
+            app.world_mut().flush();
+            app.update();
+            let written = match kind {
+                Kind::Off | Kind::At => Some(9),
+                Kind::On => Some(1),
+            };
+            assert_eq!(has(&app, kind, node), written, "{kind:?}");
+            assert!(!recorded(&app, kind, node), "{kind:?}: no record");
         }
     }
 }

@@ -100,8 +100,9 @@ The Bevy 0.20.1 facts the design relies on:
   `InsertMode::Keep`, one the target has already. On an entity that has
   a component already, the copy replaces it: its `on_discard` hook runs
   on the old value, then its `on_insert` on the new, and neither
-  `on_add` nor `on_remove`. A move takes what it copies off the source
-  after, as a removal.
+  `on_add` nor `on_remove`. A move (`move_components`) takes off the
+  source, after, as one removal, what it copies and every component with
+  a `Custom` behaviour, written or not; one that is `Ignore`d stays.
 
 ## Decision
 
@@ -113,7 +114,9 @@ another writes too, and every writer above goes through it.
 **The invariant: a node's record of a thing held counts exactly the
 holders of it on the node, wherever an observer or a command of a
 game's or the kit's runs, and is on the node while any of them is.**
-Code that follows what is held (the cursor follows the lock, a scroll's
+One exception: the `Remove` observers of a removal that takes the
+record off itself see it aside, empty, as it settles (below); none of
+the kit's reads a record there. Code that follows what is held (the cursor follows the lock, a scroll's
 taps follow the press, a carousel's keys follow the pages, a dropdown's
 lock follows the dropdown) can go by the holder on the node or by the
 record: they agree.
@@ -166,7 +169,8 @@ It holds by construction:
   runs it before the `on_remove` hook of any holder taken off with it.
   It is kept aside (`Orphans<K>`) until
   the command flush after, still counting its holders: one that lands
-  meanwhile takes it back. Then (`settle`) it is put back on under the
+  meanwhile takes it back. Until then the node has an empty record,
+  which holds nothing. Then (`settle`) it is put back on under the
   holders still on the node, which hold the node again, seeing what the
   game wrote meanwhile as a write while held (`Kind::hold_again`); with
   none, what it says is put back. The record is off the node before
@@ -211,7 +215,12 @@ It holds by construction:
   - A copy over a node that has a record of the same thing replaces it:
     the old one is kept aside by its `on_discard` hook, and the copy takes
     back its holders, which are still on the node, as it lands. What the
-    copy keeps is a write to that node while held: the latest.
+    clone wrote is a write to that node while held, the latest; what it
+    didn't, the node keeps.
+  - A move (`move_components`) is a copy, and takes the node's record
+    off it after. Its holders the kit put on stay, and hold the node
+    still; what the record kept of what the move took is the copy's
+    alone, so the node has none of it back once let go of (`Kind::moved`).
 - **Watching** what sees others' writes is added by `hold::watch::<H>`
   from each plugin that puts `H` on, once per thing however many
   holders and plugins watch it, in any order. Nothing has to be
