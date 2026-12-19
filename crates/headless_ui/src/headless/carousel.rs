@@ -334,14 +334,14 @@ pub struct CarouselFocus;
 
 /// Over a page of a [`Carousel`]: takes the page's taps while it slides
 /// in or out, not committed, and lets drags go on to the swipe. The
-/// carousel spawns one in each page that has none, as its child, in
-/// [`UiPhase::Structure`], before the page is laid out (so a page copied
-/// whole keeps the one copied with it), on the pointer (with a
+/// carousel gives each page one, as its child, on the pointer (with a
 /// [`Pickable`], so it takes taps where picking needs one), and hides it
 /// over the committed page, which lets the taps through. It never writes
 /// the shield's `Pickable` again, so that a
 /// [`FadeOut`](crate::anim::FadeOut) around the carousel holds it off the
-/// pointer with nothing to fight.
+/// pointer with nothing to fight. A page is given its shield in
+/// [`UiPhase::Structure`], before it is laid out or picked, so that a
+/// page copied whole keeps the one copied with it.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct CarouselShield;
@@ -821,10 +821,11 @@ type Pages<'w, 's> = Query<
 /// shield then, it would have two once its own was copied after it. By
 /// `Structure` every copy made earlier in the frame is whole, and its
 /// shield is among its children; and since `Structure` runs before
-/// layout, a page has its shield before it is laid out, and so before
-/// any pointer can reach it. A page spawned after `Structure` and before
-/// layout, against the phases' rule that a game changes a kit widget
-/// before `Parts`, can take one frame's taps unshielded.
+/// layout and Bevy's UI stack, a page has its shield before it is laid
+/// out or picked, and so before any pointer can reach it. A page spawned
+/// in `PostUpdate` after `Structure`, against the phases' rule that a
+/// game spawns a kit's widgets and their parts there before `Structure`,
+/// can take one frame's taps unshielded.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shields {
     Made,
