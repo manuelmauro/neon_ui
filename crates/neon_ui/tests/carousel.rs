@@ -8,22 +8,21 @@ use bevy::{
         tab_navigation::{TabGroup, TabIndex},
     },
     picking::{
-        backend::HitData,
-        events::{Pointer, PointerDrag, PointerDragEnd, PointerState},
+        events::{Pointer, PointerDrag, PointerDragEnd},
         pointer::{PointerButton, PointerId},
     },
     prelude::*,
     ui_widgets::{Activate, Button},
 };
 use neon_ui::{
+    grip::{DRAG_SLOP, HeldByDragArea},
     headless::{
         Carousel, CarouselFocus, CarouselPage, CarouselShield, EDGE_GIVE, HeadlessPlugin,
         PageChanged, PageSwipe, Pager, PagerStep, ReducedMotion,
     },
     overscroll::{Edge, Overscroll},
-    scroll::{DRAG_SLOP, HeldByScroll},
 };
-use ui_testkit::{cancel, end_drag, frames, headless_app, pointer};
+use ui_testkit::{cancel, end_drag, frames, headless_app, lifted, pointer_of, pressing};
 
 /// The carousel's width in the tests, in dp.
 const WIDTH: f32 = 400.0;
@@ -162,7 +161,7 @@ fn placed(app: &mut App, carousel: Entity, index: usize) -> (f32, bool) {
 }
 
 /// Whether page `index` takes input: its button in the tab order (with
-/// its tab index), the page unshielded.
+/// its tab index), and no shield shown over the page.
 fn takes_input(app: &mut App, carousel: Entity, index: usize) -> bool {
     let entity = page_entity(app, carousel, index);
     let tabbed = {
@@ -170,13 +169,14 @@ fn takes_input(app: &mut App, carousel: Entity, index: usize) -> bool {
         app.world().get::<TabIndex>(button) == Some(&TabIndex(0))
     };
     let world = app.world_mut();
-    let shield = world
+    let shields: Vec<Visibility> = world
         .query_filtered::<(&ChildOf, &Visibility), With<CarouselShield>>()
         .iter(world)
-        .find(|(parent, _)| parent.parent() == entity)
+        .filter(|(parent, _)| parent.parent() == entity)
         .map(|(_, visibility)| *visibility)
-        .unwrap();
-    tabbed && shield == Visibility::Hidden
+        .collect();
+    assert!(!shields.is_empty(), "page {index} has a shield");
+    tabbed && shields.iter().all(|&shield| shield == Visibility::Hidden)
 }
 
 /// How many shields page `index` of `carousel` has.
@@ -226,7 +226,7 @@ fn a_swipe_lets_go_of_its_button_without_the_scrolls_plugin() {
     let carousel = carousel(&mut app, 0, 3);
     let on = button(&mut app, carousel, 0);
     drag(&mut app, on, -100.0);
-    let held = |app: &App| app.world().entity(on).contains::<HeldByScroll>();
+    let held = |app: &App| app.world().entity(on).contains::<HeldByDragArea>();
     assert!(held(&app), "held while it swipes");
     lift(&mut app, on);
     assert!(!held(&app), "let go");
@@ -515,7 +515,9 @@ fn a_page_taken_back_early_never_takes_the_focus() {
 }
 
 /// Spawned on a page, a carousel rests there: nothing slides in. A page
-/// built again is in its place as it comes, never a frame out of it.
+/// built again is in its place as it comes, never a frame out of it, and
+/// off the keys; its shield comes with the frame's `Structure`, before
+/// the page is laid out, so before any pointer can reach it.
 #[test]
 fn pages_are_in_place_as_they_come() {
     let mut app = app();
@@ -533,6 +535,10 @@ fn pages_are_in_place_as_they_come() {
     world.spawn((Button, Node::default(), TabIndex(0), ChildOf(built)));
     world.flush();
     assert_eq!(placed(&mut app, carousel, 1), (-1.0, false));
+    let on_it = button(&mut app, carousel, 1);
+    assert_ne!(app.world().get::<TabIndex>(on_it), Some(&TabIndex(0)));
+    app.update();
+    assert_eq!(shields(&mut app, carousel, 1), 1);
     assert!(!takes_input(&mut app, carousel, 1));
     let group = app.world().get::<TabGroup>(built).unwrap();
     assert_eq!((group.order, group.modal), (4, false), "its own");
@@ -641,16 +647,14 @@ fn an_inner_carousel_keeps_its_swipes() {
 
 /// Touch `id`.
 fn touch(id: u64) -> Pointer {
-    let mut pointer = pointer();
-    pointer.id = PointerId::Touch(id);
-    pointer
+    pointer_of(PointerId::Touch(id))
 }
 
 /// Moves touch `id` on `on` by `dx` dp, in moves of 4 dp a frame.
 fn slide_with(app: &mut App, id: u64, on: Entity, dx: f32) {
     let moves = (dx.abs() / 4.0).round().max(1.0) as usize;
     for _ in 0..moves {
-        touching(app, id, on);
+        down(app, id, on);
         app.world_mut().trigger(PointerDrag {
             entity: on,
             pointer: touch(id),
@@ -677,34 +681,13 @@ fn lift_with(app: &mut App, id: u64, on: Entity) {
 
 /// Picking has touch `id` down on `on`, as from its press to its lift.
 fn down(app: &mut App, id: u64, on: Entity) {
-    let location = touch(id).location().clone();
-    let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
-    app.world_mut()
-        .resource_mut::<PointerState>()
-        .get_mut(PointerId::Touch(id), PointerButton::Primary)
-        .pressing
-        .insert(on, (location, bevy::platform::time::Instant::now(), hit));
-}
-
-/// Picking has touch `id` down, as it has for any drag: on `on`, unless
-/// it is down on something already.
-fn touching(app: &mut App, id: u64, on: Entity) {
-    let pressing = app
-        .world()
-        .resource::<PointerState>()
-        .get(PointerId::Touch(id), PointerButton::Primary)
-        .is_some_and(|buttons| !buttons.pressing.is_empty());
-    if !pressing {
-        down(app, id, on);
-    }
+    pressing(app, PointerId::Touch(id), PointerButton::Primary, on);
 }
 
 /// Picking no longer has touch `id` down: as it has once it sends the
 /// touch's drag end or cancel.
 fn up(app: &mut App, id: u64) {
-    app.world_mut()
-        .resource_mut::<PointerState>()
-        .clear(PointerId::Touch(id));
+    lifted(app, PointerId::Touch(id));
 }
 
 /// A second finger on a carousel another pans neither pans it nor,
@@ -769,12 +752,12 @@ fn a_finger_left_on_a_carousel_carries_the_pan_on() {
 ///
 /// Wrong answers: the copied pages' keys as the copy's records kept them
 /// with no holder to let go, so the copy's page with the keys has none
-/// (ruled out by its button's tab index); and the copy's turn reaching
+/// (ruled out by its button's tab index); the copy's turn reaching
 /// the carousel it was copied from (ruled out by its page 0 on the keys
-/// and page 1 off them after); and a copied page given a shield besides
-/// the one copied with it, as the carousel places the page before its
-/// children are copied (ruled out by one shield on each page), of which
-/// only one is kept up.
+/// and page 1 off them after); and a copied page given a shield of its
+/// own besides the one copied with it, as Bevy copies a page before its
+/// children, of which only one follows the pan (ruled out by one shield
+/// on each page, and by the copy's page 1 unshielded once turned to).
 #[test]
 fn a_carousel_copied_whole_is_a_carousel_as_spawned() {
     let mut app = app();

@@ -12,12 +12,12 @@ use bevy::{
     prelude::*,
 };
 use neon_ui::{
+    grip::DRAG_SLOP,
     headless::{
         Carousel, CarouselFocus, CarouselPage, CarouselShield, HeadlessPlugin, PageSwipe, Pager,
         ReducedMotion,
     },
     overscroll::{Edge, Overscroll},
-    scroll::DRAG_SLOP,
 };
 use support::{Align::*, Column, Row, fixed};
 use ui_testkit::DT;
