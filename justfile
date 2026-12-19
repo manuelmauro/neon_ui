@@ -28,8 +28,9 @@ clippy:
     cargo clippy --all-targets -- -D warnings
     cargo clippy -p showcase -- -D warnings
 
-# Run the kits' tests. A snapshot that doesn't match fails, and nothing is
-# written: `just snapshots` to see and take the change.
+# Run the kits' tests, and those that each benchmark does what its name
+# says. A snapshot that doesn't match fails, and nothing is written:
+# `just snapshots` to see and take the change.
 test:
     INSTA_UPDATE=no cargo test
 
@@ -51,6 +52,21 @@ mutants-diff:
 # The full mutation sweep: every survivor is a behaviour no test pins
 mutants:
     cargo mutants {{kits}}
+
+# `just bench idle` runs those whose name has "idle". To compare a change,
+# on one quiet machine: `just bench --save-baseline before`, then, with the
+# change, `just bench --baseline-lenient before`. (Plain `--baseline` stops
+# at the first benchmark the change adds, since it has nothing saved.)
+# Baselines are kept in this checkout's target/criterion: to compare two
+# checkouts, set CRITERION_HOME to one directory for both.
+#
+# Time whole frames, with nothing drawn
+bench *args:
+    cargo bench -p benches --bench frames -- {{args}}
+
+# Count what frames and screens allocate, with nothing drawn
+bench-memory:
+    cargo bench -p benches --bench memory
 
 # Look at a showcase screen (pastel, neon or gallery; needs a window)
 showcase kit="pastel":

@@ -64,6 +64,24 @@ pub fn tea_party() -> impl Scene {
     }
 }
 
+/// A scrolling list of `rows` checkboxes.
+pub fn list(rows: usize) -> impl Scene {
+    let rows: Vec<_> = (0..rows)
+        .map(|row| {
+            let label = format!("OPTION {row}");
+            bsn! { @NeonCheckbox { @label: label } }
+        })
+        .collect();
+    bsn! {
+        @screen_root()
+        Children [
+            @NeonScroll
+            Node { flex_grow: 1., min_height: px(0) }
+            Children [ {rows} ]
+        ]
+    }
+}
+
 /// Games in the gallery's chart and table.
 const GAMES: usize = 9;
 

@@ -51,14 +51,16 @@ suits it.
   They run in `just test` and fail like any test.
 - **Time and memory, headless, in `crates/benches`.** Criterion times
   whole frames (`App::update`) of realistic screens, with layout, text and
-  picking but no renderer. A separate binary counts allocations with its
-  own global allocator. The crate is left out of the default members.
+  picking but no renderer. A second benchmark counts allocations with its
+  own global allocator. The crate turns on no Bevy feature the kits lack,
+  so it is a default member: `just ci` lints it and runs its tests, which
+  pin that each scenario does what its name says.
 - **Real rendering, in the showcase.** `showcase --bench` plays a scripted
   session with vsync off and reports percentiles of the frame time, not an
   average, since an average hides stutter.
 
-All three look at the same screens, in `screens`: what is timed and pinned
-is what the showcase shows. The apps and the scripted finger the first two
+All three share the screens in `screens`, and the showcase shows each of
+them but the long lists, which are there only to be timed. The apps and the scripted finger the first two
 share live in `ui_testkit`, a development-only crate that knows neither kit.
 
 **Only the counts can fail a check.** Times are compared by hand, before

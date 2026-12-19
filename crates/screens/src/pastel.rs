@@ -43,6 +43,24 @@ pub fn tea_party() -> impl Scene {
     }
 }
 
+/// A scrolling list of `rows` checkboxes.
+pub fn list(rows: usize) -> impl Scene {
+    let rows: Vec<_> = (0..rows)
+        .map(|row| {
+            let label = format!("Option {row}");
+            bsn! { @PastelCheckbox { @label: label } }
+        })
+        .collect();
+    bsn! {
+        @screen_root()
+        Children [
+            @PastelScroll
+            Node { flex_grow: 1., min_height: px(0) }
+            Children [ {rows} ]
+        ]
+    }
+}
+
 fn title() -> impl Scene {
     bsn! {
         Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center }
