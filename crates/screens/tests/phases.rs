@@ -3,37 +3,8 @@
 //! *Order the kits' systems by phases*), so the phases' order is the only
 //! order between kits' systems that needs stating.
 
-use bevy::{
-    ecs::schedule::{InternedScheduleLabel, ScheduleLabel},
-    prelude::*,
-};
+use bevy::{ecs::schedule::ScheduleLabel, prelude::*};
 use headless_ui::schedule::UiPhase;
-
-const PHASES: [UiPhase; 12] = [
-    UiPhase::Ready,
-    UiPhase::Hovered,
-    UiPhase::Input,
-    UiPhase::Parts,
-    UiPhase::VisualStates,
-    UiPhase::Behaviour,
-    UiPhase::Looks,
-    UiPhase::Structure,
-    UiPhase::FocusRings,
-    UiPhase::BeforeLayout,
-    UiPhase::AfterLayout,
-    UiPhase::FinalPaint,
-];
-
-/// The schedule `phase` is configured in: in any other it orders nothing.
-fn schedule_of(phase: UiPhase) -> InternedScheduleLabel {
-    use UiPhase::*;
-    match phase {
-        Ready | Hovered | Input => PreUpdate.intern(),
-        Parts | VisualStates | Behaviour | Looks => Update.intern(),
-        Structure | FocusRings | BeforeLayout | AfterLayout => PostUpdate.intern(),
-        FinalPaint => Last.intern(),
-    }
-}
 
 /// The crates whose systems must each be in one phase.
 const KITS: [&str; 3] = ["headless_ui::", "neon_ui::", "pastel_ui::"];
@@ -74,7 +45,7 @@ fn misfiled(mut app: App, kits: &[&str]) -> (Vec<String>, Vec<String>) {
             if !kits.iter().any(|kit| name.contains(kit)) {
                 continue;
             }
-            let phases: Vec<UiPhase> = PHASES
+            let phases: Vec<UiPhase> = UiPhase::ALL
                 .into_iter()
                 .filter(|phase| {
                     graph
@@ -82,7 +53,7 @@ fn misfiled(mut app: App, kits: &[&str]) -> (Vec<String>, Vec<String>) {
                         .is_ok_and(|systems| systems.contains(&key))
                 })
                 .collect();
-            if phases.len() != 1 || schedule_of(phases[0]) != schedule.label() {
+            if phases.len() != 1 || phases[0].schedule() != schedule.label() {
                 misfiled.push(format!("{label:?}: {name} in {phases:?}"));
             }
             seen.push(name);
