@@ -93,7 +93,6 @@ pub struct Dropdown {
 
 /// A dropdown whose [`Dropdown::disabled`] is set: held locked.
 #[derive(Component, Debug, Default)]
-#[component(on_remove = hold::released::<Self>)]
 pub(crate) struct LockedDropdown;
 
 impl Holder for LockedDropdown {

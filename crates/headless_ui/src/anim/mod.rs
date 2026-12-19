@@ -168,7 +168,6 @@ struct Fading {
 /// by a rule of its own, each colour it draws, which it puts back as the
 /// fade is taken away.
 #[derive(Component, Debug, Default)]
-#[component(on_remove = hold::released::<Self>)]
 pub(crate) struct Faded {
     /// Each colour it draws.
     colours: ColourTracks,
@@ -197,6 +196,9 @@ impl Plugin for AnimPlugin {
         }
         crate::schedule::add_phases(app);
         hold::register::<Faded>(app);
+        // The mark is held as a fade holds the hidden flag, and this
+        // plugin is enough for it.
+        hold::register::<crate::a11y::HiddenFromScreenReaders>(app);
         app.add_plugins(crate::popup::PopupPlugin)
             .register_type::<FadeOut>()
             .add_observer(start_fade)

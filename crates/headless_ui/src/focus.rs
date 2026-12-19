@@ -81,7 +81,6 @@ impl FocusRing {
 
 /// An indicator whose ring shows: its outline is held at the ring.
 #[derive(Component, Debug, Default)]
-#[component(on_remove = hold::released::<Self>)]
 pub(crate) struct Ringed;
 
 impl Holder for Ringed {

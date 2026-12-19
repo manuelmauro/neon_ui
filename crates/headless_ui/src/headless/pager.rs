@@ -85,7 +85,6 @@ fn turn(entity: Entity, step: PagerStep, pagers: &mut Query<&mut Pager>, command
 
 /// A pager's step with nowhere to turn: held locked.
 #[derive(Component, Debug, Default)]
-#[component(on_remove = hold::released::<Self>)]
 pub(crate) struct NowhereToTurn;
 
 impl Holder for NowhereToTurn {

@@ -226,7 +226,6 @@ fn looks_disabled(
 /// An interactive widget that looks disabled: its cursor is held at "not
 /// allowed".
 #[derive(Component, Debug, Default)]
-#[component(on_remove = hold::released::<Self>)]
 pub(crate) struct LooksDisabled;
 
 impl Holder for LooksDisabled {

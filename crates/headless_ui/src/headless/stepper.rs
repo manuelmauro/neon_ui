@@ -102,7 +102,6 @@ pub(super) fn step_stepper(
 
 /// A stepper's key at its end of the range: held locked.
 #[derive(Component, Debug, Default)]
-#[component(on_remove = hold::released::<Self>)]
 pub(crate) struct AtItsEnd;
 
 impl Holder for AtItsEnd {

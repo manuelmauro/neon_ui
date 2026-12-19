@@ -1451,3 +1451,50 @@ fn a_key_despawned_as_its_page_goes_out_of_the_tab_order_leaves_the_rest_held() 
         [k.keys[0], k.after].map(Some)
     );
 }
+
+/// A key the game moves off its page, out of the carousel, from its
+/// observer of the key's tab index taken off as its page goes out of the
+/// tab order, is back on the keys: in the tab order and on the arrows,
+/// as it was; the key beside it on that page is off them.
+///
+/// Wrong answers: a record of the keys that counts the page's hold before
+/// the hold is on the key, so that the key, moved off the page, is no key
+/// the carousel holds, nothing looks at it, and the hold put on after
+/// holds it off the keys for good (ruled out by its tab index back); and a
+/// hold put on first and counted after, whose let go leaves the keys held
+/// off by a record with no holder (the same).
+#[test]
+fn a_key_moved_off_its_page_as_it_goes_out_of_the_tab_order_has_the_keys_back() {
+    #[derive(Resource)]
+    struct Once;
+    let mut app = keys_app();
+    let k = keyed(&mut app);
+    let moved = key(app.world_mut(), k.pages[0]);
+    let beside = key(app.world_mut(), k.pages[0]);
+    let to = k.after_group;
+    app.world_mut().add_observer(
+        move |remove: On<Remove<TabIndex>>, once: Option<Res<Once>>, mut commands: Commands| {
+            if remove.entity == moved && once.is_some() {
+                commands.remove_resource::<Once>();
+                commands.entity(moved).insert(ChildOf(to));
+            }
+        },
+    );
+    app.update();
+    app.world_mut().insert_resource(Once);
+    toward_page_1(&mut app, k.carousel);
+    app.update();
+    let keys = |app: &App, node: Entity| {
+        let node = app.world().entity(node);
+        (
+            node.get::<TabIndex>().copied(),
+            node.contains::<AutoDirectionalNavigation>(),
+        )
+    };
+    assert_eq!(
+        app.world().get::<ChildOf>(moved).map(ChildOf::parent),
+        Some(to)
+    );
+    assert_eq!(keys(&app, moved), (Some(TabIndex(0)), true), "moved off");
+    assert_eq!(keys(&app, beside), (None, false), "beside: off the keys");
+}

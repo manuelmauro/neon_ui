@@ -178,7 +178,6 @@ pub struct TapToActivate;
 /// can be seen, and it is back once out: a control that should stop
 /// activating on press has it taken away once it is out of the scroll.
 #[derive(Component, Debug, Default)]
-#[component(on_remove = hold::released::<Self>)]
 pub(crate) struct TapsInScroll;
 
 impl Holder for TapsInScroll {
@@ -207,7 +206,6 @@ impl Holdable for TapToActivate {
 /// disabled meanwhile only if it would be locked without the hold. Taken
 /// off by anyone, it lets go.
 #[derive(Component, Debug)]
-#[component(on_remove = hold::released::<Self>)]
 pub struct HeldByScroll(());
 
 impl Holder for HeldByScroll {
@@ -2309,5 +2307,105 @@ mod tests {
         app.world_mut().entity_mut(scroll).remove::<ScrollDrag>();
         app.update();
         assert!(!locked(&app), "its scroll no longer one");
+    }
+
+    /// A button the game unlocks from its observer of the "not allowed"
+    /// cursor put on it, as it is locked, shows none after, as it had, and
+    /// is unlocked; locked again later, it shows "not allowed". So is one
+    /// beside it, locked alike and left locked, shown "not allowed".
+    ///
+    /// Wrong answers: a cursor's record that counts the widget's hold of
+    /// it before the hold is on the widget, so that the cursor, following
+    /// the unlock, finds nothing to let go of, and the hold put on after
+    /// holds "not allowed" for good (ruled out by no cursor after); and a
+    /// hold put on first and counted after the cursor is written, whose
+    /// let go finds it not counted and leaves the cursor held by a record
+    /// with no holder (the same).
+    #[test]
+    fn a_button_unlocked_as_its_cursor_is_held_shows_its_own_after() {
+        #[derive(Resource)]
+        struct Once;
+        let mut app = app();
+        let button = free_button(&mut app, false);
+        let beside = app
+            .world_mut()
+            .spawn((Node::default(), Button, crate::interaction::Interactive))
+            .id();
+        for control in [button, beside] {
+            app.world_mut().entity_mut(control).remove::<EntityCursor>();
+        }
+        app.world_mut().add_observer(
+            move |e: On<Insert<EntityCursor>>, o: Option<Res<Once>>, mut c: Commands| {
+                if e.entity == button && o.is_some() {
+                    c.remove_resource::<Once>();
+                    c.entity(button).remove::<InteractionDisabled>();
+                }
+            },
+        );
+        app.update();
+        app.world_mut().insert_resource(Once);
+        for control in [button, beside] {
+            app.world_mut()
+                .entity_mut(control)
+                .insert(InteractionDisabled);
+        }
+        app.update();
+        app.update();
+        let locked = |app: &App| app.world().entity(button).contains::<InteractionDisabled>();
+        assert!(!locked(&app), "the game's unlock");
+        assert_eq!(cursor(&app, button), None, "its own: none");
+        assert_eq!(cursor(&app, beside), Some(NOT_ALLOWED), "beside: locked");
+        app.world_mut()
+            .entity_mut(button)
+            .insert(InteractionDisabled);
+        app.update();
+        assert_eq!(cursor(&app, button), Some(NOT_ALLOWED), "locked again");
+        app.world_mut()
+            .entity_mut(button)
+            .remove::<InteractionDisabled>();
+        app.update();
+        assert_eq!(cursor(&app, button), None, "unlocked again: none");
+    }
+
+    /// A control that activates on press, moved into a scroll, that the
+    /// game moves out again from its observer of the press taken off it,
+    /// as the scroll holds it to a tap, activates on press after, with no
+    /// tap; one beside it moved in alike and left there taps.
+    ///
+    /// Wrong answers: a record of the press and the tap that counts the
+    /// scroll's hold before it is on the control, so that the control,
+    /// moved out, is no control that would activate on press, nothing
+    /// looks at it, and the hold put on after holds it to a tap for good
+    /// (ruled out by the press back and no tap); and a hold put on first
+    /// and counted after, whose let go leaves the press held off by a
+    /// record with no holder (the same).
+    #[test]
+    fn a_control_moved_out_of_its_scroll_as_it_is_held_to_a_tap_has_its_press_back() {
+        #[derive(Resource)]
+        struct Once;
+        let mut app = app();
+        let (scroll, control) = scroll_and_control_on_press(&mut app);
+        let beside = app
+            .world_mut()
+            .spawn((Node::default(), Button, ActivateOnPress))
+            .id();
+        app.world_mut().add_observer(
+            move |e: On<Remove<ActivateOnPress>>, o: Option<Res<Once>>, mut c: Commands| {
+                if e.entity == control && o.is_some() {
+                    c.remove_resource::<Once>();
+                    c.entity(control).remove::<ChildOf>();
+                }
+            },
+        );
+        app.update();
+        app.world_mut().insert_resource(Once);
+        for node in [control, beside] {
+            app.world_mut().entity_mut(node).insert(ChildOf(scroll));
+        }
+        app.update();
+        app.update();
+        assert!(app.world().get::<ChildOf>(control).is_none(), "moved out");
+        assert_eq!(activates_on(&app, control), (true, false), "out of it");
+        assert_eq!(activates_on(&app, beside), (false, true), "beside: in it");
     }
 }

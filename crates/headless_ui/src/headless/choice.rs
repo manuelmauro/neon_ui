@@ -78,7 +78,6 @@ pub(super) fn choose(
 
 /// An option of a locked choice: held locked.
 #[derive(Component, Debug, Default)]
-#[component(on_remove = hold::released::<Self>)]
 pub(crate) struct OfALockedChoice;
 
 impl Holder for OfALockedChoice {

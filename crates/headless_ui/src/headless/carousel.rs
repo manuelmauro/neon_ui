@@ -363,7 +363,6 @@ struct Parked;
 /// isn't modal, wherever it is, so a group can't take what is in it out
 /// of the order.
 #[derive(Component, Debug, Default)]
-#[component(on_remove = hold::released::<Self>)]
 struct OnParkedPage;
 
 impl Holder for OnParkedPage {
