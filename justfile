@@ -26,13 +26,17 @@ fmt:
 clippy:
     cargo clippy -- -D warnings
     cargo clippy --all-targets -- -D warnings
-    cargo clippy -p showcase -- -D warnings
+    cargo clippy -p showcase --all-targets -- -D warnings
 
-# Run the kits' tests, and those that each benchmark does what its name
-# says. A snapshot that doesn't match fails, and nothing is written:
-# `just snapshots` to see and take the change.
+# A snapshot that doesn't match fails, and nothing is written: `just
+# snapshots` to see and take the change. The showcase's tests play what
+# `just bench-render` times, with no window. They build Bevy again with all
+# of its features, as `just clippy` only checks it: a long first build.
+#
+# Run the tests of the kits, the benchmarks and the showcase
 test:
     INSTA_UPDATE=no cargo test
+    cargo test -p showcase
 
 # Run the tests, and review each changed snapshot (`tests/snapshots/`):
 # needs `cargo install cargo-insta`
@@ -67,6 +71,18 @@ bench *args:
 # Count what frames and screens allocate, with nothing drawn
 bench-memory:
     cargo bench -p benches --bench memory
+
+# Opens a window for about twenty seconds: keep it in view, and leave the
+# machine alone. Writes frame times, start-up and memory to `out`, a file
+# for each screen. To compare a change, on one quiet machine:
+# `just bench-render neon before.json`, then, with the change,
+# `just bench-render neon after.json`.
+#
+# Time a screen (pastel, neon or gallery) drawn for real
+bench-render screen="pastel" out=("target/bench-render-" + screen + ".json"):
+    @mkdir -p {{parent_directory(out)}}
+    cargo run --release -p showcase -- {{screen}} --bench {{out}}
+    cat {{out}}
 
 # Look at a showcase screen (pastel, neon or gallery; needs a window)
 showcase kit="pastel":
