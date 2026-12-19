@@ -14,3 +14,4 @@ accesskit.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+ui_testkit.workspace = true

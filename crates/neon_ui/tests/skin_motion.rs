@@ -19,7 +19,7 @@ fn button(app: &mut App) -> Entity {
         .spawn_scene(bsn! { @NeonTextButton { @label: "GO" } });
     app.update();
     app.update();
-    support::one::<Button>(app)
+    ui_testkit::one::<Button>(app)
 }
 
 /// What a frame does to the button.
