@@ -19,6 +19,9 @@ pub const FONT: &str = "embedded://neon_ui/fonts/Rajdhani-SemiBold.ttf";
 /// Display face embedded by [`crate::NeonUiPlugin`], for titles and numbers
 /// that matter: the default [`Fonts::display`].
 pub const FONT_DISPLAY: &str = "embedded://neon_ui/fonts/Rajdhani-Bold.ttf";
+/// Every face the default [`Fonts`] names, for a loading screen to load
+/// before the first screen with text.
+pub const FACES: [&str; 2] = [FONT, FONT_DISPLAY];
 
 /// The faces the kit writes in. Insert your own before spawning to change
 /// them; each is an asset path.
@@ -128,5 +131,18 @@ fn styled_text(
         @{font}
         spacing
         @{color}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A face the default fonts gained and the list did not would show no
+    /// text for a frame in a game that loads the list first.
+    #[test]
+    fn the_listed_faces_are_the_default_fonts() {
+        let Fonts { body, display } = Fonts::default();
+        assert_eq!(FACES.map(Cow::Borrowed), [body, display]);
     }
 }

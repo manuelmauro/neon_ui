@@ -57,10 +57,11 @@ three crates and a showcase:
   compositing). It knows no palette, skin or face.
 - **The look seam.** headless_ui works out a `VisualState` (idle, hovered,
   pressed, disabled) for every widget that has one, in
-  `InteractionSystems::States`. A kit's skin requires it and eases its own
-  look towards the state's in `InteractionSystems::Looks`, writing a
-  `ContentInk` that the shared `ContentPainter` paints text, `InkIcon`s and
-  `InkMark`s with. What the core must draw (focus rings, the overscroll
+  `UiPhase::VisualStates` (see *Order the kits' systems by phases*). A
+  kit's skin requires it and eases its own look towards the state's in
+  `UiPhase::Looks`, writing a `ContentInk` that the shared
+  `ContentPainter` paints text, `InkIcon`s and `InkMark`s with; whoever
+  writes the ink paints the widget's content with it in the same system. What the core must draw (focus rings, the overscroll
   glow) it draws from resources (`FocusRing`, `OverscrollGlow`) each kit
   keeps in step with its palette.
 - **neon_ui** and **pastel_ui** are looks over the core: palette and

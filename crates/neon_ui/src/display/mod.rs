@@ -3,8 +3,6 @@
 
 use bevy::prelude::*;
 
-use crate::anim::FadeSystems;
-
 mod bar;
 mod dots;
 mod meter;
@@ -41,8 +39,7 @@ impl Plugin for DisplayPlugin {
                     stat::update_stats,
                     dots::update_dots,
                 )
-                    // A fading bar fades whatever colour it is given.
-                    .before(FadeSystems),
+                    .in_set(headless_ui::schedule::UiPhase::Behaviour),
             );
     }
 }

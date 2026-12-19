@@ -14,6 +14,7 @@ use neon_ui::{
     containers::{NeonCallout, NeonHeader, NeonModal},
     controls::{CheckFrame, CheckMark, NeonCheckbox},
     focus::{FocusIndicator, FocusWithinIndicator},
+    popup::PopupOf,
     safe_area::SafeAreaRoot,
     skin::{self, Skin},
     theme::{Palette, Tint},
@@ -85,6 +86,58 @@ fn keyboard_focus_rings_the_control_and_its_group() {
     assert_eq!(outline(&app, first), Some(ring));
     assert_eq!(outline(&app, group), Some(ring));
     assert_eq!(outline(&app, second), None);
+}
+
+/// Focus in a popup of a control in the group (an open dropdown's list)
+/// is inside the group, which keeps its ring; a popup is not a part of the
+/// control, so focus on the control rings none in its popup.
+///
+/// Wrong answer: groups found by the hierarchy alone, so the ring around a
+/// form goes for as long as a dropdown in it is open. Also ruled out: the
+/// popup's ring lit as one of the focused control's parts.
+#[test]
+fn focus_in_a_popup_rings_the_group_around_its_owner() {
+    let (mut app, group, first, _) = focus_app();
+    let popup = app.world_mut().spawn(PopupOf(first)).id();
+    let option = app.world_mut().spawn((FocusIndicator, ChildOf(popup))).id();
+    focus(&mut app, option);
+    app.update();
+    assert!(outline(&app, option).is_some());
+    assert!(outline(&app, group).is_some());
+    assert_eq!(outline(&app, first), None);
+    focus(&mut app, first);
+    app.update();
+    assert!(outline(&app, first).is_some());
+    assert_eq!(outline(&app, option), None);
+}
+
+/// Focus moving inside a group leaves the group's ring as it is, rather
+/// than putting it on again, which would lay the group out again for
+/// nothing.
+///
+/// Wrong answer: every lit indicator's ring put on again whenever focus
+/// moves, a write with the value it had. Ruled out by: the group's ring
+/// is looked at by when it was last written, beside the controls' rings,
+/// which do move.
+#[test]
+fn focus_moving_inside_a_group_leaves_its_ring() {
+    let (mut app, group, first, _) = focus_app();
+    let inner = app.world_mut().spawn((FocusIndicator, ChildOf(group))).id();
+    focus(&mut app, first);
+    app.update();
+    let written = |app: &App| {
+        app.world()
+            .entity(group)
+            .get_ref::<Outline>()
+            .unwrap()
+            .last_changed()
+    };
+    let before = written(&app);
+    focus(&mut app, inner);
+    app.update();
+    assert!(outline(&app, inner).is_some());
+    assert_eq!(outline(&app, first), None);
+    assert_eq!(written(&app), before);
 }
 
 /// Moving focus, with nothing else changing, moves the ring.
