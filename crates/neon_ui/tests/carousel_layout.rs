@@ -334,6 +334,47 @@ fn a_page_built_again_while_it_slides_out_is_shielded_at_once() {
     assert_eq!(reached[..1], [shield], "not {content}: {reached:?}");
 }
 
+/// A page that slides out, not committed, taps through once it is no
+/// page of the carousel: taken out of it (moved beside it), or left in it but no longer a [`CarouselPage`]. A press on its
+/// content reaches the content, not a shield left over it.
+///
+/// Wrong answer: the page's shield left as it was, shown over a page the
+/// carousel no longer places, so the node takes no taps at all. Ruled
+/// out by a press on each, in a carousel that still shields its other
+/// page sliding out (the control: the same press on page 0 left a page
+/// lands on its shield).
+#[test]
+fn a_page_no_longer_the_carousels_takes_taps() {
+    for removed in [false, true] {
+        let mut app = app();
+        let (carousel, pages) = carousel(&mut app);
+        toward_page_1(&mut app, carousel);
+        let content = app.world().get::<Children>(pages[0]).unwrap()[0];
+        app.world_mut().get_mut::<Node>(content).unwrap().width = percent(100);
+        let shield = shield(&app, pages[0]);
+        assert_eq!(press_on(&mut app, pages, 0)[..1], [shield], "a page");
+        let root = app.world().get::<ChildOf>(carousel).unwrap().parent();
+        let column = Node {
+            width: px(300),
+            flex_direction: FlexDirection::Column,
+            ..default()
+        };
+        let elsewhere = app.world_mut().spawn((column, ChildOf(root))).id();
+        let mut page = app.world_mut().entity_mut(pages[0]);
+        if removed {
+            page.remove::<CarouselPage>();
+        } else {
+            page.insert(ChildOf(elsewhere));
+        }
+        app.update();
+        let window = Rect::new(0.0, 0.0, 400.0, 300.0);
+        let shown = rect(&app, content).intersect(window);
+        assert!(!shown.is_empty(), "removed: {removed}: it shows");
+        let reached = press_at(&mut app, shown.center());
+        assert_eq!(reached[..1], [content], "removed: {removed}");
+    }
+}
+
 /// Where Bevy's UI picking takes only nodes marked [`Pickable`] (and
 /// cameras marked [`UiPickingCamera`]), a page sliding out is shielded
 /// all the same: a press on it lands on its shield, not on the page the
