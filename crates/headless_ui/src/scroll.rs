@@ -404,7 +404,7 @@ pub(crate) fn follow_fingers(
         // Only a scroll a lift concerns is written, so a resting one reads
         // as unchanged.
         for lift in fingers.off(&state.grip, &lifts) {
-            let next = || fingers.down.next_inside(area, |f| taken.elsewhere(area, f));
+            let next = || fingers.down.next_inside(area, &taken, |_| false);
             lift_off((&mut state, &mut overscroll), lift, next, now);
             taken.set(area, state.gesture());
         }
@@ -511,7 +511,7 @@ pub(crate) fn forget_lost_drags(
             .filter(|&f| lost(f))
             .collect();
         for finger in gone {
-            let next = || down.next_inside(area, |f| lost(f) || taken.elsewhere(area, f));
+            let next = || down.next_inside(area, &taken, lost);
             let lift = Lift {
                 finger,
                 end: End::Cancelled,

@@ -497,7 +497,7 @@ pub(crate) fn forget_lost_swipes(
             .filter(|&f| lost(f))
             .collect();
         for finger in gone {
-            let next = || down.next_inside(area, |f| lost(f) || taken.elsewhere(area, f));
+            let next = || down.next_inside(area, &taken, lost);
             let lift = Lift {
                 finger,
                 end: End::Cancelled,
@@ -578,7 +578,7 @@ pub(crate) fn end_swipes(
     for (area, mut swipe, mut overscroll, threshold) in &mut swipes {
         // Only an area a lift concerns is written.
         for lift in fingers.off(&swipe.grip, &lifts) {
-            let next = || fingers.down.next_inside(area, |f| taken.elsewhere(area, f));
+            let next = || fingers.down.next_inside(area, &taken, |_| false);
             if let Some(swiped) = lift_off((&mut swipe, &mut overscroll), lift, next) {
                 ended.push((area, swiped, lift.end == End::Lifted, threshold.copied()));
             }
