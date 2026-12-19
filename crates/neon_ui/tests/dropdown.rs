@@ -7,7 +7,7 @@ use bevy::{
         ButtonState, InputPlugin,
         keyboard::{Key, KeyboardInput},
     },
-    input_focus::{FocusedInput, InputFocus, InputFocusPlugin},
+    input_focus::{FocusCause, FocusedInput, InputFocus, InputFocusPlugin},
     picking::{
         backend::HitData,
         events::{Pointer, PointerPress},
@@ -21,7 +21,8 @@ use bevy::{
 use neon_ui::{
     NeonUiPlugin,
     controls::{ChoiceChanged, DropdownChevron, DropdownLabel, DropdownOptions, NeonDropdown},
-    headless::{DROPDOWN_Z, Dropdown, DropdownOption, DropdownPopup, PopupOf},
+    headless::{DROPDOWN_Z, Dropdown, DropdownOption, DropdownPopup},
+    popup::PopupOf,
     skin::{self, Skin},
     theme,
 };
@@ -476,6 +477,70 @@ fn an_open_popup_goes_with_its_dropdown() {
     );
 }
 
+/// A popup of the dropdown that is not its list, a game's tooltip, say,
+/// is left alone: kept while the dropdown is closed, beside the list once
+/// it opens and as it closes, and when the dropdown loses its `Dropdown`.
+///
+/// Wrong answer: every popup of the dropdown taken for its list, so the
+/// tooltip goes while the dropdown is closed, or the list never opens
+/// beside it. Ruled out against the list, which opens and goes.
+#[test]
+fn a_dropdown_leaves_other_popups_alone() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    let tip = app
+        .world_mut()
+        .spawn((Node::default(), PopupOf(dropdown)))
+        .id();
+    app.update();
+    app.update();
+    assert!(app.world().get_entity(tip).is_ok(), "kept while closed");
+    activate(&mut app, dropdown);
+    app.update();
+    assert_eq!(popups(&mut app), 1, "the list opens beside it");
+    assert_eq!(shown(&mut app).len(), 3);
+    activate(&mut app, dropdown);
+    assert_eq!(popups(&mut app), 0);
+    assert!(app.world().get_entity(tip).is_ok(), "kept as the list goes");
+    activate(&mut app, dropdown);
+    assert_eq!(popups(&mut app), 1);
+    app.world_mut().entity_mut(dropdown).remove::<Dropdown>();
+    app.update();
+    assert_eq!(popups(&mut app), 0);
+    assert!(
+        app.world().get_entity(tip).is_ok(),
+        "kept as the dropdown goes"
+    );
+}
+
+/// Focus in a popup of something in the list (a game's tooltip on an
+/// option, say) is in the dropdown's popup: as the dropdown closes, it
+/// goes back to the dropdown, as from an option.
+///
+/// Wrong answer: only what is in the list's own hierarchy counts as in
+/// it, so focus is left on the tooltip, which goes with the list.
+#[test]
+fn focus_in_a_popup_of_the_list_goes_back_as_it_closes() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    activate(&mut app, dropdown);
+    let row = shown(&mut app)[0].1;
+    let tip = app.world_mut().spawn((Node::default(), PopupOf(row))).id();
+    let link = app.world_mut().spawn((Node::default(), ChildOf(tip))).id();
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(link, FocusCause::Navigated);
+    app.update();
+    assert_eq!(focused(&app), Some(link));
+    activate(&mut app, dropdown);
+    assert!(!state(&app, dropdown).open);
+    assert!(
+        app.world().get_entity(tip).is_err(),
+        "it goes with the list"
+    );
+    assert_eq!(focused(&app), Some(dropdown));
+}
+
 /// The dropdown's text is in the game's fonts, so the fallbacks a game
 /// registers for them apply to it.
 #[test]
@@ -710,6 +775,79 @@ fn a_dropdown_keeps_a_lock_it_did_not_add() {
             .entity(dropdown)
             .contains::<InteractionDisabled>()
     );
+}
+
+/// A game's own lock on a dropdown is the dropdown's whatever `disabled`
+/// does meanwhile: one put on while `disabled` locks it stays once it is
+/// cleared, and one taken off while `disabled` is set leaves it locked.
+///
+/// Wrong answers: `disabled` owning a lock it found none of when set,
+/// and taking it off when cleared (ruled out by the game's lock put on
+/// while set, there after), and a lock that follows `disabled` only as it
+/// changes (ruled out by the game's unlock while set: still locked).
+#[test]
+fn a_dropdowns_lock_and_the_games_compose() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    let locked = |app: &App| {
+        app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>()
+    };
+    let disable = |app: &mut App, disabled| {
+        app.world_mut()
+            .get_mut::<NeonDropdown>(dropdown)
+            .unwrap()
+            .disabled = disabled;
+        app.update();
+    };
+    disable(&mut app, true);
+    app.world_mut()
+        .entity_mut(dropdown)
+        .remove::<InteractionDisabled>();
+    app.update();
+    assert!(locked(&app), "`disabled` still set");
+    activate(&mut app, dropdown);
+    assert!(!state(&app, dropdown).open, "and it doesn't open");
+
+    app.world_mut()
+        .entity_mut(dropdown)
+        .insert(InteractionDisabled);
+    disable(&mut app, false);
+    assert!(locked(&app), "the game's lock, put on while set");
+    app.world_mut()
+        .entity_mut(dropdown)
+        .remove::<InteractionDisabled>();
+    app.update();
+    assert!(!locked(&app));
+}
+
+/// A dropdown locked by its `disabled` looks locked in the frame it is
+/// set, and unlocked in the frame it is cleared: the lock the headless
+/// part holds is on before the visual states follow it.
+///
+/// Wrong answer: the headless part's lock taken up after the states are
+/// worked out (or before neon's sync tells it), which shows a frame late.
+/// Ruled out by: each assert follows a single update.
+#[test]
+fn a_dropdowns_lock_shows_in_its_frame() {
+    use headless_ui::interaction::VisualState;
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    let looks = |app: &App| *app.world().get::<VisualState>(dropdown).unwrap();
+    assert_ne!(looks(&app), VisualState::Disabled);
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .disabled = true;
+    app.update();
+    assert_eq!(looks(&app), VisualState::Disabled, "locked in its frame");
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .disabled = false;
+    app.update();
+    assert_ne!(looks(&app), VisualState::Disabled, "unlocked in its frame");
 }
 
 /// Options replaced by fewer, leaving the choice past their end, move it to
@@ -1033,4 +1171,40 @@ fn a_dropdown_is_a_combo_box_to_assistive_technology() {
             .is_selected();
         assert_eq!(selected, Some(row.0 == 2));
     }
+}
+
+/// A lock set on either side of a neon dropdown, its own `disabled` or
+/// the headless `Dropdown`'s, is the dropdown's, and the other side
+/// follows, as for its choice and its openness.
+///
+/// Wrong answer: the neon side always leading. Ruled out by the headless
+/// side's lock, kept, and shown on the neon side.
+#[test]
+fn a_dropdowns_lock_follows_whichever_side_set_it() {
+    let mut app = app();
+    let (dropdown, _) = languages(&mut app);
+    app.world_mut()
+        .get_mut::<Dropdown>(dropdown)
+        .unwrap()
+        .disabled = true;
+    app.update();
+    app.update();
+    assert!(state(&app, dropdown).disabled, "the neon side follows");
+    assert!(
+        app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>(),
+        "locked"
+    );
+    app.world_mut()
+        .get_mut::<NeonDropdown>(dropdown)
+        .unwrap()
+        .disabled = false;
+    app.update();
+    assert!(!app.world().get::<Dropdown>(dropdown).unwrap().disabled);
+    assert!(
+        !app.world()
+            .entity(dropdown)
+            .contains::<InteractionDisabled>()
+    );
 }

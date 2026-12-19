@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 
 use super::{Tint, themed, tinted};
-use crate::pattern::{Pattern, PatternFill, pattern_layer};
+use crate::pattern::{Pattern, PatternFill, patterned};
 
 /// Corners of controls: soft, never sharp.
 pub const RADIUS_CONTROL: f32 = 14.0;
@@ -14,18 +14,24 @@ pub const RADIUS_CARD: f32 = 20.0;
 pub const RADIUS_PILL: f32 = 9999.0;
 
 /// A screen's paper: the palette's paper with a faint grain, filling its
-/// parent. Usually under [`screen_root`](crate::containers::screen_root).
+/// parent, or the window as a UI root. Usually under
+/// [`screen_root`](crate::containers::screen_root). It doesn't grow with
+/// its content, so put what may not fit in a
+/// [`PastelScroll`](crate::scroll::PastelScroll).
 pub fn paper() -> impl Scene {
     let background = tinted(Tint::PAPER, BackgroundColor);
     bsn! {
-        Node { width: percent(100), height: percent(100) }
+        Node {
+            width: percent(100),
+            height: percent(100),
+            // Bevy lays roots out in a grid whose tracks grow to their
+            // contents' minimum size, and 100% is of those tracks. With no
+            // minimum, a paper that is a root stays the window's size.
+            min_width: px(0),
+            min_height: px(0),
+        }
         @{background}
-        Children [
-            @pattern_layer(
-                PatternFill::new(Pattern::Grain, Tint::TEXT.with_alpha(0.05)).scaled(48.0),
-                BorderRadius::ZERO,
-            )
-        ]
+        @patterned(PatternFill::new(Pattern::Grain, Tint::TEXT.with_alpha(0.05)).scaled(48.0))
     }
 }
 

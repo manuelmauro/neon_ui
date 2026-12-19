@@ -32,8 +32,10 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   `skinned` and `interactive`; a fix for quick taps that would otherwise
   leave buttons stuck pressed.
 - `anim`: `FadeOut`, which takes a node and everything under it
-  (including what is spawned there later) to transparent and off the
-  pointer, then leaves it or despawns it. Fades inside fades multiply;
+  (including what is spawned there later) to transparent and makes them
+  inert, as HTML's `inert` does (off the pointer, out of the tab order and
+  directional navigation, focus on them let go, hidden from screen
+  readers), then leaves it or despawns it. Fades inside fades multiply;
   removing one puts the node back. `AnimPlugin` adds the fades alone, for
   a test, and may be added next to the kit's plugins too.
 - `controls`: `NeonButton`, `NeonTextButton`, `NeonCheckbox`, `NeonPager`
@@ -61,11 +63,9 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   (`FLICK_VELOCITY`), and in progress reports how far and how fast it
   has gone (`travelled`, `sideways`, `velocity`), to follow it. A swipe
   presses nothing it starts on: a control given `ActivateOnPress` in the
-  area activates on a tap there, as in a scroll. That is decided as the
-  control is given it: one moved into an area, or with an area added
-  around it, afterwards keeps firing as the finger lands, and one moved
-  out stays a tap control, until `ActivateOnPress` is removed, if there,
-  and inserted again.
+  area activates on a tap for as long as it is there, as in a scroll,
+  however it got there (spawned in it, moved in, or with an area made
+  around it), and on press again once out of every area.
   `Carousel` is a pager whose pages (`CarouselPage(index)` children) sit
   side by side in a row: a swipe pans them one to one with the finger,
   and let go, the row springs (`PAN_RATE`, critically damped, never past
@@ -77,10 +77,16 @@ The kit is mobile first (see [the ADR](docs/adr/mobile-first-dp-layout.md)):
   `Pager::page` is the committed page: set it (or `Pager::go_to`) from a
   button, a key or Back and the pan springs there. Pages move by
   transform, in one grid cell (the carousel is as tall as its tallest
-  page); a page off it hides, a page sliding in or out other than the
-  committed one is shielded from taps (drags still pan) and out of the
-  tab order, and a `CarouselFocus` takes the focus when its page is
-  committed. The game spawns the pages, all or only those near the pan.
+  page); a page off it hides, and a page sliding in or out other than the
+  committed one is shielded from taps (drags still pan). The keys and
+  the focus go to the committed page once the pan is half way to it, and
+  until then the keys stay with the page nearest the pan on the way
+  there. The other pages are out of the tab order, off the arrows and
+  hidden from screen readers (a tab index a game puts on one meanwhile
+  is its own once the page has the keys, one it takes off comes back),
+  focus on them is let go, and a `CarouselFocus` takes the focus as the
+  committed page takes the keys. The game spawns the pages, all or only
+  those near the pan.
   A `PageSwipe` on the carousel, or on an area around it (a whole
   screen), pans it; carousels nest as page swipes do. The game sets
   `ReducedMotion` to have carousels cut instead. `Dropdown` picks one of a list from a popup
@@ -148,6 +154,12 @@ commands.spawn_scene(bsn! {
     ]
 });
 ```
+
+A `screen_root` is never larger than the window, and a `NeonModal`'s panel
+never larger than the screen. Put content that may not fit (a long list, a
+large `TextScale`) in a `NeonScroll` with
+`Node { flex_grow: 1., min_height: px(0) }`. Without one, centred content
+that is too tall is cut off at the top as well as the bottom.
 
 Controls are scene components: set the props you need and leave the rest
 to their defaults. Controls activate on a tap, as on Android and iOS: when the finger lifts
@@ -264,9 +276,9 @@ colours keep the palette they spawned with.
 
 - **Fonts:** text is written in the `Fonts` resource's body and display
   faces, asset paths that default to the Rajdhani the plugin embeds
-  (`theme::FONT` and `theme::FONT_DISPLAY`). Insert your own to change
-  them, and load them before the first screen, for example in a loading
-  state, so that no frame shows without text.
+  (`theme::FONT` and `theme::FONT_DISPLAY`, listed in `theme::FACES`).
+  Insert your own to change them, and load them before the first screen,
+  for example in a loading state, so that no frame shows without text.
 - **Scaling:** a game that sets `UiScale` itself disables the kit's
   fallback: `NeonUiPlugins.build().disable::<ResponsivePlugin>()`.
 - **Android:** the activity measures the insets and calls a native

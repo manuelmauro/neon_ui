@@ -2,17 +2,20 @@
 //! should show.
 //!
 //! - [`interactive`]: the cursor, keyboard focusability and focus ring every
-//!   interactive widget shares, and the "not allowed" cursor while
-//!   disabled.
+//!   interactive widget shares, and the "not allowed" cursor while it
+//!   looks disabled.
 //! - [`VisualState`]: idle, hovered, pressed or disabled, worked out every
 //!   frame from the mouse, the fingers, the keyboard and scrolls holding a
 //!   control off. A kit eases its look towards the state's, in
-//!   [`InteractionSystems::Looks`].
+//!   [`UiPhase::Looks`](crate::schedule::UiPhase::Looks).
 //! - The fix for quick taps: a touch that starts and ends within one frame
 //!   would otherwise leave a button pressed for good.
 
 use bevy::{
-    ecs::entity::{EntityHashMap, EntityHashSet},
+    ecs::{
+        component::ComponentIdFor,
+        entity::{EntityHashMap, EntityHashSet},
+    },
     input::touch::{TouchInput, TouchPhase},
     input_focus::{InputFocus, InputFocusVisible, tab_navigation::TabIndex},
     picking::{
@@ -26,15 +29,29 @@ use bevy::{
     window::SystemCursorIcon,
 };
 
-use crate::{focus::FocusIndicator, scroll::HeldByScroll};
+use crate::{
+    focus::FocusIndicator,
+    hold::{self, Held, HeldAs, Holdable},
+    scroll::HeldByScroll,
+};
 
 /// Marks a widget made with [`interactive`].
 #[derive(Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct Interactive;
 
-/// Pointer cursor (a "not allowed" one while [`InteractionDisabled`]),
-/// keyboard focusability and focus ring shared by all interactive widgets.
+/// Pointer cursor, keyboard focusability and focus ring shared by all
+/// interactive widgets.
+///
+/// While the widget is disabled as its look shows it (see
+/// [`VisualState`]), its [`EntityCursor`] is held at "not allowed", by the
+/// rule of [`crate::hold`]: a cursor the game gives it meanwhile, or takes
+/// away, is the widget's once it is enabled again, or no longer
+/// interactive, and the pointer given here is only the one it starts
+/// with. A control a scroll holds off looks enabled, and keeps its
+/// cursor. The cursor is held, and let go of, as the lock changes, before
+/// picking next copies it to the window, so the window shows a lock in
+/// the frame it is first seen.
 pub fn interactive() -> impl Scene {
     bsn! {
         Interactive
@@ -50,10 +67,11 @@ pub fn interactive() -> impl Scene {
 /// Kept up to date every frame on every entity that has one, so a kit's
 /// look component requires it and reads it.
 ///
-/// - **Disabled** beats everything: [`InteractionDisabled`], unless only a
-///   scroll holds the control off (see
-///   [`HeldByScroll`](crate::scroll::HeldByScroll)), which keeps the look it
-///   had.
+/// - **Disabled** beats everything: [`InteractionDisabled`], unless it is
+///   there only by a scroll's hold on the control (see
+///   [`HeldByScroll`](crate::scroll::HeldByScroll)), which locks it only to
+///   refuse the release: it looks disabled exactly while it would be
+///   locked without that hold.
 /// - **Pressed** while the pointer that pressed it stays on it (sliding off
 ///   cancels a tap, and looks so), or until the key that pressed it is let
 ///   go.
@@ -83,21 +101,6 @@ impl VisualState {
             VisualState::Idle
         }
     }
-}
-
-/// When the kits' looks follow interaction, in `Update`, before fades
-/// ([`FadeSystems`](crate::anim::FadeSystems)) so a fade multiplies the
-/// colours a look just set.
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InteractionSystems {
-    /// Settles quick taps and works out every [`VisualState`].
-    States,
-    /// Where a kit eases its looks towards their states, and paints the
-    /// content of its widgets ([`ContentPainter`](crate::paint::ContentPainter)).
-    Looks,
-    /// Paints what has just come into a painted widget
-    /// ([`ContentInk`](crate::paint::ContentInk)).
-    Newcomers,
 }
 
 /// The pointer that pressed a widget, or none for a press from the keyboard
@@ -166,7 +169,7 @@ type StateQuery<'w> = (
     Has<Pressed>,
     Option<&'w PressedBy>,
     Has<InteractionDisabled>,
-    Option<&'w HeldByScroll>,
+    Option<&'w Held<InteractionDisabled>>,
 );
 
 /// Works out every widget's [`VisualState`].
@@ -174,12 +177,13 @@ pub(crate) fn update_visual_states(
     mut widgets: Query<StateQuery>,
     (focus, focus_visible): (Res<InputFocus>, Res<InputFocusVisible>),
     (hover_map, parents, mouse): Pointers,
+    scroll: ComponentIdFor<HeldByScroll>,
     mut commands: Commands,
 ) {
     let focused = focus.get().filter(|_| focus_visible.0);
     let touched = under_touches(hover_map.as_deref(), &parents);
     let mouse_down = mouse.is_some_and(|mouse| mouse.pressed(MouseButton::Left));
-    for (entity, mut state, hovered, pressed, pressed_by, disabled, held) in &mut widgets {
+    for (entity, mut state, hovered, pressed, pressed_by, locked, held) in &mut widgets {
         let mouse_over = hovered.is_some_and(|h| h.get());
         let fingers = touched.get(&entity).map(Vec::as_slice).unwrap_or_default();
         let by = match (pressed, pressed_by) {
@@ -203,36 +207,94 @@ pub(crate) fn update_visual_states(
             by.is_some_and(|by| by.is_none_or(|pointer| on_widget(pointer, mouse_over, fingers)));
         // Keyboard focus looks like hover, so the keyboard user sees where they are.
         let hovered = mouse_over || focused == Some(entity);
-        // A control a scroll holds off is disabled only to refuse the
-        // release: it keeps looking enabled, unless locked meanwhile.
-        let disabled = disabled && held.is_none_or(|held| held.locked);
+        let disabled = looks_disabled(locked, held, scroll.get());
         state.set_if_neq(VisualState::of(disabled, pressed, hovered));
     }
 }
 
-pub(crate) fn show_disabled_cursor(
-    add: On<Add<InteractionDisabled>>,
-    widgets: Query<(), With<Interactive>>,
-    mut commands: Commands,
-) {
-    if widgets.contains(add.entity) {
-        commands
-            .entity(add.entity)
-            .try_insert(EntityCursor::System(SystemCursorIcon::NotAllowed));
+/// Whether a widget looks disabled: locked, unless only a scroll holds
+/// it locked (`scroll`, [`HeldByScroll`]'s id), which it does only to
+/// refuse the release: then only if it would be locked without the hold.
+/// A lock not held yet is the game's own.
+fn looks_disabled(
+    locked: bool,
+    held: Option<&Held<InteractionDisabled>>,
+    scroll: bevy::ecs::component::ComponentId,
+) -> bool {
+    held.and_then(|held| held.has_without(scroll))
+        .unwrap_or(locked)
+}
+
+/// An interactive widget that looks disabled: its cursor is held at "not
+/// allowed".
+#[derive(Debug, Default)]
+pub(crate) struct LooksDisabled;
+
+hold::holder!(LooksDisabled, EntityCursor, kit);
+
+/// The cursor on a widget: "not allowed" while it looks disabled.
+impl Holdable for EntityCursor {
+    const HELD: HeldAs<Self> = HeldAs::at(|_| EntityCursor::System(SystemCursorIcon::NotAllowed));
+}
+
+/// Whether a control takes input: it doesn't, held locked. As the holders
+/// of a lock change, its widget's cursor follows the look
+/// ([`follow_the_lock`]).
+impl Holdable for InteractionDisabled {
+    const HELD: HeldAs<Self> = HeldAs::On(InteractionDisabled);
+
+    fn holders_changed(node: &mut EntityWorldMut) {
+        let entity = node.id();
+        node.world_scope(|world| {
+            world
+                .commands()
+                .queue(move |world: &mut World| follow_the_lock(world, entity));
+        });
     }
 }
 
-pub(crate) fn show_enabled_cursor(
-    remove: On<Remove<InteractionDisabled>>,
-    widgets: Query<(), With<Interactive>>,
-    mut commands: Commands,
-) {
-    if widgets.contains(remove.entity) {
-        // The widget may be on its way out.
-        commands
-            .entity(remove.entity)
-            .try_insert(EntityCursor::System(SystemCursorIcon::Pointer));
+/// Holds the cursor of `entity` if it is interactive and has come to look
+/// disabled, and lets go of it if it no longer does, or is no longer
+/// interactive. It goes by the lock as the look does ([`looks_disabled`]),
+/// not by `InteractionDisabled` alone, which a scroll's hold puts on a
+/// control that looks enabled. A command, run at the flush after anything
+/// it goes by changes: the lock or interactivity put on or taken off
+/// ([`lock_put_on`], [`lock_taken_off`]), or a holder of the lock joining or leaving
+/// ([`Holdable::holders_changed`]). So it follows a lock before picking
+/// next copies the cursor to the window, and a frame no one locks or
+/// unlocks anything costs nothing here.
+fn follow_the_lock(world: &mut World, entity: Entity) {
+    let scroll = world.register_component::<HeldByScroll>();
+    let Ok(node) = world.get_entity_mut(entity) else {
+        return;
+    };
+    let disabled = node.contains::<Interactive>()
+        && looks_disabled(
+            node.contains::<InteractionDisabled>(),
+            node.get::<Held<InteractionDisabled>>(),
+            scroll,
+        );
+    if disabled != node.contains::<LooksDisabled>() {
+        hold::holding::<LooksDisabled>(disabled)(node);
     }
+}
+
+/// What the cursor's hold goes by on a widget, besides the holders of its
+/// lock: whether it is interactive, and whether it is locked.
+type LockOrInteractivity = (Interactive, InteractionDisabled);
+
+/// Has the cursor of a widget given a lock or interactivity follow its
+/// look, once the change is made.
+pub(crate) fn lock_put_on(insert: On<Insert<LockOrInteractivity>>, mut commands: Commands) {
+    let entity = insert.entity;
+    commands.queue(move |world: &mut World| follow_the_lock(world, entity));
+}
+
+/// Has the cursor of a widget whose lock or interactivity is taken off
+/// follow its look, once it is gone.
+pub(crate) fn lock_taken_off(remove: On<Remove<LockOrInteractivity>>, mut commands: Commands) {
+    let entity = remove.entity;
+    commands.queue(move |world: &mut World| follow_the_lock(world, entity));
 }
 
 /// The touch that pressed a button or checkbox, so the press can be undone when that

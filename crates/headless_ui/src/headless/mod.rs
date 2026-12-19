@@ -18,9 +18,10 @@
 //!   in a row and pan with the finger, one to one, then spring to the page
 //!   committed (half way, or flicked). Its [`pan`](Carousel::pan), in
 //!   pages, is the one value the pages follow, and a game can follow it
-//!   too. Offscreen pages hide, pages in transit take no taps or focus,
-//!   and a [`CarouselFocus`] takes the focus once its page is committed and
-//!   the pan is half way to it.
+//!   too. Offscreen pages hide, pages in transit take no taps, only the
+//!   page nearest the pan on its way to the committed one takes the keys
+//!   and screen readers, and a [`CarouselFocus`] takes the focus once its
+//!   page is committed and the pan is half way to it.
 //!   With [`ReducedMotion`], which the game sets, it cuts instead.
 //! - [`Choice`]: one of a few options side by side, chosen by tapping
 //!   it, over Bevy's `RadioGroup`; it triggers [`ChoiceChanged`].
@@ -38,6 +39,7 @@
 //! [`Button`](bevy::ui_widgets::Button)s, or anything else that triggers
 //! [`Activate`](bevy::ui_widgets::Activate).
 
+use crate::schedule::UiPhase;
 use bevy::prelude::*;
 
 mod carousel;
@@ -47,19 +49,49 @@ pub(crate) mod pager;
 mod stepper;
 
 pub use carousel::{
-    Carousel, CarouselFocus, CarouselPage, CarouselShield, CarouselSystems, EDGE_GIVE, PAN_RATE,
-    ReducedMotion,
+    Carousel, CarouselFocus, CarouselPage, CarouselShield, EDGE_GIVE, PAN_RATE, ReducedMotion,
 };
 pub use choice::{Choice, ChoiceChanged, ChoiceOption};
 pub use dropdown::{
-    DROPDOWN_Z, Dropdown, DropdownList, DropdownOption, DropdownPlacement, DropdownPopup,
-    DropdownPopupSpawned, DropdownPopups, DropdownSystems, OpenDropdowns, PopupOf, SelectedOption,
-    dropdown_self_update,
+    DROPDOWN_Z, Dropdown, DropdownLayer, DropdownList, DropdownOption, DropdownPlacement,
+    DropdownPopup, DropdownPopupSpawned, OpenDropdowns, SelectedOption, dropdown_self_update,
 };
 pub use pager::{
     FLICK_VELOCITY, PageChanged, PageSwipe, Pager, PagerStep, SWIPE_DISTANCE, SwipeThreshold,
 };
 pub use stepper::{Stepper, StepperKey, stepper_self_update};
+
+/// Marked changed as a part (a stepper's key, a pager's step, a choice's
+/// option) or its owner (a stepper, pager or choice) comes or goes, a key
+/// or step is given its way anew, or any node is moved: what the parts
+/// check (what is around a part) may have changed. Each part's check
+/// reads it by its change tick, so it runs only in a frame something
+/// changed since it last ran, and a settled screen costs no walk.
+#[derive(Resource, Default)]
+pub(crate) struct PartsMoved;
+
+/// The parts, their owners, and a node's parent: what a part's lock goes
+/// by besides its owner's state, which the checks follow by its change
+/// tick.
+type PartsAndParents = (
+    ChildOf,
+    StepperKey,
+    Stepper,
+    PagerStep,
+    Pager,
+    ChoiceOption,
+    Choice,
+);
+
+/// Marks [`PartsMoved`] as a part, an owner or a parent is put on.
+fn parts_put_on(_: On<Insert<PartsAndParents>>, mut moved: ResMut<PartsMoved>) {
+    moved.set_changed();
+}
+
+/// Marks [`PartsMoved`] as a part, an owner or a parent is taken off.
+fn parts_taken_off(_: On<Remove<PartsAndParents>>, mut moved: ResMut<PartsMoved>) {
+    moved.set_changed();
+}
 
 /// The observers and systems of the headless parts. Part of
 /// [`HeadlessUiPlugin`](crate::HeadlessUiPlugin); a game that wants only
@@ -68,7 +100,11 @@ pub struct HeadlessPlugin;
 
 impl Plugin for HeadlessPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<Choice>()
+        crate::schedule::add_phases(app);
+        app.init_resource::<PartsMoved>()
+            .add_observer(parts_put_on)
+            .add_observer(parts_taken_off)
+            .register_type::<Choice>()
             .register_type::<ChoiceOption>()
             .add_observer(choice::choose)
             .register_type::<Stepper>()
@@ -88,18 +124,20 @@ impl Plugin for HeadlessPlugin {
             // Ordered as `forget_lost_drags`, for the same reasons.
             .add_systems(
                 PreUpdate,
-                pager::forget_lost_swipes
-                    .after(bevy::input::InputSystems)
-                    .before(bevy::picking::PickingSystems::ProcessInput),
-            )
-            .add_systems(
-                PreUpdate,
-                (pager::end_swipes, pager::hold_swipes_still)
-                    .chain()
-                    // Each reads what the other's areas have the gesture
-                    // under: in one order, whatever the executor picks.
-                    .after(crate::scroll::follow_fingers)
-                    .after(bevy::picking::PickingSystems::Last),
+                (
+                    pager::forget_lost_swipes
+                        .in_set(UiPhase::Ready)
+                        .before(bevy::picking::PickingSystems::ProcessInput),
+                    // A swipe let go this frame turns by the speed it was
+                    // let go at, before a still finger's is forgotten.
+                    // Each of `end_swipes` and `follow_fingers` reads what
+                    // the other's areas have the gesture under: in one
+                    // order, whatever the executor picks.
+                    (pager::end_swipes, pager::hold_swipes_still)
+                        .chain()
+                        .after(crate::scroll::follow_fingers)
+                        .in_set(UiPhase::Input),
+                ),
             )
             .add_systems(
                 Update,
@@ -107,8 +145,18 @@ impl Plugin for HeadlessPlugin {
                     stepper::disable_stepper_keys,
                     pager::disable_pager_steps,
                     choice::check_choices,
-                ),
+                    choice::lock_choice_options,
+                )
+                    .in_set(UiPhase::Parts),
             );
+        crate::hold::watch::<stepper::AtItsEnd>(app);
+        crate::hold::watch::<pager::NowhereToTurn>(app);
+        crate::hold::watch::<choice::OfALockedChoice>(app);
+        // A swipe holds the control it takes the gesture from, as a scroll
+        // does, with or without the scrolls' plugin, and the sweep lets it
+        // go.
+        crate::hold::watch::<crate::scroll::HeldByScroll>(app);
+        crate::scroll::add_claims(app);
         dropdown::plugin(app);
         carousel::plugin(app);
     }
