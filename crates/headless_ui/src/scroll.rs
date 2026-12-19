@@ -93,7 +93,7 @@ impl Scroll {
 
 /// How far the current drag on a [`Scroll`] has gone, and whether it
 /// has become a scroll.
-#[derive(Component, Clone, Default, Reflect)]
+#[derive(Component, Clone, Default, PartialEq, Reflect)]
 #[reflect(Component, Clone, Default)]
 pub struct ScrollDrag {
     /// How far the drag went, in dp, until it picks its way.
@@ -143,12 +143,6 @@ impl ScrollDrag {
     /// Whether a fling is under way.
     pub fn flinging(&self) -> bool {
         self.fling != 0.0
-    }
-
-    /// Whether a drag is under way: it moved, picked its way, or holds a
-    /// control.
-    fn mid_drag(&self) -> bool {
-        self.travelled != Vec2::ZERO || self.scrolling || self.sideways || self.held.is_some()
     }
 }
 
@@ -389,7 +383,8 @@ fn let_go_of_strays(
     }
 }
 
-/// Forgets the drags whose end never came, as a new gesture begins.
+/// Forgets the drags whose end never came, as the platform cancels the
+/// last finger or a new gesture begins.
 ///
 /// A drag ends with a drag end or a cancel, which picking sends only to
 /// what the pointer hovers. When the platform takes a touch over (an
@@ -410,17 +405,21 @@ pub(crate) fn forget_lost_drags(
         return;
     }
     for (mut state, mut overscroll) in &mut scrolls {
-        if !state.mid_drag() {
+        let forgotten = ScrollDrag {
+            fling: state.fling,
+            ..default()
+        };
+        // Any trace of a drag counts as one under way, down to the samples
+        // of moves that cancelled out. A scroll with none is left
+        // untouched, not marked changed.
+        if *state == forgotten {
             continue;
         }
         overscroll.release();
         if let Some(control) = state.held.take() {
             commands.entity(control).queue_silenced(release_control);
         }
-        *state = ScrollDrag {
-            fling: state.fling,
-            ..default()
-        };
+        *state = forgotten;
     }
 }
 
@@ -2349,6 +2348,79 @@ mod tests {
         assert!(app.world().entity(button).contains::<HeldByScroll>());
         start_touch(&mut app, 2);
         assert!(!app.world().entity(button).contains::<HeldByScroll>());
+    }
+
+    /// A lost drag's speed goes with it: the next flick flings as fast as
+    /// it went, as if the lost drag had never been, even when it ends
+    /// soon after: whether a new touch or the platform's cancel of the last
+    /// finger proved it lost.
+    ///
+    /// Wrong-answer: a drag is under way only while it is away from where
+    /// it began, picked its way or holds a control, so a lost one whose
+    /// moves cancel out is kept, its samples too.
+    /// Ruled-out-by: the 3 dp down and back up, within the slop, whose
+    /// samples are within the speed's window of the flick's end: kept,
+    /// they slow its fling to 731 dp a second, not 1161.
+    #[test]
+    fn a_lost_drags_samples_are_forgotten() {
+        // Three frames before the flick, in every arm.
+        fn idle(app: &mut App, _: Entity) {
+            app.update();
+            app.update();
+            start_touch(app, 2);
+        }
+        fn lost_to_a_new_touch(app: &mut App, button: Entity) {
+            drag(app, button, 3.0);
+            drag(app, button, -3.0);
+            start_touch(app, 2);
+        }
+        fn lost_to_a_cancel(app: &mut App, button: Entity) {
+            drag(app, button, 3.0);
+            drag(app, button, -3.0);
+            cancel_touch(app, 1);
+        }
+        let flick = |before: fn(&mut App, Entity)| {
+            let mut app = app();
+            let (scroll, button) = scroll(&mut app);
+            paced(&mut app);
+            before(&mut app, button);
+            for _ in 0..3 {
+                drag(&mut app, button, -20.0);
+            }
+            end_drag_on(&mut app, button);
+            fling_speed(&app, scroll)
+        };
+        let fresh = flick(idle);
+        assert!(fresh > 1000.0, "a flick: {fresh}");
+        assert_eq!(flick(lost_to_a_new_touch), fresh, "a new touch");
+        assert_eq!(flick(lost_to_a_cancel), fresh, "a cancel");
+    }
+
+    /// A new touch leaves a scroll with no drag to forget untouched: it
+    /// writes neither its drag nor its overscroll, so neither reads as
+    /// changed.
+    ///
+    /// Wrong-answer: every scroll is reset as a touch starts, whether it
+    /// was dragged or not, which is the same state but marked changed.
+    /// Ruled-out-by: the ticks a resting scroll's drag and overscroll were
+    /// last changed at stay where they were, while a drag moves the drag's.
+    #[test]
+    fn a_new_touch_leaves_a_resting_scroll_unchanged() {
+        let mut app = app();
+        let (scroll, button) = scroll(&mut app);
+        app.update();
+        let ticks = |app: &App| {
+            let scroll = app.world().entity(scroll);
+            (
+                scroll.get_ref::<ScrollDrag>().unwrap().last_changed(),
+                scroll.get_ref::<Overscroll>().unwrap().last_changed(),
+            )
+        };
+        let resting = ticks(&app);
+        start_touch(&mut app, 2);
+        assert_eq!(ticks(&app), resting);
+        drag(&mut app, button, 3.0);
+        assert_ne!(ticks(&app).0, resting.0, "a drag writes the drag");
     }
 
     /// A drag lost while the scroll flings (one left dragging on as another
