@@ -9,12 +9,13 @@ use bevy::{input_focus::InputFocus, picking::Pickable, prelude::*, ui_widgets::A
 use neon_ui::{
     NeonUiPlugin,
     controls::{DropdownChevron, DropdownLabel, NeonDropdown},
-    headless::{DropdownList, DropdownOption, DropdownPopup, PopupOf, SelectedOption},
+    headless::{DropdownList, DropdownOption, DropdownPopup, SelectedOption},
+    popup::PopupOf,
 };
 use support::{Align::*, Column, Line, Row, fixed};
 
 fn app() -> App {
-    let mut app = support::layout_app(400, 300, NeonUiPlugin);
+    let mut app = ui_testkit::layout_app(400, 300, NeonUiPlugin);
     support::load_fonts(&mut app);
     app
 }
@@ -39,7 +40,7 @@ fn screen(app: &mut App, options: usize, top: f32) -> Entity {
     for _ in 0..3 {
         app.update();
     }
-    support::one::<NeonDropdown>(app)
+    ui_testkit::one::<NeonDropdown>(app)
 }
 
 fn describe(app: &App, e: bevy::ecs::world::EntityRef) -> Option<Line> {
@@ -91,7 +92,7 @@ fn the_dropdown_closed_and_open() {
     for _ in 0..6 {
         app.update();
     }
-    let layer = support::one::<PopupOf>(&mut app);
+    let layer = ui_testkit::one::<PopupOf>(&mut app);
     out.push_str(&format!(
         "\nopen:\n{}{}",
         support::tree(&app, dropdown, &describe),
@@ -111,8 +112,8 @@ fn a_tall_popup_low_on_the_screen() {
     for _ in 0..6 {
         app.update();
     }
-    let layer = support::one::<PopupOf>(&mut app);
-    let popup = support::one::<DropdownPopup>(&mut app);
+    let layer = ui_testkit::one::<PopupOf>(&mut app);
+    let popup = ui_testkit::one::<DropdownPopup>(&mut app);
     // Only the frame and its list, not every row.
     let shallow = |app: &App, e: bevy::ecs::world::EntityRef| {
         let line = describe(app, e)?;
@@ -138,8 +139,10 @@ const COLUMNS: [Column; 6] = [
 ];
 
 /// Frame by frame from the tap that opens it: when the popup is spawned,
-/// placed, laid out where it goes, scrolled to its choice and shown, and
-/// where the focus is; then a tap on the dropdown again closes it.
+/// placed, laid out where it goes, scrolled to its choice and shown (drawn:
+/// its visibility as Bevy propagated it that frame, which is what is
+/// drawn), and where the focus is; then a tap on the dropdown again
+/// closes it.
 #[test]
 fn the_popup_opens_frame_by_frame() {
     let mut app = app();
@@ -167,19 +170,16 @@ fn the_popup_opens_frame_by_frame() {
                 }
             });
         let popup = world
-            .query_filtered::<(Entity, &Visibility, &ScrollPosition), With<DropdownPopup>>()
+            .query_filtered::<(Entity, &InheritedVisibility, &ScrollPosition), With<DropdownPopup>>(
+            )
             .iter(world)
             .next()
-            .map(|(e, v, s)| (e, *v, s.y));
+            .map(|(e, v, s)| (e, v.get(), s.y));
         let (popup, scroll) = match popup {
             None => ("-".to_owned(), "-".to_owned()),
-            Some((e, visibility, y)) => {
-                let at = support::rect(&app, e);
-                let shown = if visibility == Visibility::Hidden {
-                    "hidden"
-                } else {
-                    "shown"
-                };
+            Some((e, drawn, y)) => {
+                let at = ui_testkit::rect(&app, e);
+                let shown = if drawn { "shown" } else { "hidden" };
                 (
                     format!(
                         "{shown} @ {},{} {}x{}",
