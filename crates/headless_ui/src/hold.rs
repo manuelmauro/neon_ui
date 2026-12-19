@@ -305,7 +305,7 @@ holds_all!(A, B, C);
 /// each kind's own. How holders share the record, and take it on and off
 /// a node, is [`Record`]'s, the same for every kind, and no kind can
 /// reach it.
-pub(crate) trait Kind: Clone + Default + Send + Sync + 'static {
+pub(crate) trait Kind: Clone + Send + Sync + 'static {
     /// Adds what sees others' writes to the thing held: once in an app,
     /// however many holders hold it ([`watch`]).
     fn watch(app: &mut App);
@@ -384,22 +384,44 @@ pub(crate) trait Kind: Clone + Default + Send + Sync + 'static {
 /// or, with none, has that put back ([`copy_now`]). Copied over a node
 /// that has a record of its own, the copy is a write to that node while
 /// held, and its holders hold on.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug)]
 #[component(
     on_insert = landed::<K>,
     on_discard = orphaned::<K>,
     clone_behavior = Custom(copy_record::<K>),
 )]
 pub(crate) struct Record<K: Kind> {
-    /// The holders that hold it, and how far it has come: the count's
-    /// own, which no kind reaches.
+    /// The holders that hold it: the count's own, which no kind reaches.
     holders: Holders,
-    /// What it keeps of the node, once it holds it ([`Record::held_mut`]):
-    /// the kind's own.
-    kind: K,
-    /// What the record of the node it is a copy of kept, until it holds
-    /// the copy by it ([`copy_now`]); none for any other.
-    copy: Option<K>,
+    /// How far it has come, and what it keeps of the node once it holds
+    /// it: the count's own, the kind's what it keeps.
+    stage: Stage<K>,
+}
+
+/// How far a record has come on its node.
+#[derive(Debug)]
+enum Stage<K> {
+    /// Landed with its first holder, or put back on under holders it never
+    /// held for: the node is recorded and held at the command flush after
+    /// ([`hold_now`]). Until then the node is the game's.
+    Landed,
+    /// A copy of a held node's record, which keeps what that record kept,
+    /// landed with the copy: the copy is held by it at the command flush
+    /// the clone makes ([`copy_now`]).
+    Copied(K),
+    /// Holding the node, keeping what the kind keeps of it.
+    Holding(K),
+}
+
+/// Empty, as it lands with its first holder ([`Holds::require`]), or as
+/// it is left on its node once it is kept aside ([`orphaned`]).
+impl<K: Kind> Default for Record<K> {
+    fn default() -> Self {
+        Record {
+            holders: Holders::default(),
+            stage: Stage::Landed,
+        }
+    }
 }
 
 impl<K: Kind> Record<K> {
@@ -407,13 +429,29 @@ impl<K: Kind> Record<K> {
     /// the node is still the game's, and its writes are not seen as writes
     /// while held.
     pub(crate) fn held(&self) -> Option<&K> {
-        self.holders.holding.then_some(&self.kind)
+        match &self.stage {
+            Stage::Holding(kind) => Some(kind),
+            Stage::Landed | Stage::Copied(_) => None,
+        }
     }
 
     /// What it keeps of the node, to write, once it holds it
     /// ([`Record::held`]).
     pub(crate) fn held_mut(&mut self) -> Option<&mut K> {
-        self.holders.holding.then_some(&mut self.kind)
+        match &mut self.stage {
+            Stage::Holding(kind) => Some(kind),
+            Stage::Landed | Stage::Copied(_) => None,
+        }
+    }
+
+    /// Whether it holds the node.
+    fn holding(&self) -> bool {
+        matches!(self.stage, Stage::Holding(_))
+    }
+
+    /// Whether it is a copy, not yet holding.
+    fn copied(&self) -> bool {
+        matches!(self.stage, Stage::Copied(_))
     }
 
     /// Takes back `orphan`, the record of its node kept aside, as it lands
@@ -421,7 +459,7 @@ impl<K: Kind> Record<K> {
     /// unless it is a copy, which keeps what the copied record kept, what
     /// it keeps.
     fn adopt(&mut self, orphan: Record<K>) {
-        if self.copy.is_some() {
+        if self.copied() {
             self.holders.ids.extend(orphan.holders.ids);
         } else {
             *self = orphan;
@@ -438,10 +476,10 @@ fn copy_record<K: Kind>(source: &SourceComponent, ctx: &mut ComponentCloneCtx) {
     let Some(record) = source.read::<Record<K>>() else {
         return;
     };
-    if let Some(copy) = record.held().or(record.copy.as_ref()) {
+    if let Stage::Holding(copy) | Stage::Copied(copy) = &record.stage {
         ctx.write_target_component(Record::<K> {
-            copy: Some(copy.clone()),
-            ..default()
+            holders: Holders::default(),
+            stage: Stage::Copied(copy.clone()),
         });
     }
 }
@@ -454,10 +492,7 @@ fn copy_record<K: Kind>(source: &SourceComponent, ctx: &mut ComponentCloneCtx) {
 /// runs before, counts it already ([`count`]).
 fn landed<K: Kind>(mut world: DeferredWorld, context: HookContext) {
     let entity = context.entity;
-    if !world
-        .get::<Record<K>>(entity)
-        .is_some_and(|record| record.copy.is_some())
-    {
+    if !world.get::<Record<K>>(entity).is_some_and(Record::copied) {
         return;
     }
     let orphan = world
@@ -486,11 +521,13 @@ fn copy_now<K: Kind>(world: &mut World, entity: Entity, landed: Tick) -> Result<
     let Some(mut record) = node.get_mut::<Record<K>>() else {
         return Ok(());
     };
-    let Some(copy) = record.copy.take() else {
+    if !record.copied() {
+        return Ok(());
+    }
+    let Stage::Copied(copy) = std::mem::replace(&mut record.stage, Stage::Landed) else {
         return Ok(());
     };
-    record.kind = copy;
-    record.holders.holding = true;
+    record.stage = Stage::Holding(copy);
     K::copied(&mut node, landed)?;
     K::holders_changed(&mut node);
     let_go_now::<K>(world, entity);
@@ -543,11 +580,11 @@ fn settle<K: Kind>(world: &mut World, entity: Entity) -> Result<(), Gone> {
         return Ok(());
     };
     if record.holders.ids.is_empty() {
-        if record.holders.holding {
-            record.kind.put_back(&mut node)?;
+        if let Stage::Holding(kind) = record.stage {
+            kind.put_back(&mut node)?;
         }
     } else {
-        let holding = record.holders.holding;
+        let holding = record.holding();
         node.insert(record);
         there(&node)?;
         if holding {
@@ -602,7 +639,7 @@ fn count<H: Holder, K: Kind>(world: &mut DeferredWorld, entity: Entity, holder: 
         record.adopt(orphan);
     }
     record.holders.add(holder);
-    let holding = record.holders.holding;
+    let holding = record.holding();
     let mut commands = world.commands();
     if !holding {
         commands.queue(move |world: &mut World| {
@@ -661,7 +698,7 @@ fn hold_now<K: Kind>(world: &mut World, entity: Entity) -> Result<(), Gone> {
 fn hold_node_now<K: Kind>(node: &mut EntityWorldMut) -> Result<(), Gone> {
     if !node
         .get::<Record<K>>()
-        .is_some_and(|r| !r.holders.holding && r.copy.is_none())
+        .is_some_and(|r| matches!(r.stage, Stage::Landed))
     {
         return Ok(());
     }
@@ -669,8 +706,7 @@ fn hold_node_now<K: Kind>(node: &mut EntityWorldMut) -> Result<(), Gone> {
     let Some(mut record) = node.get_mut::<Record<K>>() else {
         return Ok(());
     };
-    record.kind = recorded;
-    record.holders.holding = true;
+    record.stage = Stage::Holding(recorded);
     K::hold(node)
 }
 
@@ -700,9 +736,7 @@ fn let_go_now<K: Kind>(world: &mut World, entity: Entity) {
 /// copy not yet held, which is told as it is ([`copy_now`]).
 fn holders_changed<K: Kind>(world: &mut World, entity: Entity) {
     if let Ok(mut node) = world.get_entity_mut(entity)
-        && !node
-            .get::<Record<K>>()
-            .is_some_and(|record| record.copy.is_some())
+        && !node.get::<Record<K>>().is_some_and(Record::copied)
     {
         K::holders_changed(&mut node);
     }
@@ -792,71 +826,41 @@ pub(crate) struct Whole<T> {
     ours: Option<Tick>,
 }
 
-/// Empty: as it lands with the first holder, until the node is recorded
-/// in it as it is held ([`hold_now`]).
-impl<T> Default for Whole<T> {
-    fn default() -> Self {
-        Whole {
-            without: None,
-            at: None,
-            ours: None,
-        }
-    }
-}
-
 impl<T: Holdable> Held<T> {
     /// Whether the node would have the component if `holder` let go of
-    /// it: by another holder, or by what it would have without any.
-    pub(crate) fn has_without(&self, holder: ComponentId) -> bool {
-        debug_assert!(self.holders.holding, "asked of a record not holding");
-        self.kind.without.is_some() || self.holders.any_but(holder)
+    /// it: by another holder, or by what it would have without any. None
+    /// while the record doesn't hold the node yet, which then has what
+    /// the game gave it.
+    pub(crate) fn has_without(&self, holder: ComponentId) -> Option<bool> {
+        self.held()
+            .map(|held| held.without.is_some() || self.holders.any_but(holder))
     }
 
     /// Records a write by anyone else to `found`, the node's `T`, made
     /// since the system that gives it last ran, and holds the node back
-    /// at what it is held at: the kit's own write.
+    /// at what it is held at: the kit's own write. A record not holding
+    /// the node yet has nothing to hold back.
     pub(crate) fn hold_back(&mut self, found: &mut Mut<T>)
     where
         T: PartialEq,
     {
-        if self.see(found) {
-            self.hold(found);
+        if let Some(held) = self.held_mut() {
+            held.hold_back(found);
         }
     }
 
     /// Holds the node, whose `T` is `found`, at `at` from now on: for the
     /// owner of what the held value is read from, as that changes. A
-    /// write by anyone else is recorded first.
+    /// write by anyone else is recorded first. A record not holding the
+    /// node yet reads what it is held at as it holds it.
     pub(crate) fn hold_at(&mut self, at: T, found: &mut Mut<T>)
     where
         T: PartialEq,
     {
-        self.see(found);
-        self.kind.at = Some(at);
-        self.hold(found);
-    }
-
-    /// Records a write by anyone else to `found` made since the system
-    /// that gives it last ran, and says whether there was one.
-    fn see(&mut self, found: &Mut<T>) -> bool {
-        debug_assert!(self.holders.holding, "a write seen before the hold");
-        let written = found.is_changed() && self.kind.ours != Some(found.last_changed());
-        if written {
-            self.kind.without = Some(T::clone(found));
-        }
-        written
-    }
-
-    /// Writes what the node is held at over `found`, where it differs,
-    /// and marks the write as the kit's own.
-    fn hold(&mut self, found: &mut Mut<T>)
-    where
-        T: PartialEq,
-    {
-        if let Some(at) = &self.kind.at
-            && found.set_if_neq(at.clone())
-        {
-            self.kind.ours = Some(found.last_changed());
+        if let Some(held) = self.held_mut() {
+            held.see(found);
+            held.at = Some(at);
+            held.hold(found);
         }
     }
 
@@ -869,7 +873,8 @@ impl<T: Holdable> Held<T> {
     /// marked as the kit's, so that no hold takes it for anyone else's.
     /// `write` is given the latest write recorded, if any, which was
     /// recorded as found and may hold the system's own earlier writes
-    /// over the held value, so that it can see them through.
+    /// over the held value, so that it can see them through. A record not
+    /// holding the node yet records nothing: `write` is given none.
     pub(crate) fn write_over<N>(
         &mut self,
         node: &mut N,
@@ -878,12 +883,53 @@ impl<T: Holdable> Held<T> {
     ) where
         T: PartialEq,
     {
+        let Some(held) = self.held_mut() else {
+            write(node, None);
+            return;
+        };
         if let Some(mut found) = part(node) {
-            self.hold_back(&mut found);
+            held.hold_back(&mut found);
         }
-        write(node, self.kind.without.as_mut());
+        write(node, held.without.as_mut());
         if let Some(found) = part(node) {
-            self.kind.ours = Some(found.last_changed());
+            held.ours = Some(found.last_changed());
+        }
+    }
+}
+
+impl<T: Holdable> Whole<T> {
+    /// Records a write by anyone else to `found` made since the system
+    /// that gives it last ran, and holds the node back at what it is held
+    /// at ([`Held::hold_back`]).
+    fn hold_back(&mut self, found: &mut Mut<T>)
+    where
+        T: PartialEq,
+    {
+        if self.see(found) {
+            self.hold(found);
+        }
+    }
+
+    /// Records a write by anyone else to `found` made since the system
+    /// that gives it last ran, and says whether there was one.
+    fn see(&mut self, found: &Mut<T>) -> bool {
+        let written = found.is_changed() && self.ours != Some(found.last_changed());
+        if written {
+            self.without = Some(T::clone(found));
+        }
+        written
+    }
+
+    /// Writes what the node is held at over `found`, where it differs,
+    /// and marks the write as the kit's own.
+    fn hold(&mut self, found: &mut Mut<T>)
+    where
+        T: PartialEq,
+    {
+        if let Some(at) = &self.at
+            && found.set_if_neq(at.clone())
+        {
+            self.ours = Some(found.last_changed());
         }
     }
 }
@@ -990,13 +1036,10 @@ impl<T: Holdable> Kind for Whole<T> {
 }
 
 /// The holders that hold one thing on one node, in its record: each one's
-/// component id, once, as their hooks count them; and whether the record
-/// holds the node, which it does from the command flush after its first
-/// holder lands ([`hold_now`]) until it is taken off.
+/// component id, once, as their hooks count them.
 #[derive(Debug, Default)]
 struct Holders {
     ids: Vec<ComponentId>,
-    holding: bool,
 }
 
 impl Holders {
@@ -1055,11 +1098,14 @@ fn hold_node<T: Holdable>(node: &mut EntityWorldMut) -> Result<(), Gone> {
     let Some(mut record) = node.get_mut::<Held<T>>() else {
         return Ok(());
     };
-    let Some(held) = record.kind.at.clone() else {
+    let Some(kind) = record.held_mut() else {
+        return Ok(());
+    };
+    let Some(held) = kind.at.clone() else {
         node.remove::<T>();
         return there(node);
     };
-    record.kind.ours = Some(tick);
+    kind.ours = Some(tick);
     match node.get_mut::<T>() {
         Some(mut found) => *found = held,
         None => {
@@ -1088,8 +1134,11 @@ fn write_as_put_on<T: Holdable>(node: &mut EntityWorldMut, held: T) {
     let Some(mut record) = node.get_mut::<Held<T>>() else {
         return;
     };
-    record.kind.without = Some(found);
-    record.kind.ours = Some(tick);
+    let Some(kind) = record.held_mut() else {
+        return;
+    };
+    kind.without = Some(found);
+    kind.ours = Some(tick);
     if let Some(mut found) = node.get_mut::<T>() {
         *found = held;
     }
@@ -1142,9 +1191,7 @@ fn taken<T: Holdable>(
 fn hold_anew<T: Holdable>(world: &mut World, entity: Entity) {
     if let Ok(mut node) = world.get_entity_mut(entity)
         && !node.contains::<T>()
-        && node
-            .get::<Held<T>>()
-            .is_some_and(|record| record.holders.holding)
+        && node.get::<Held<T>>().is_some_and(Record::holding)
     {
         let _gone = hold_node::<T>(&mut node);
     }
@@ -1227,8 +1274,7 @@ mod tests {
         fn holders_changed(node: &mut EntityWorldMut) {
             assert!(!node.is_despawned(), "holders changed on a node gone");
             assert!(
-                node.get::<Held<Shade>>()
-                    .is_none_or(|record| record.holders.holding),
+                node.get::<Held<Shade>>().is_none_or(Record::holding),
                 "holders changed on a record not holding"
             );
         }
@@ -1365,7 +1411,7 @@ mod tests {
                         let without = app
                             .world()
                             .get::<Held<InteractionDisabled>>(node)
-                            .map(|held| held.has_without(id));
+                            .and_then(|held| held.has_without(id));
                         assert_eq!(without, Some(n < 2 || game), "{seize:?} {release:?} {n}");
                         holding::<L0, L1, L2>(&mut app, node, which, false);
                         holding::<L0, L1, L2>(&mut app, beside, which, false);

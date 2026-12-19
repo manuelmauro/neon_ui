@@ -76,7 +76,7 @@ hold::holder!(HiddenFromScreenReaders, HiddenFlag, immutable, copied);
 /// builds the accessibility tree was shown by someone else, recorded and
 /// hidden again. One hidden by someone else in place looks as held, so
 /// is put back as recorded before.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct HiddenFlag {
     /// Whether the node would be hidden if no holder held it: as the
     /// latest write by anyone else left it, or, with none, as it was.
